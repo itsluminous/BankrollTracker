@@ -242,4 +242,18 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+    parser = argparse.ArgumentParser(description="Bank Balance Automation")
+    parser.add_argument("--upload-only", action="store_true", help="Skip bank scraping, upload today's data directly")
+    args = parser.parse_args()
+
+    if args.upload_only:
+        config = load_config()
+        data = load_today_data()
+        if not data["accounts"]:
+            print("No data collected today. Run bank scripts first.")
+            sys.exit(1)
+        print(f"Uploading {len(data['accounts'])} accounts for {data['date']}...")
+        upload_to_supabase(config, data)
+    else:
+        main()

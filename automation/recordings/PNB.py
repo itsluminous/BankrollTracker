@@ -44,15 +44,19 @@ def run():
         page = browser.new_page()
 
         log("Opening PNB NetBanking...")
-        page.goto("https://ibanking.pnb.bank.in/")
+        page.goto("https://ibanking.pnb.bank.in/", timeout=30000, wait_until="commit")
         
-        log("Clicking Retail Internet Banking...")
-        page.get_by_role("link", name="Retail Internet Banking").click()
-        page.wait_for_timeout(3000)
+        log("Clicking Retail Internet Banking (opens new tab)...")
+        with page.context.expect_page() as new_page_info:
+            page.get_by_role("link", name="Retail Internet Banking").click()
+        page = new_page_info.value
+        page.wait_for_load_state("domcontentloaded")
         
         # Step 1: Enter User ID
-        log("Entering User ID...")
+        log("Waiting for login page to load...")
         user_id_field = page.get_by_label("User ID :*")
+        user_id_field.wait_for(state="visible", timeout=30000)
+        log("Entering User ID...")
         user_id_field.fill(username)
         page.wait_for_timeout(500)
         user_id_field.press("Enter")
