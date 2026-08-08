@@ -105,7 +105,13 @@ def run():
             page.get_by_role("button", name="Get OTP").click()
             print("\n>>> Enter OTP in browser, then press Enter here...")
             input()
-            page.get_by_role("button", name="Submit").click()
+            # Only click Submit if still on OTP page (user might have already pressed Enter in browser)
+            submit_btn = page.get_by_role("button", name="Submit")
+            if submit_btn.count() > 0 and submit_btn.is_visible():
+                log("Clicking Submit...")
+                submit_btn.click()
+            else:
+                log("Already past OTP page (Enter was pressed in browser)")
             page.wait_for_timeout(2000)
         else:
             log("No OTP required, continuing...")

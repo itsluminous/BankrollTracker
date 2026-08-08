@@ -75,9 +75,14 @@ def run():
         print("\n>>> Enter CAPTCHA in browser, then press Enter here...")
         input()
         
-        # Step 4: Click Log In
-        log("Clicking Log In...")
-        page.get_by_text("Log In").click()
+        # Step 4: Click Log In (only if still on login page - user might have pressed Enter in browser)
+        log("Checking if still on login page...")
+        login_btn = page.get_by_text("Log In")
+        if login_btn.count() > 0 and login_btn.is_visible():
+            log("Clicking Log In...")
+            login_btn.click()
+        else:
+            log("Already past login page (Enter was pressed in browser)")
         page.wait_for_timeout(2000)
         
         # Step 5: Handle popup - click OK button
