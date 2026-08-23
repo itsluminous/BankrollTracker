@@ -47,6 +47,43 @@ def save_today_data(data):
     print(f"Saved to {get_today_output_file()}")
 
 
+def is_bank_complete(bank, data):
+    """A bank is complete if all its configured accounts are already in today's data."""
+    fetched_numbers = {a["account_number"] for a in data["accounts"]}
+    configured = [a["account_number"] for a in bank.get("accounts", [])]
+    return bool(configured) and all(num in fetched_numbers for num in configured)
+
+
+def select_banks_to_run(config, data):
+    """If today's output already has data, show status and ask what to fetch."""
+    banks = config["banks"]
+    if not data["accounts"]:
+        return banks
+
+    completed = [b for b in banks if is_bank_complete(b, data)]
+    missing = [b for b in banks if not is_bank_complete(b, data)]
+
+    print(f"Found existing data for today ({len(data['accounts'])} accounts):")
+    for bank in banks:
+        status = "\033[32mdone\033[0m" if is_bank_complete(bank, data) else "\033[33mmissing\033[0m"
+        print(f"  [{status}] {bank['name']} - {bank['holder_name']} ({bank['id']})")
+    print()
+
+    if not missing:
+        choice = input("All banks already fetched today. Re-fetch all? (y/N): ").strip().lower()
+        return banks if choice == "y" else []
+
+    if not completed:
+        return banks
+
+    choice = input(f"Fetch [m]issing only ({len(missing)}), [a]ll ({len(banks)}), or [q]uit? (M/a/q): ").strip().lower()
+    if choice == "q":
+        return []
+    if choice == "a":
+        return banks
+    return missing
+
+
 def run_bank_script(bank_config):
     """
     Run the bank script based on bank name.
@@ -156,8 +193,12 @@ def main():
     data = load_today_data()
     
     print(f"=== Bank Balance Automation - {date.today().isoformat()} ===\n")
-    
-    for bank in config["banks"]:
+
+    banks_to_run = select_banks_to_run(config, data)
+    if not banks_to_run:
+        print("Nothing to fetch.")
+
+    for bank in banks_to_run:
         print(f"Processing: {bank['name']} - {bank['holder_name']} ({bank['id']})")
         
         result = run_bank_script(bank)
