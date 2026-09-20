@@ -12,6 +12,8 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { useBankData } from "@/hooks/use-bank-data";
+import { useSupabaseWatchdog } from "@/hooks/use-supabase-watchdog";
+import { DatabaseUnavailable } from "@/components/database-unavailable";
 import { useToast } from "@/hooks/use-toast";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -51,7 +53,9 @@ export default function BankrollTrackerClient() {
   const searchParams = useSearchParams();
   const isMobile = useIsMobile();
 
-  const { data, loading, saveData, getLatestDateWithData } = useBankData();
+  const { data, loading, dbUnavailable, saveData, getLatestDateWithData } = useBankData();
+  // If loading hangs (e.g., paused Supabase project), detect it and show a note
+  const watchdogUnavailable = useSupabaseWatchdog(loading);
   const { toast } = useToast();
 
   const urlDateStr = searchParams.get("date");
@@ -145,6 +149,10 @@ export default function BankrollTrackerClient() {
       saveData(date, { accounts: updatedAccounts });
     }
   };
+
+  if (dbUnavailable || watchdogUnavailable) {
+    return <DatabaseUnavailable />;
+  }
 
   if (!date) {
     return (

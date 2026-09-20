@@ -3,13 +3,14 @@
 import { useState, useEffect, useCallback } from 'react';
 import type { DailyRecord, Account, FixedDeposit } from '@/lib/types';
 import { format, parseISO, isBefore, compareDesc, isValid } from 'date-fns';
-import { supabase } from '@/lib/supabase';
+import { supabase, checkSupabaseConnection } from '@/lib/supabase';
 import { useAuth } from './use-auth';
 
 export function useBankData() {
     const { user, loading: authLoading } = useAuth();
     const [data, setData] = useState<Record<string, DailyRecord>>({});
     const [loading, setLoading] = useState(true);
+    const [dbUnavailable, setDbUnavailable] = useState(false);
     const [hasFetchedInitialData, setHasFetchedInitialData] = useState(false);
 
     const fetchDailyRecords = useCallback(async () => {
@@ -68,6 +69,12 @@ export function useBankData() {
             setData(formattedData);
         } catch (error) {
             console.error("Error fetching daily records:", error);
+            // Distinguish "no data" from "database unreachable" (e.g., a paused
+            // free-tier Supabase project) so the UI can show a helpful note.
+            const reachable = await checkSupabaseConnection();
+            if (!reachable) {
+                setDbUnavailable(true);
+            }
             setData({});
         } finally {
             setLoading(false);
@@ -286,5 +293,5 @@ export function useBankData() {
         }
     }, [user, fetchDailyRecords]);
 
-    return { data, loading: loading || authLoading, getLatestRecord, saveData, importData, getLatestDateWithData };
+    return { data, loading: loading || authLoading, dbUnavailable, getLatestRecord, saveData, importData, getLatestDateWithData };
 }

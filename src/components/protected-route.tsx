@@ -3,12 +3,17 @@
 import { useEffect } from 'react';
 import { useRouter, usePathname, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/hooks/use-auth';
+import { useSupabaseWatchdog } from '@/hooks/use-supabase-watchdog';
+import { DatabaseUnavailable } from '@/components/database-unavailable';
 import { Skeleton } from '@/components/ui/skeleton';
 
 const publicPaths = ['/auth/login', '/auth/update-password'];
 
 export function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
+  // If the auth check hangs (e.g., paused Supabase project), detect it and
+  // show a note instead of an endless skeleton
+  const dbUnavailable = useSupabaseWatchdog(loading);
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -29,6 +34,10 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
       router.push('/auth/login');
     }
   }, [user, loading, pathname, router, searchParams]);
+
+  if (dbUnavailable) {
+    return <DatabaseUnavailable />;
+  }
 
   if (loading || (!user && !publicPaths.includes(pathname))) {
     return (
