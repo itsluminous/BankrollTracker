@@ -1,0 +1,141 @@
+/**
+ * Shared types for the in-app bank refresh engine.
+ *
+ * Nothing in this module holds a secret. Credentials travel only as
+ * SecretRef handles (see secrets.ts); OTP and CAPTCHA answers exist only
+ * inside the engine for the length of one fill call.
+ */
+
+/** Which kind of bank page the host is showing. */
+export type View =
+  | 'login'
+  | 'otp'
+  | 'captcha'
+  | 'home'
+  | 'accounts'
+  | 'fds'
+  | 'security_prompt'
+  | 'unknown';
+
+export const VIEWS: readonly View[] = [
+  'login',
+  'otp',
+  'captcha',
+  'home',
+  'accounts',
+  'fds',
+  'security_prompt',
+  'unknown',
+];
+
+/** The bank serves a different page layout to phones and desktops. */
+export type Layout = 'mobile' | 'desktop';
+
+/** Extra signal an adapter can read off a page, such as an error banner. */
+export type PageNotice = 'wrong_otp' | 'wrong_captcha' | 'bad_credentials' | 'locked';
+
+export interface Classification {
+  view: View;
+  layout: Layout;
+  notice?: PageNotice;
+}
+
+/** What the host returns for the focused bank window. */
+export interface PageSnapshot {
+  windowId: string;
+  url: string;
+  title: string;
+  /** Serialized DOM. Parsed inertly; never stored, logged or sent anywhere. */
+  html: string;
+}
+
+/** Read natively by the host (no script injected), so it is safe before login. */
+export interface WindowInfo {
+  id: string;
+  url: string;
+  title: string;
+  focused: boolean;
+}
+
+export interface CapturedImage {
+  mime: 'image/png' | 'image/jpeg';
+  base64: string;
+  width?: number;
+  height?: number;
+}
+
+/** A step is one unit of work that can fail and be retried on its own. */
+export type StepKind = 'login' | 'balance' | 'fds';
+
+export type StepStatus = 'pending' | 'running' | 'needs_user' | 'done' | 'failed' | 'skipped';
+
+export const ERROR_CODES = [
+  'otp_timeout',
+  'otp_wrong',
+  'captcha_timeout',
+  'captcha_wrong',
+  'login_timeout',
+  'login_rejected',
+  'security_prompt',
+  'locked',
+  'session_lost',
+  'layout_changed',
+  'unexpected_origin',
+  'account_not_found',
+  'login_failed',
+  'save_failed',
+  'host_error',
+  'no_adapter',
+  'user_skipped',
+  'cancelled',
+] as const;
+
+export type ErrorCode = (typeof ERROR_CODES)[number];
+
+/**
+ * How much of the bank login the app may do.
+ * - user_types: kupraki types and taps everything on the bank page; the app fills and clicks nothing until logged in.
+ * - autofill: the app fills fields; kupraki taps every button until logged in.
+ * - auto: the app fills and submits.
+ */
+export type LoginMode = 'user_types' | 'autofill' | 'auto';
+
+export type RunMode = 'full' | 'retry_failed';
+
+export type RunStatus = 'running' | 'done' | 'partial' | 'cancelled';
+
+export type AccountKind = 'savings' | 'current';
+
+/** One account the user configured in Settings. Only the last 4 digits are known here. */
+export interface AccountTarget {
+  id: string;
+  kind: AccountKind;
+  last4: string;
+  hasFds: boolean;
+}
+
+/** One bank login from Settings. No credential is held here. */
+export interface LoginTarget {
+  id: string;
+  /** Matches BankAdapter.bank. */
+  bank: string;
+  /** Display label, for example "HDFC - Ravi". Must not contain a username. */
+  label: string;
+  /** The mode kupraki chose in Settings; the engine may lower it (policy.ts). */
+  loginMode: LoginMode;
+  accounts: AccountTarget[];
+}
+
+export interface AccountRead {
+  last4: string;
+  kind: AccountKind | null;
+  balance: number;
+}
+
+export interface FdRead {
+  principal: number;
+  /** ISO date, YYYY-MM-DD. */
+  maturityDate: string;
+  /** Last 4 digits of the account the FD is linked to, when the page shows it. */
+  linkedLast4?: string;
+}

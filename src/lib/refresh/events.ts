@@ -1,0 +1,86 @@
+import type { AccountKind, CapturedImage, ErrorCode, LoginMode, RunMode, RunStatus, StepKind, StepStatus } from './types';
+
+/**
+ * Event contract for the Refresh dialog (Option 1 with Option 3's stepper,
+ * retry choice and end summary). The UI renders from these alone. No event
+ * carries a credential, OTP, CAPTCHA answer, page HTML, full URL or full
+ * account number; URLs are reduced to their origin and accounts to last 4.
+ */
+
+export interface StepView {
+  id: string;
+  order: number;
+  kind: StepKind;
+  status: StepStatus;
+  errorCode: ErrorCode | null;
+  bankLoginId: string;
+  /** From Settings, for example "HDFC - Ravi". */
+  bankLabel: string;
+  accountId: string | null;
+  accountLast4: string | null;
+  accountKind: AccountKind | null;
+  retryOf: string | null;
+  startedAt: number | null;
+  finishedAt: number | null;
+}
+
+export interface AccountResult {
+  accountId: string;
+  bankLoginId: string;
+  bankLabel: string;
+  last4: string;
+  kind: AccountKind;
+  /** Read in this run; null when not read (the stored value is kept). */
+  balance: number | null;
+  fdCount: number | null;
+  fdTotal: number | null;
+  saved: boolean;
+}
+
+export interface RunSummary {
+  runId: string;
+  recordDate: string;
+  mode: RunMode;
+  parentRunId: string | null;
+  status: RunStatus;
+  startedAt: number;
+  finishedAt: number;
+  steps: StepView[];
+  accounts: AccountResult[];
+  counts: { total: number; done: number; failed: number; skipped: number };
+  /** Steps a later "Retry failed only" would run again (every step not done). */
+  retryableStepIds: string[];
+}
+
+export type NeedsUserKind = 'login' | 'otp' | 'captcha';
+
+export type RefreshEvent =
+  | { type: 'run_started'; at: number; runId: string; recordDate: string; mode: RunMode; parentRunId: string | null; steps: StepView[] }
+  | { type: 'step_changed'; at: number; runId: string; step: StepView }
+  /** The bank page shown to kupraki. The engine shows it at run start and never hides it. */
+  | { type: 'bank_page'; at: number; runId: string; visible: boolean; origin: string | null }
+  | { type: 'login_mode'; at: number; runId: string; stepId: string; bankLoginId: string; requested: LoginMode; used: LoginMode }
+  | {
+      type: 'needs_user';
+      at: number;
+      runId: string;
+      stepId: string;
+      bankLoginId: string;
+      /** login: type and tap on the bank page. otp/captcha: answer in the app or on the bank page. */
+      kind: NeedsUserKind;
+      /** Whether the app prompt is open (false: act on the bank page only). */
+      inApp: boolean;
+      attempt: number;
+      maxAttempts: number;
+      /** ms since epoch; drive the countdown from this. */
+      deadline: number;
+      image?: CapturedImage;
+    }
+  | { type: 'needs_user_cleared'; at: number; runId: string; stepId: string; outcome: 'answered' | 'page_moved_on' | 'timeout' | 'skipped' | 'cancelled' }
+  /** A plain description of what automation just did, for the silent observer view. Never carries a value. */
+  | { type: 'action'; at: number; runId: string; stepId: string; description: string }
+  | { type: 'login_mode_lowered'; at: number; runId: string; bankLoginId: string; to: LoginMode; raiseBlockedUntil: number }
+  | { type: 'account_saved'; at: number; runId: string; accountId: string; last4: string; balance?: number; fdCount?: number }
+  | { type: 'run_finished'; at: number; runId: string; summary: RunSummary };
+
+export type RefreshEventListener = (event: RefreshEvent) => void;

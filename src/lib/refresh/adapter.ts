@@ -1,0 +1,96 @@
+import type { AccountRead, AccountTarget, Classification, FdRead, Layout, LoginMode, View } from './types';
+import type { WaitCondition } from './host';
+
+/** A snapshot parsed inertly (DOMParser does not run scripts or load resources). */
+export interface ParsedPage {
+  url: string;
+  title: string;
+  doc: Document;
+}
+
+/** What the current step wants from the bank. */
+export type Goal =
+  | { kind: 'login' }
+  | { kind: 'balance'; account: AccountTarget }
+  | { kind: 'fds'; account: AccountTarget };
+
+/**
+ * Navigation the adapter may ask for. Adapters never fill fields: the engine
+ * does every fill from the adapter's form descriptions, so adapters never see
+ * a credential, OTP or CAPTCHA value. `label` is a short, value-free
+ * description shown to kupraki ("Open Accounts").
+ */
+export type Action =
+  | { type: 'click'; selector: string; label: string }
+  | { type: 'navigate'; url: string; label: string }
+  | { type: 'waitFor'; condition: WaitCondition; timeoutMs: number; label: string };
+
+/** Something other than a navigation, returned by `next`. */
+export type Stage =
+  /** This page has what the goal needs (for a login goal: we are logged in). */
+  | { type: 'ready' }
+  /** The page wants input only kupraki can give. */
+  | { type: 'needs_user'; kind: 'login' | 'otp' | 'captcha' }
+  /** Stop this step; click nothing. */
+  | { type: 'blocked'; reason: 'security_prompt' | 'locked' | 'unknown_page' };
+
+export interface LoginForm {
+  username: string;
+  password: string;
+  submit: string;
+  /** Some banks put the CAPTCHA inside the login form. */
+  captcha?: { input: string; image: string };
+}
+
+export interface CodeForm {
+  input: string;
+  submit: string;
+}
+
+export interface CaptchaForm extends CodeForm {
+  image: string;
+}
+
+export type UrlState = 'pre_login' | 'post_login' | 'unknown';
+
+/**
+ * Everything bank-specific lives in one adapter file. A page change at the
+ * bank is fixed in that file and its fixtures. Every method is a pure function
+ * of the parsed page, so each one is tested on saved pages.
+ */
+export interface BankAdapter {
+  /** Stable id, matches LoginTarget.bank. */
+  bank: string;
+  displayName: string;
+  /** Exact https origins the bank pages may load from. Anything else stops the step. */
+  origins: readonly string[];
+  loginUrl: string;
+  /** Layouts this adapter supports; the harness needs a fixture for every (view, layout). */
+  layouts: readonly Layout[];
+  /** Views this adapter recognizes; must include 'unknown'. */
+  views: readonly View[];
+  /** Highest login mode the engine may use for this bank (HDFC: user_types). */
+  maxLoginMode: LoginMode;
+
+  classify(page: ParsedPage): Classification;
+  /**
+   * Reads only the URL, so the engine can tell when a login typed by kupraki
+   * finished without injecting anything into the login page.
+   */
+  urlState(url: string): UrlState;
+  next(goal: Goal, page: ParsedPage, c: Classification): Action[] | Stage;
+  /**
+   * A logged-in page to go back to when a read lands on a page the adapter
+   * does not recognize (for example after an earlier read failed there).
+   * The engine uses it at most once per step. Return null to have no recovery.
+   */
+  recoverUrl(layout: Layout): string | null;
+
+  loginForm(page: ParsedPage, c: Classification): LoginForm | null;
+  otpForm(page: ParsedPage, c: Classification): CodeForm | null;
+  captchaForm(page: ParsedPage, c: Classification): CaptchaForm | null;
+
+  extractAccounts(page: ParsedPage): AccountRead[];
+  /** FDs on this page that belong to `account` (the adapter applies the bank's linking rules). */
+  extractFds(page: ParsedPage, account: AccountTarget): FdRead[];
+}

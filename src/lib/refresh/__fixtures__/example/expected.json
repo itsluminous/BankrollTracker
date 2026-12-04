@@ -1,0 +1,197 @@
+{
+  "bank": "EXAMPLE",
+  "note": "Synthetic pages; no real bank content.",
+  "fixtures": [
+    {
+      "file": "desktop/login.html",
+      "url": "https://bank.example/login",
+      "view": "login",
+      "layout": "desktop"
+    },
+    {
+      "file": "desktop/login-bad-credentials.html",
+      "url": "https://bank.example/login?e=1",
+      "view": "login",
+      "layout": "desktop",
+      "notice": "bad_credentials"
+    },
+    {
+      "file": "desktop/captcha.html",
+      "url": "https://bank.example/login/captcha",
+      "view": "captcha",
+      "layout": "desktop"
+    },
+    {
+      "file": "desktop/captcha-wrong.html",
+      "url": "https://bank.example/login/captcha?e=1",
+      "view": "captcha",
+      "layout": "desktop",
+      "notice": "wrong_captcha"
+    },
+    {
+      "file": "desktop/otp.html",
+      "url": "https://bank.example/login/otp",
+      "view": "otp",
+      "layout": "desktop"
+    },
+    {
+      "file": "desktop/otp-wrong.html",
+      "url": "https://bank.example/login/otp?e=1",
+      "view": "otp",
+      "layout": "desktop",
+      "notice": "wrong_otp"
+    },
+    {
+      "file": "desktop/otp-disabled.html",
+      "url": "https://bank.example/login/otp?d=1",
+      "view": "otp",
+      "layout": "desktop"
+    },
+    {
+      "file": "desktop/home.html",
+      "url": "https://bank.example/app/home",
+      "view": "home",
+      "layout": "desktop"
+    },
+    {
+      "file": "desktop/accounts.html",
+      "url": "https://bank.example/app/accounts",
+      "view": "accounts",
+      "layout": "desktop",
+      "accounts": [
+        {
+          "last4": "1234",
+          "kind": "savings",
+          "balance": 123456.78
+        },
+        {
+          "last4": "5678",
+          "kind": "current",
+          "balance": -2500
+        }
+      ]
+    },
+    {
+      "file": "desktop/fds.html",
+      "url": "https://bank.example/app/deposits",
+      "view": "fds",
+      "layout": "desktop",
+      "fds": {
+        "1234": [
+          {
+            "linkedLast4": "1234",
+            "principal": 50000,
+            "maturityDate": "2027-03-15"
+          },
+          {
+            "linkedLast4": "1234",
+            "principal": 100000,
+            "maturityDate": "2027-12-01"
+          }
+        ],
+        "5678": [
+          {
+            "linkedLast4": "5678",
+            "principal": 25000,
+            "maturityDate": "2028-06-30"
+          }
+        ],
+        "9999": []
+      }
+    },
+    {
+      "file": "desktop/security-prompt.html",
+      "url": "https://bank.example/app/welcome",
+      "view": "security_prompt",
+      "layout": "desktop"
+    },
+    {
+      "file": "desktop/unknown.html",
+      "url": "https://bank.example/maintenance",
+      "view": "unknown",
+      "layout": "desktop"
+    },
+    {
+      "file": "mobile/login.html",
+      "url": "https://m.bank.example/login",
+      "view": "login",
+      "layout": "mobile"
+    },
+    {
+      "file": "mobile/login-wrong-captcha.html",
+      "url": "https://m.bank.example/login?e=1",
+      "view": "login",
+      "layout": "mobile",
+      "notice": "wrong_captcha"
+    },
+    {
+      "file": "mobile/captcha.html",
+      "url": "https://m.bank.example/login/captcha",
+      "view": "captcha",
+      "layout": "mobile"
+    },
+    {
+      "file": "mobile/otp.html",
+      "url": "https://m.bank.example/login/otp",
+      "view": "otp",
+      "layout": "mobile"
+    },
+    {
+      "file": "mobile/home.html",
+      "url": "https://m.bank.example/app/home",
+      "view": "home",
+      "layout": "mobile"
+    },
+    {
+      "file": "mobile/accounts.html",
+      "url": "https://m.bank.example/app/accounts",
+      "view": "accounts",
+      "layout": "mobile",
+      "accounts": [
+        {
+          "last4": "1234",
+          "kind": "savings",
+          "balance": 123456.78
+        },
+        {
+          "last4": "5678",
+          "kind": "current",
+          "balance": -2500
+        }
+      ]
+    },
+    {
+      "file": "mobile/fds.html",
+      "url": "https://m.bank.example/app/deposits",
+      "view": "fds",
+      "layout": "mobile",
+      "fds": {
+        "1234": [
+          {
+            "linkedLast4": "1234",
+            "principal": 50000,
+            "maturityDate": "2027-03-15"
+          },
+          {
+            "linkedLast4": "1234",
+            "principal": 100000,
+            "maturityDate": "2027-12-01"
+          }
+        ],
+        "5678": []
+      }
+    },
+    {
+      "file": "mobile/security-prompt.html",
+      "url": "https://m.bank.example/app/welcome",
+      "view": "security_prompt",
+      "layout": "mobile"
+    },
+    {
+      "file": "mobile/unknown.html",
+      "url": "https://m.bank.example/expired",
+      "view": "unknown",
+      "layout": "mobile"
+    }
+  ]
+}
