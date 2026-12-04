@@ -48,3 +48,4 @@ firestore-debug.log
 automation/config.json
 automation/output/
 automation/temp_result.json
+automation/.secret*
