@@ -8,7 +8,9 @@
 -- a transaction that ends in ROLLBACK, apart from the migration itself, which
 -- only psql's \i can load. Run it with psql only.
 --
--- It needs an empty plain Postgres 15+ database, for example a container:
+-- It needs an empty plain Postgres 15+ database of its own. It creates the
+-- cluster-wide roles anon, authenticated and service_role, so use a throwaway
+-- container, not a shared local server:
 --
 --   docker run --rm -d --name bankroll-verify -e POSTGRES_PASSWORD=verify \
 --     -p 127.0.0.1:54329:5432 postgres:16
@@ -54,6 +56,9 @@ begin
   if not exists (select 1 from pg_roles where rolname = 'authenticated') then
     create role authenticated nologin;
   end if;
+  if not exists (select 1 from pg_roles where rolname = 'service_role') then
+    create role service_role nologin bypassrls;
+  end if;
 end
 $$;
 
@@ -75,12 +80,12 @@ begin
 end
 $$;
 
-grant usage on schema public, auth to anon, authenticated;
-grant execute on function auth.uid() to anon, authenticated;
+grant usage on schema public, auth to anon, authenticated, service_role;
+grant execute on function auth.uid() to anon, authenticated, service_role;
 -- Supabase grants new public tables and functions to the API roles by default.
-alter default privileges in schema public grant all on tables to anon, authenticated;
-alter default privileges in schema public grant all on sequences to anon, authenticated;
-alter default privileges in schema public grant execute on functions to anon, authenticated;
+alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
 
 -- 2. Original schema, as in DB_Setup.sql at ef7cff3.
 create table public.daily_records (
@@ -307,6 +312,28 @@ begin
     raise exception 'FAIL rpc: B''s own account was not updated';
   end if;
   raise notice 'PASS rls: B''s snapshot updated B''s row';
+
+  -- Owner tie through the API: B cannot hang rows under A's day or A's account.
+  begin
+    insert into public.accounts (daily_record_id, user_id, holder_name, bank_name, account_number, balance)
+    values ('a1000000-0000-4000-8000-000000000002', 'bbbbbbbb-0000-4000-8000-000000000002', 'Synthetic B', 'TESTBANK', '55555555', 1);
+    raise exception 'FAIL integrity: B added an account row under A''s day';
+  exception when foreign_key_violation then
+    raise notice 'PASS integrity: B cannot add an account row under A''s day';
+  end;
+  begin
+    update public.fixed_deposits set account_id = 'a2000000-0000-4000-8000-000000000002'
+    where id = 'b3000000-0000-4000-8000-000000000001';
+    raise exception 'FAIL integrity: B moved an FD under A''s account';
+  exception when foreign_key_violation then
+    raise notice 'PASS integrity: B cannot move an FD under A''s account';
+  end;
+  begin
+    truncate public.daily_records;
+    raise exception 'FAIL grants: authenticated truncated daily_records';
+  exception when insufficient_privilege then
+    raise notice 'PASS grants: authenticated cannot truncate the original tables';
+  end;
 end
 $$;
 
@@ -509,14 +536,25 @@ begin
   end if;
   raise notice 'PASS rpc: new day created';
 
-  -- A cannot link B's bank account.
+  -- A cannot link B's bank account (the update path: the row is A's unlinked
+  -- manual row for this account).
   begin
     perform public.upsert_daily_snapshot('2026-12-04',
       '[{"bank_account_id":"bbbb2222-0000-4000-8000-000000000001","holder_name":"Synthetic A",
-         "bank_name":"TESTBANK","account_number":"00001111","balance":1}]'::jsonb);
+         "bank_name":"TESTBANK RENAMED","account_number":"00001111","balance":1}]'::jsonb);
     raise exception 'FAIL rpc: A linked an account row to B''s bank account';
   exception when foreign_key_violation then
     raise notice 'PASS rpc: another user''s bank_account_id is rejected';
+  end;
+
+  -- The same account twice in one call: refused.
+  begin
+    perform public.upsert_daily_snapshot('2026-12-04',
+      '[{"holder_name":"Synthetic A","bank_name":"OTHERBANK","account_number":"00002222","balance":1},
+        {"holder_name":"Synthetic A","bank_name":"otherbank","account_number":"00002222","balance":2}]'::jsonb);
+    raise exception 'FAIL rpc: a duplicated account in one call was accepted';
+  exception when invalid_parameter_value then
+    raise notice 'PASS rpc: a duplicated account in one call is refused';
   end;
 
   -- Two manual rows for the same account and day: refuse rather than guess.
@@ -535,7 +573,25 @@ $$;
 
 reset role;
 
--- 4f. No identity: refused.
+-- 4f. Deleting a user removes all of their rows along every cascade path, and
+-- only theirs.
+do $$
+begin
+  delete from auth.users where id = 'bbbbbbbb-0000-4000-8000-000000000002';
+  if exists (select 1 from public.daily_records where user_id = 'bbbbbbbb-0000-4000-8000-000000000002')
+     or exists (select 1 from public.accounts where user_id = 'bbbbbbbb-0000-4000-8000-000000000002')
+     or exists (select 1 from public.bank_logins where user_id = 'bbbbbbbb-0000-4000-8000-000000000002')
+     or exists (select 1 from public.bank_accounts where user_id = 'bbbbbbbb-0000-4000-8000-000000000002') then
+    raise exception 'FAIL cascade: a deleted user''s rows remain';
+  end if;
+  if not exists (select 1 from public.accounts where user_id = 'aaaaaaaa-0000-4000-8000-000000000001') then
+    raise exception 'FAIL cascade: deleting B removed A''s rows';
+  end if;
+  raise notice 'PASS cascade: deleting a user removes exactly their rows';
+end
+$$;
+
+-- 4g. No identity: refused.
 do $$
 begin
   perform set_config('request.jwt.claims', '', true);

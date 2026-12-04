@@ -73,6 +73,10 @@ describe('bytea helpers', () => {
     expect(byteaToBytes('\\x').length).toBe(0);
   });
 
+  it('decodes upper-case hex', () => {
+    expect(Array.from(byteaToBytes('\\xABFF'))).toEqual([171, 255]);
+  });
+
   it('rejects text that is not \\x hex', () => {
     expect(() => byteaToBytes('00ff')).toThrow();
     expect(() => byteaToBytes('\\x0')).toThrow();
@@ -141,6 +145,15 @@ describe('upsertDailySnapshot', () => {
     ['a bad bankAccountId', '2026-12-05', [account({ bankAccountId: 'not-a-uuid' })]],
     ['a bad FD date', '2026-12-05', [account({ fds: [{ principal: 1, maturityDate: '2027-13-01' }] })]],
     ['a negative FD principal', '2026-12-05', [account({ fds: [{ principal: -1, maturityDate: '2027-01-01' }] })]],
+    ['the same account twice', '2026-12-05', [account(), account({ bankName: 'testbank', balance: 1 })]],
+    [
+      'the same link twice',
+      '2026-12-05',
+      [
+        account({ bankAccountId: '11111111-2222-4333-8444-555555555555' }),
+        account({ bankAccountId: '11111111-2222-4333-8444-555555555555', accountNumber: '2' }),
+      ],
+    ],
   ])('rejects %s before any call', async (_label, date, accounts) => {
     const { client, calls } = fakeClient(okResult);
     await expect(upsertDailySnapshot(client, date as string, accounts as SnapshotAccountInput[])).rejects.toThrow();
@@ -214,7 +227,9 @@ describe('bank logins', () => {
   });
 
   it.each([
-    ['a short IV', { passwordIv: bytes(16, 4) }],
+    ['a short IV', { passwordIv: bytes(8, 4) }],
+    ['a long IV', { passwordIv: bytes(16, 4) }],
+    ['an empty holder name', { holderName: ' ' }],
     ['a short ciphertext', { usernameCt: bytes(16, 1) }],
     ['a long hint', { usernameHint: '12345' }],
     ['a hint with symbols', { usernameHint: 'a@1' }],
@@ -283,6 +298,18 @@ describe('vault key', () => {
     expect(key.wrappedDek).toEqual(bytes(49, 8));
   });
 
+  it.each([
+    ['a short salt', { salt: bytes(8, 9) }],
+    ['a short wrapped key', { wrappedDek: bytes(16, 8) }],
+    ['a wrong-size IV', { wrapIv: bytes(16, 7) }],
+  ])('refuses %s before any call', async (_label, over) => {
+    const { client, calls } = fakeClient({ data: row, error: null });
+    await expect(
+      saveVaultKey(client, { salt: bytes(16, 9), wrappedDek: bytes(49, 8), wrapIv: bytes(12, 7), ...over }),
+    ).rejects.toThrow();
+    expect(calls).toHaveLength(0);
+  });
+
   it('refuses fewer than 600000 iterations', async () => {
     const { client, calls } = fakeClient({ data: row, error: null });
     await expect(
@@ -330,6 +357,21 @@ describe('refresh runs and steps', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('refuses an empty or over-long device name', async () => {
+    const { client, calls } = fakeClient({ data: runRow, error: null });
+    await expect(createRefreshRun(client, { recordDate: '2026-12-05', mode: 'full', device: '' })).rejects.toThrow();
+    await expect(
+      createRefreshRun(client, { recordDate: '2026-12-05', mode: 'full', device: 'x'.repeat(101) }),
+    ).rejects.toThrow();
+    expect(calls).toHaveLength(0);
+  });
+
+  it('throws the Supabase error from a run insert', async () => {
+    const err = { message: 'denied' };
+    const { client } = fakeClient({ data: null, error: err });
+    await expect(createRefreshRun(client, { recordDate: '2026-12-05', mode: 'full', device: 'x' })).rejects.toBe(err);
+  });
+
   it('reads the latest run for a day', async () => {
     const { client, calls } = fakeClient({ data: runRow, error: null });
     const run = await getLatestRunForDate(client, '2026-12-05');
@@ -364,6 +406,8 @@ describe('refresh runs and steps', () => {
     expect(calls.find((c) => c.method === 'update')?.args[0]).toEqual({ status: 'failed', error_code: 'otp_timeout' });
     expect(calls.find((c) => c.method === 'eq')?.args).toEqual(['id', 's1']);
     expect(step.errorCode).toBe('otp_timeout');
+    await updateRefreshStep(client, 's1', { startedAt: 't0', finishedAt: 't1' });
+    expect(calls.filter((c) => c.method === 'update').pop()?.args[0]).toEqual({ started_at: 't0', finished_at: 't1' });
     await expect(updateRefreshStep(client, 's1', { errorCode: '<html>Login page</html>' })).rejects.toThrow();
     await expect(updateRefreshStep(client, 's1', {})).rejects.toThrow();
   });

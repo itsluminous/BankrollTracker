@@ -75,7 +75,8 @@ export function byteaToBytes(value: string): Uint8Array {
 export function isIsoDate(value: string): boolean {
   if (!DATE_RE.test(value)) return false;
   const [y, m, d] = value.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
+  const dt = new Date(0);
+  dt.setUTCFullYear(y, m - 1, d);
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
 }
 
@@ -106,6 +107,7 @@ export function validateSnapshotInput(date: string, accounts: SnapshotAccountInp
   if (!Array.isArray(accounts) || accounts.length < 1 || accounts.length > MAX_SNAPSHOT_ACCOUNTS) {
     throw new Error(`accounts must hold 1 to ${MAX_SNAPSHOT_ACCOUNTS} entries`);
   }
+  const seen = new Set<string>();
   accounts.forEach((acc, i) => {
     if (!nameOk(acc.holderName) || !nameOk(acc.bankName) || !nameOk(acc.accountNumber)) {
       throw new Error(`account ${i}: holderName, bankName and accountNumber need 1 to ${MAX_NAME_CHARS} characters`);
@@ -116,6 +118,13 @@ export function validateSnapshotInput(date: string, accounts: SnapshotAccountInp
     if (acc.bankAccountId != null && !UUID_RE.test(acc.bankAccountId)) {
       throw new Error(`account ${i}: bankAccountId must be a uuid`);
     }
+    const key = `m:${acc.bankName.trim().toLowerCase()}|${acc.accountNumber.trim()}`;
+    const linkKey = acc.bankAccountId != null ? `id:${acc.bankAccountId.toLowerCase()}` : null;
+    if (seen.has(key) || (linkKey !== null && seen.has(linkKey))) {
+      throw new Error(`account ${i}: appears more than once`);
+    }
+    seen.add(key);
+    if (linkKey !== null) seen.add(linkKey);
     if (acc.fds !== undefined) {
       if (!Array.isArray(acc.fds) || acc.fds.length > MAX_SNAPSHOT_FDS) {
         throw new Error(`account ${i}: fds must be an array of at most ${MAX_SNAPSHOT_FDS}`);
@@ -211,9 +220,10 @@ export async function upsertDailySnapshot(
   const p_accounts = accounts.map((acc) => {
     const item: Record<string, unknown> = {
       bank_account_id: acc.bankAccountId ?? null,
-      holder_name: acc.holderName.trim(),
-      bank_name: acc.bankName.trim(),
-      account_number: acc.accountNumber.trim(),
+      // Sent as given; the database trims spaces the same way for every caller.
+      holder_name: acc.holderName,
+      bank_name: acc.bankName,
+      account_number: acc.accountNumber,
       balance: acc.balance,
     };
     if (acc.fds !== undefined) {

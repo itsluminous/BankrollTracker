@@ -59,7 +59,8 @@ describe('bank refresh migration: shape', () => {
 
   it('stops on Postgres older than 15, then locks the existing tables', () => {
     expect(stmts[1]).toMatch(/^do \$\$ begin if current_setting\('server_version_num'\)::integer < 150000 then raise exception/);
-    expect(stmts[2]).toBe(
+    expect(stmts[2]).toBe("set local lock_timeout = '10s'");
+    expect(stmts[3]).toBe(
       'lock table public.daily_records,public.accounts,public.fixed_deposits in access exclusive mode',
     );
   });
@@ -79,7 +80,7 @@ describe('bank refresh migration: shape', () => {
   });
 
   it('runs the owner guard before any table, constraint or trigger is created', () => {
-    expect(guardIndex).toBe(3);
+    expect(guardIndex).toBe(4);
     expect(guardIndex).toBeLessThan(firstIndex(stmts, /^create trigger/));
     expect(guardIndex).toBeLessThan(firstIndex(stmts, /^create table/));
     expect(guardIndex).toBeLessThan(firstIndex(stmts, /add constraint/));
@@ -145,6 +146,12 @@ describe('bank refresh migration: row level security', () => {
     if (t !== 'vault_keys') expect(def).toMatch(/not null/);
   });
 
+  it('revokes TRUNCATE, REFERENCES and TRIGGER on the original tables from the API roles', () => {
+    expect(stmts).toContain(
+      'revoke truncate,references,trigger on table public.daily_records,public.accounts,public.fixed_deposits from anon,authenticated',
+    );
+  });
+
   it('every policy in the file is an owner-only policy', () => {
     const policies = stmts.filter((s) => s.startsWith('create policy'));
     expect(policies).toHaveLength(NEW_TABLES.length);
@@ -167,7 +174,12 @@ describe('bank refresh migration: row level security', () => {
     expect(fk('refresh_runs', 'parent_run_id', 'refresh_runs')).toBe(true);
     expect(fk('refresh_steps', 'run_id', 'refresh_runs')).toBe(true);
     expect(fk('refresh_steps', 'bank_login_id', 'bank_logins')).toBe(true);
-    expect(fk('refresh_steps', 'bank_account_id', 'bank_accounts')).toBe(true);
+    // A step's account must belong to the step's own login.
+    expect(
+      tableDefs('refresh_steps').some((d) =>
+        /foreign key\(bank_account_id,bank_login_id,user_id\) references public\.bank_accounts\(id,bank_login_id,user_id\)/.test(d),
+      ),
+    ).toBe(true);
   });
 });
 
@@ -239,7 +251,12 @@ describe('upsert_daily_snapshot', () => {
     expect(fnBody).toContain('where d.user_id = v_uid and d.record_date = p_date for update;');
   });
 
+  it('refuses the same account twice in one call', () => {
+    expect(fnBody).toContain("raise exception 'upsert_daily_snapshot: an account appears more than once in p_accounts'");
+  });
+
   it('caps the payload size', () => {
+    expect(fnBody).toContain('octet_length(p_accounts::text) > 262144');
     expect(fnBody).toContain('jsonb_array_length(p_accounts) > 50');
     expect(fnBody).toContain("jsonb_array_length(v_item -> 'fds') > 100");
   });

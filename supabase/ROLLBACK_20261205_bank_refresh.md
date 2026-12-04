@@ -58,6 +58,11 @@ drop table if exists public.bank_accounts;
 drop table if exists public.bank_logins;
 drop table if exists public.vault_keys;
 
+-- Optional: give back the privileges Supabase grants by default, which the
+-- migration revoked from the original tables.
+grant truncate, references, trigger on table public.daily_records, public.accounts, public.fixed_deposits
+  to anon, authenticated;
+
 commit;
 ```
 
@@ -69,7 +74,7 @@ To apply the migration again after (a), first move the old backups out of the wa
 
 Only if the data in `daily_records`, `accounts` or `fixed_deposits` is wrong and must go back to the moment the migration ran. This replaces their contents: every day saved or refreshed after the migration is lost. Take a Supabase dashboard backup first.
 
-It works whether or not (a) has run, because it lists the original columns explicitly. If (a) has not run, restored `accounts` rows get `source = 'manual'` and no link, exactly as the migration left them.
+It works whether or not (a) has run, because it lists the original columns explicitly. Rows of users deleted since the migration are skipped (their auth.users row is gone), so the counts are checked against the backups' rows for users that still exist. If (a) has not run, restored `accounts` rows get `source = 'manual'` and no link, exactly as the migration left them.
 
 ```sql
 begin;
@@ -84,21 +89,27 @@ delete from public.daily_records;
 -- Parents first.
 insert into public.daily_records (id, user_id, record_date, created_at)
 select id, user_id, record_date, created_at
-from public.backup_20261205_daily_records;
+from public.backup_20261205_daily_records b
+where exists (select 1 from auth.users u where u.id = b.user_id);
 
 insert into public.accounts (id, daily_record_id, user_id, holder_name, bank_name, account_number, balance, created_at)
 select id, daily_record_id, user_id, holder_name, bank_name, account_number, balance, created_at
-from public.backup_20261205_accounts;
+from public.backup_20261205_accounts b
+where exists (select 1 from auth.users u where u.id = b.user_id);
 
 insert into public.fixed_deposits (id, account_id, user_id, principal, maturity_date, created_at)
 select id, account_id, user_id, principal, maturity_date, created_at
-from public.backup_20261205_fixed_deposits;
+from public.backup_20261205_fixed_deposits b
+where exists (select 1 from auth.users u where u.id = b.user_id);
 
 do $$
 begin
-  if (select count(*) from public.daily_records) <> (select count(*) from public.backup_20261205_daily_records)
-     or (select count(*) from public.accounts) <> (select count(*) from public.backup_20261205_accounts)
-     or (select count(*) from public.fixed_deposits) <> (select count(*) from public.backup_20261205_fixed_deposits) then
+  if (select count(*) from public.daily_records)
+       <> (select count(*) from public.backup_20261205_daily_records b where exists (select 1 from auth.users u where u.id = b.user_id))
+     or (select count(*) from public.accounts)
+       <> (select count(*) from public.backup_20261205_accounts b where exists (select 1 from auth.users u where u.id = b.user_id))
+     or (select count(*) from public.fixed_deposits)
+       <> (select count(*) from public.backup_20261205_fixed_deposits b where exists (select 1 from auth.users u where u.id = b.user_id)) then
     raise exception 'restore aborted: counts do not match the backups';
   end if;
 end

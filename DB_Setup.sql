@@ -105,8 +105,8 @@
  -- Bank refresh schema (fresh install). Needs Postgres 15 or later.
  -- Run everything above first, then this section. It creates the same end
  -- state as supabase/migrations/20261205000000_bank_refresh.sql, without the
- -- backups, guard and row checks that the migration needs for existing data.
- -- An existing database must use the migration instead of this section.
+ -- backups, pre-flight check and row checks that the migration needs for
+ -- existing data. An existing database must use the migration instead.
  -- Section numbers below match the migration's.
  -- =====================================================================
 
@@ -149,6 +149,7 @@ create table public.bank_accounts (
   has_fds boolean not null default false,
   created_at timestamptz not null default now(),
   constraint bank_accounts_id_user_id_key unique (id, user_id),
+  constraint bank_accounts_id_login_user_key unique (id, bank_login_id, user_id),
   constraint bank_accounts_login_owner_fkey foreign key (bank_login_id, user_id)
     references public.bank_logins(id, user_id) on delete cascade
 );
@@ -168,7 +169,7 @@ create table public.refresh_runs (
   ),
   constraint refresh_runs_id_user_id_key unique (id, user_id),
   constraint refresh_runs_parent_owner_fkey foreign key (parent_run_id, user_id)
-    references public.refresh_runs(id, user_id)
+    references public.refresh_runs(id, user_id) on delete cascade
 );
 
 create table public.refresh_steps (
@@ -187,8 +188,8 @@ create table public.refresh_steps (
     references public.refresh_runs(id, user_id) on delete cascade,
   constraint refresh_steps_login_owner_fkey foreign key (bank_login_id, user_id)
     references public.bank_logins(id, user_id) on delete cascade,
-  constraint refresh_steps_account_owner_fkey foreign key (bank_account_id, user_id)
-    references public.bank_accounts(id, user_id) on delete cascade
+  constraint refresh_steps_account_owner_fkey foreign key (bank_account_id, bank_login_id, user_id)
+    references public.bank_accounts(id, bank_login_id, user_id) on delete cascade
 );
 
 create index bank_logins_user_id_idx on public.bank_logins(user_id);
@@ -199,7 +200,7 @@ create index refresh_runs_parent_idx on public.refresh_runs(parent_run_id, user_
 create index refresh_steps_user_id_idx on public.refresh_steps(user_id);
 create index refresh_steps_run_idx on public.refresh_steps(run_id, user_id);
 create index refresh_steps_login_idx on public.refresh_steps(bank_login_id, user_id);
-create index refresh_steps_account_idx on public.refresh_steps(bank_account_id, user_id);
+create index refresh_steps_account_idx on public.refresh_steps(bank_account_id, bank_login_id, user_id);
 
 -- 3. Row Level Security: each user sees and writes only their own rows.
 alter table public.vault_keys enable row level security;
@@ -234,6 +235,11 @@ revoke all on table public.refresh_runs from anon;
 revoke truncate, references, trigger on table public.refresh_runs from authenticated;
 revoke all on table public.refresh_steps from anon;
 revoke truncate, references, trigger on table public.refresh_steps from authenticated;
+
+-- TRUNCATE skips RLS and row triggers; the API never needs it, nor REFERENCES
+-- or TRIGGER, on the original tables either.
+revoke truncate, references, trigger on table public.daily_records, public.accounts, public.fixed_deposits
+  from anon, authenticated;
 
 -- 4. New columns on accounts.
 alter table public.accounts add column if not exists bank_account_id uuid;
@@ -347,6 +353,8 @@ declare
   v_account_id uuid;
   v_linked uuid;
   v_maturity date;
+  v_key text;
+  v_seen text[] := '{}';
   v_results jsonb := '[]'::jsonb;
 begin
   if v_uid is null then
@@ -358,6 +366,9 @@ begin
   if p_accounts is null or jsonb_typeof(p_accounts) <> 'array'
      or jsonb_array_length(p_accounts) < 1 or jsonb_array_length(p_accounts) > 50 then
     raise exception 'upsert_daily_snapshot: p_accounts must be an array of 1 to 50 accounts' using errcode = '22023';
+  end if;
+  if octet_length(p_accounts::text) > 262144 then
+    raise exception 'upsert_daily_snapshot: p_accounts is larger than 256 KiB' using errcode = '22023';
   end if;
 
   insert into public.daily_records (user_id, record_date)
@@ -408,6 +419,18 @@ begin
     elsif jsonb_typeof(v_item -> 'bank_account_id') is distinct from 'null'
           and v_item ? 'bank_account_id' then
       raise exception 'upsert_daily_snapshot: bank_account_id must be a uuid or null' using errcode = '22023';
+    end if;
+
+    -- The same account twice in one call is a caller bug; refuse it. An
+    -- account is identified by its link (when given) and by bank name and number.
+    v_key := 'm:' || lower(v_bank_name) || '|' || v_account_number;
+    if v_key = any(v_seen)
+       or (v_bank_account_id is not null and ('id:' || v_bank_account_id::text) = any(v_seen)) then
+      raise exception 'upsert_daily_snapshot: an account appears more than once in p_accounts' using errcode = '22023';
+    end if;
+    v_seen := array_append(v_seen, v_key);
+    if v_bank_account_id is not null then
+      v_seen := array_append(v_seen, 'id:' || v_bank_account_id::text);
     end if;
 
     -- Find today's row for this account: first by its linked bank account, then

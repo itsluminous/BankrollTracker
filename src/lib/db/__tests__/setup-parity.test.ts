@@ -1,7 +1,7 @@
 /**
  * A fresh install (DB_Setup.sql) must end in the same schema as an existing
  * database that ran the migration. Every schema statement in the migration,
- * apart from the migration-only steps (transaction, lock, guard, backups,
+ * apart from the migration-only steps (transaction, lock and its timeout, guard, backups,
  * VALIDATE and the row checks), must appear in DB_Setup.sql unchanged, with
  * NOT VALID removed.
  */
@@ -13,6 +13,7 @@ const setup = statementsOf(SETUP_FILE);
 const migrationOnly = (s: string) =>
   /^(begin|commit)$/.test(s) ||
   s.startsWith('lock table') ||
+  s.startsWith('set local ') ||
   s.startsWith('do $$') ||
   s.includes('backup_20261205_') ||
   / validate constraint /.test(s);
@@ -36,7 +37,7 @@ describe('DB_Setup.sql matches the migration end state', () => {
 
   it('carries none of the migration-only steps', () => {
     expect(setup.some((s) => s.includes('backup_20261205_'))).toBe(false);
-    expect(setup.some((s) => s.startsWith('lock table') || s.startsWith('do $$'))).toBe(false);
+    expect(setup.some((s) => s.startsWith('lock table') || s.startsWith('set local ') || s.startsWith('do $$'))).toBe(false);
     expect(setup.some((s) => / not valid$/.test(s) || / validate constraint /.test(s))).toBe(false);
     expect(setup.some((s) => /^(begin|commit)$/.test(s))).toBe(false);
   });
