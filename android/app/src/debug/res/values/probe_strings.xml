@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="probe_label">Bank probe (debug)</string>
+    <string name="probe_banner">Debug probe: the app injects nothing. Type the login yourself. Stop at the first \"reset your password\" message and never tap Reset. At most one try a day.</string>
+    <string name="probe_url_hint">https://...</string>
+    <string name="probe_open">Open</string>
+    <string name="probe_back">Back</string>
+    <string name="probe_close_window">Close window</string>
+    <string name="probe_status_idle">Nothing loaded. Check the address, then tap Open.</string>
+</resources>
