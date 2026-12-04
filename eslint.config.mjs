@@ -18,6 +18,12 @@ const config = [
       "build/**",
       "dist/**",
       ".cache/**",
+      // Capacitor Android: Gradle outputs and the web assets copied by
+      // `cap sync` are generated, not source.
+      "android/**/build/**",
+      "android/.gradle/**",
+      "android/app/src/main/assets/**",
+      "android/capacitor-cordova-android-plugins/**",
     ],
   },
   ...compat.extends("next/core-web-vitals"),
