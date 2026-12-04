@@ -17,6 +17,7 @@
     "emailRequiredDescription": "कृपया अपना पासवर्ड रीसेट करने क�� लिए अपना ईमेल पता दर्ज करें।",
     "passwordResetTitle": "पासवर्ड रीसेट ईमेल भेजा गया",
     "passwordResetDescription": "अपना पासवर्ड रीसेट करने के लिए एक लिंक के लिए अपना ईमेल जांचें।",
+    "passwordResetUnavailable": "इस ऐप बिल्ड में पासवर्ड रीसेट सेट नहीं है। कृपया वेब ऐप से अपना पासवर्ड रीसेट करें।",
     "errorTitle": "त्रुटि"
   },
   "bankroll": {
