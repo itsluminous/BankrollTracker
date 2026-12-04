@@ -9,13 +9,23 @@ import { Skeleton } from '@/components/ui/skeleton';
 
 const publicPaths = ['/auth/login', '/auth/update-password'];
 
+/**
+ * Strip trailing slashes so '/auth/login/' (a static host may serve either
+ * form) matches '/auth/login'. The root stays '/'.
+ */
+export function normalizePathname(pathname: string | null): string {
+  if (!pathname) return '/';
+  const trimmed = pathname.replace(/\/+$/, '');
+  return trimmed === '' ? '/' : trimmed;
+}
+
 export function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   // If the auth check hangs (e.g., paused Supabase project), detect it and
   // show a note instead of an endless skeleton
   const dbUnavailable = useSupabaseWatchdog(loading);
   const router = useRouter();
-  const pathname = usePathname();
+  const pathname = normalizePathname(usePathname());
   const searchParams = useSearchParams();
 
   useEffect(() => {

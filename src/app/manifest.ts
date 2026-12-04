@@ -1,4 +1,7 @@
 import { MetadataRoute } from 'next'
+
+// Required by `output: 'export'`: emit /manifest.webmanifest as a static file.
+export const dynamic = 'force-static'
  
 export default function manifest(): MetadataRoute.Manifest {
   return {
