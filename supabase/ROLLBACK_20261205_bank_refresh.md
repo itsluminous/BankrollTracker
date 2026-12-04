@@ -1,0 +1,112 @@
+# Rollback: 20261205000000_bank_refresh
+
+Migration: `supabase/migrations/20261205000000_bank_refresh.sql`.
+This note is kept outside `supabase/migrations/` on purpose, so no tool ever runs it as a migration. Everything here is for kupraki to run by hand, in the Supabase SQL editor or with `psql -v ON_ERROR_STOP=1`, and only after deciding to.
+
+## What the migration leaves behind to roll back with
+
+Three backup tables, taken inside the migration's transaction after the pre-flight guard and before any change:
+
+| Backup | Copy of | Columns |
+|---|---|---|
+| `public.backup_20261205_daily_records` | `public.daily_records` | id, user_id, record_date, created_at |
+| `public.backup_20261205_accounts` | `public.accounts` | id, daily_record_id, user_id, holder_name, bank_name, account_number, balance, created_at |
+| `public.backup_20261205_fixed_deposits` | `public.fixed_deposits` | id, account_id, user_id, principal, maturity_date, created_at |
+
+They have RLS on, no policy, and no grants to `anon` or `authenticated`, so the app and the REST API cannot read them. The SQL editor (as `postgres`) can.
+
+The migration itself never deletes or rewrites an existing row; its last step checks every old row is still present and unchanged and aborts the whole transaction otherwise. So a rollback is usually only needed to remove the new schema, not to recover data.
+
+## (a) Remove the new schema, keep all data in the original tables
+
+This drops only objects the migration created. It keeps the three original tables, every row in them (including rows the app or the upsert function wrote after the migration), and the backups.
+
+What it loses: anything stored in the five new tables (encrypted bank logins, the vault key, refresh history) and the `source`, `refreshed_at` and `bank_account_id` values on `accounts`.
+
+```sql
+begin;
+
+revoke all on function public.upsert_daily_snapshot(date, jsonb) from authenticated;
+drop function if exists public.upsert_daily_snapshot(date, jsonb);
+
+-- Owner-tied keys added to the original tables (dropped before the unique
+-- keys they depend on). The original single-column foreign keys stay.
+alter table public.accounts drop constraint if exists accounts_bank_account_owner_fkey;
+alter table public.fixed_deposits drop constraint if exists fixed_deposits_account_owner_fkey;
+alter table public.accounts drop constraint if exists accounts_daily_record_owner_fkey;
+alter table public.accounts drop constraint if exists accounts_id_user_id_key;
+alter table public.daily_records drop constraint if exists daily_records_id_user_id_key;
+alter table public.accounts drop constraint if exists accounts_source_check;
+
+drop index if exists public.accounts_daily_record_bank_account_key;
+drop index if exists public.accounts_daily_record_number_idx;
+drop index if exists public.accounts_bank_account_idx;
+
+alter table public.accounts
+  drop column if exists refreshed_at,
+  drop column if exists source,
+  drop column if exists bank_account_id;
+
+-- New tables, children first. Their policies and indexes go with them.
+drop table if exists public.refresh_steps;
+drop table if exists public.refresh_runs;
+drop table if exists public.bank_accounts;
+drop table if exists public.bank_logins;
+drop table if exists public.vault_keys;
+
+commit;
+```
+
+After (a), the app's existing screens work as before the migration (they never used the new objects). `DB_Setup.sql` would also need its "Bank refresh schema (fresh install)" section removed to match.
+
+## (b) Restore the original tables' contents from the backups
+
+Only if the data in `daily_records`, `accounts` or `fixed_deposits` is wrong and must go back to the moment the migration ran. This replaces their contents: every day saved or refreshed after the migration is lost. Take a Supabase dashboard backup first.
+
+It works whether or not (a) has run, because it lists the original columns explicitly. If (a) has not run, restored `accounts` rows get `source = 'manual'` and no link, exactly as the migration left them.
+
+```sql
+begin;
+
+lock table public.daily_records, public.accounts, public.fixed_deposits in access exclusive mode;
+
+-- Children first (the cascades would remove them anyway).
+delete from public.fixed_deposits;
+delete from public.accounts;
+delete from public.daily_records;
+
+-- Parents first.
+insert into public.daily_records (id, user_id, record_date, created_at)
+select id, user_id, record_date, created_at
+from public.backup_20261205_daily_records;
+
+insert into public.accounts (id, daily_record_id, user_id, holder_name, bank_name, account_number, balance, created_at)
+select id, daily_record_id, user_id, holder_name, bank_name, account_number, balance, created_at
+from public.backup_20261205_accounts;
+
+insert into public.fixed_deposits (id, account_id, user_id, principal, maturity_date, created_at)
+select id, account_id, user_id, principal, maturity_date, created_at
+from public.backup_20261205_fixed_deposits;
+
+do $$
+begin
+  if (select count(*) from public.daily_records) <> (select count(*) from public.backup_20261205_daily_records)
+     or (select count(*) from public.accounts) <> (select count(*) from public.backup_20261205_accounts)
+     or (select count(*) from public.fixed_deposits) <> (select count(*) from public.backup_20261205_fixed_deposits) then
+    raise exception 'restore aborted: counts do not match the backups';
+  end if;
+end
+$$;
+
+commit;
+```
+
+## (c) The backups stay
+
+Neither (a) nor (b) removes the backups. They stay until kupraki decides they are no longer needed (for example after two weeks of normal use), and then:
+
+```sql
+drop table public.backup_20261205_fixed_deposits;
+drop table public.backup_20261205_accounts;
+drop table public.backup_20261205_daily_records;
+```
