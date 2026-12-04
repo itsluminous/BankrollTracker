@@ -1,0 +1,205 @@
+/**
+ * Types for the bank refresh tables (supabase/migrations/20261205000000_bank_refresh.sql).
+ *
+ * Row types mirror the database columns (snake_case, bytea as PostgREST's
+ * "\x<hex>" text). App types are camelCase with bytea as Uint8Array.
+ * Credential fields are ciphertext and IV only; the key version is a header
+ * byte inside each ciphertext, so there is no key version field here.
+ */
+
+export type Bank = 'HDFC' | 'PNB';
+export type LoginMode = 'user_types' | 'autofill' | 'auto';
+export type BankAccountKind = 'savings' | 'current';
+export type RefreshMode = 'full' | 'retry_failed';
+export type RefreshRunStatus = 'running' | 'done' | 'partial' | 'cancelled';
+export type RefreshStepKind = 'login' | 'balance' | 'fds';
+export type RefreshStepStatus = 'pending' | 'running' | 'needs_user' | 'done' | 'failed' | 'skipped';
+/** Where an accounts row's balance came from. Existing rows are 'manual'. */
+export type AccountSource = 'manual' | 'refresh' | 'carried';
+
+/** bytea as PostgREST sends and accepts it: "\x" followed by hex digits. */
+export type ByteaHex = string;
+
+// ---- Database rows ---------------------------------------------------------
+
+export interface VaultKeyRow {
+  user_id: string;
+  kdf: 'pbkdf2-sha256';
+  iterations: number;
+  salt: ByteaHex;
+  wrapped_dek: ByteaHex;
+  wrap_iv: ByteaHex;
+  created_at: string;
+  rotated_at: string | null;
+}
+
+export interface BankLoginRow {
+  id: string;
+  bank: Bank;
+  holder_name: string;
+  username_ct: ByteaHex;
+  username_iv: ByteaHex;
+  password_ct: ByteaHex;
+  password_iv: ByteaHex;
+  username_hint: string | null;
+  login_mode: LoginMode;
+  sort_order: number;
+}
+
+export interface BankAccountRow {
+  id: string;
+  bank_login_id: string;
+  kind: BankAccountKind;
+  account_last4: string;
+  has_fds: boolean;
+}
+
+export interface RefreshRunRow {
+  id: string;
+  record_date: string;
+  mode: RefreshMode;
+  parent_run_id: string | null;
+  device: string;
+  status: RefreshRunStatus;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export interface RefreshStepRow {
+  id: string;
+  run_id: string;
+  bank_login_id: string;
+  bank_account_id: string | null;
+  kind: RefreshStepKind;
+  status: RefreshStepStatus;
+  error_code: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+/** Columns the migration adds to the existing accounts table. */
+export interface AccountRefreshColumns {
+  bank_account_id: string | null;
+  source: AccountSource;
+  refreshed_at: string | null;
+}
+
+// ---- App-side shapes -------------------------------------------------------
+
+export interface VaultKey {
+  kdf: 'pbkdf2-sha256';
+  iterations: number;
+  salt: Uint8Array;
+  wrappedDek: Uint8Array;
+  wrapIv: Uint8Array;
+  createdAt: string;
+  rotatedAt: string | null;
+}
+
+export interface NewVaultKey {
+  iterations?: number;
+  salt: Uint8Array;
+  wrappedDek: Uint8Array;
+  wrapIv: Uint8Array;
+}
+
+export interface BankLogin {
+  id: string;
+  bank: Bank;
+  holderName: string;
+  usernameCt: Uint8Array;
+  usernameIv: Uint8Array;
+  passwordCt: Uint8Array;
+  passwordIv: Uint8Array;
+  usernameHint: string | null;
+  loginMode: LoginMode;
+  sortOrder: number;
+}
+
+/** A login to store. The caller encrypts first; plaintext never reaches this module. */
+export interface NewBankLogin {
+  bank: Bank;
+  holderName: string;
+  usernameCt: Uint8Array;
+  usernameIv: Uint8Array;
+  passwordCt: Uint8Array;
+  passwordIv: Uint8Array;
+  usernameHint?: string | null;
+  loginMode?: LoginMode;
+  sortOrder?: number;
+}
+
+export interface BankAccount {
+  id: string;
+  bankLoginId: string;
+  kind: BankAccountKind;
+  accountLast4: string;
+  hasFds: boolean;
+}
+
+export interface RefreshRun {
+  id: string;
+  recordDate: string;
+  mode: RefreshMode;
+  parentRunId: string | null;
+  device: string;
+  status: RefreshRunStatus;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface NewRefreshRun {
+  recordDate: string;
+  mode: RefreshMode;
+  parentRunId?: string | null;
+  device: string;
+}
+
+export interface RefreshStep {
+  id: string;
+  runId: string;
+  bankLoginId: string;
+  bankAccountId: string | null;
+  kind: RefreshStepKind;
+  status: RefreshStepStatus;
+  errorCode: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface NewRefreshStep {
+  runId: string;
+  bankLoginId: string;
+  bankAccountId?: string | null;
+  kind: RefreshStepKind;
+  status?: RefreshStepStatus;
+}
+
+export interface RefreshStepUpdate {
+  status?: RefreshStepStatus;
+  errorCode?: string | null;
+  startedAt?: string | null;
+  finishedAt?: string | null;
+}
+
+export interface SnapshotFd {
+  principal: number;
+  /** yyyy-MM-dd */
+  maturityDate: string;
+}
+
+export interface SnapshotAccountInput {
+  /** Links the row to a bank_accounts row; omit for an unlinked account. */
+  bankAccountId?: string | null;
+  holderName: string;
+  bankName: string;
+  accountNumber: string;
+  balance: number;
+  /** Omit to keep the account's FDs for the day; [] removes them. */
+  fds?: SnapshotFd[];
+}
+
+export interface UpsertSnapshotResult {
+  dailyRecordId: string;
+  accounts: Array<{ accountId: string; bankAccountId: string | null; source: AccountSource }>;
+}

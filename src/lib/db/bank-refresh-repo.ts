@@ -1,0 +1,374 @@
+/**
+ * Data access for the bank refresh tables and upsert_daily_snapshot.
+ *
+ * Every function takes the caller's Supabase client, so it runs as the signed-
+ * in user and RLS applies. Inserts never send user_id: the column defaults to
+ * auth.uid() and RLS rejects any other value. Errors from Supabase are thrown
+ * as-is; validation errors never include the submitted values.
+ */
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type {
+  BankAccount,
+  BankAccountRow,
+  BankLogin,
+  BankLoginRow,
+  NewBankLogin,
+  NewRefreshRun,
+  NewRefreshStep,
+  NewVaultKey,
+  RefreshRun,
+  RefreshRunRow,
+  RefreshStep,
+  RefreshStepRow,
+  RefreshStepUpdate,
+  SnapshotAccountInput,
+  UpsertSnapshotResult,
+  VaultKey,
+  VaultKeyRow,
+} from './bank-refresh-types';
+
+export const MAX_SNAPSHOT_ACCOUNTS = 50;
+export const MAX_SNAPSHOT_FDS = 100;
+export const IV_BYTES = 12;
+/** One key-version header byte plus the 16-byte AES-GCM tag. */
+export const MIN_CIPHERTEXT_BYTES = 17;
+
+export const VAULT_KEY_COLUMNS = 'user_id,kdf,iterations,salt,wrapped_dek,wrap_iv,created_at,rotated_at';
+export const BANK_LOGIN_COLUMNS =
+  'id,bank,holder_name,username_ct,username_iv,password_ct,password_iv,username_hint,login_mode,sort_order';
+export const BANK_ACCOUNT_COLUMNS = 'id,bank_login_id,kind,account_last4,has_fds';
+export const REFRESH_RUN_COLUMNS = 'id,record_date,mode,parent_run_id,device,status,started_at,finished_at';
+export const REFRESH_STEP_COLUMNS =
+  'id,run_id,bank_login_id,bank_account_id,kind,status,error_code,started_at,finished_at';
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ERROR_CODE_RE = /^[a-z_]{1,40}$/;
+
+// ---- bytea -----------------------------------------------------------------
+
+/** Encode bytes the way PostgREST accepts bytea: "\x" + hex. */
+export function bytesToBytea(bytes: Uint8Array): string {
+  let hex = '';
+  for (const b of bytes) hex += b.toString(16).padStart(2, '0');
+  return `\\x${hex}`;
+}
+
+/** Decode PostgREST's bytea text ("\x" + hex) into bytes. */
+export function byteaToBytes(value: string): Uint8Array {
+  if (!/^\\x(?:[0-9a-fA-F]{2})*$/.test(value)) {
+    throw new Error('Expected bytea in \\x hex form');
+  }
+  const hex = value.slice(2);
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+// ---- validation ------------------------------------------------------------
+
+export function isIsoDate(value: string): boolean {
+  if (!DATE_RE.test(value)) return false;
+  const [y, m, d] = value.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+function nonEmpty(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function checkCipher(name: string, ct: Uint8Array, iv: Uint8Array): void {
+  if (!(ct instanceof Uint8Array) || ct.length < MIN_CIPHERTEXT_BYTES) {
+    throw new Error(`${name} ciphertext is too short`);
+  }
+  if (!(iv instanceof Uint8Array) || iv.length !== IV_BYTES) {
+    throw new Error(`${name} IV must be ${IV_BYTES} bytes`);
+  }
+}
+
+/** Same rules as upsert_daily_snapshot, checked before any network call. */
+export function validateSnapshotInput(date: string, accounts: SnapshotAccountInput[]): void {
+  if (!isIsoDate(date)) throw new Error('date must be a valid yyyy-MM-dd date');
+  if (!Array.isArray(accounts) || accounts.length < 1 || accounts.length > MAX_SNAPSHOT_ACCOUNTS) {
+    throw new Error(`accounts must hold 1 to ${MAX_SNAPSHOT_ACCOUNTS} entries`);
+  }
+  accounts.forEach((acc, i) => {
+    if (!nonEmpty(acc.holderName) || !nonEmpty(acc.bankName) || !nonEmpty(acc.accountNumber)) {
+      throw new Error(`account ${i}: holderName, bankName and accountNumber are required`);
+    }
+    if (!Number.isSafeInteger(acc.balance)) {
+      throw new Error(`account ${i}: balance must be an integer`);
+    }
+    if (acc.bankAccountId != null && !UUID_RE.test(acc.bankAccountId)) {
+      throw new Error(`account ${i}: bankAccountId must be a uuid`);
+    }
+    if (acc.fds !== undefined) {
+      if (!Array.isArray(acc.fds) || acc.fds.length > MAX_SNAPSHOT_FDS) {
+        throw new Error(`account ${i}: fds must be an array of at most ${MAX_SNAPSHOT_FDS}`);
+      }
+      acc.fds.forEach((fd, j) => {
+        if (!Number.isSafeInteger(fd.principal) || fd.principal < 0 || !isIsoDate(fd.maturityDate)) {
+          throw new Error(`account ${i} fd ${j}: needs a non-negative integer principal and a yyyy-MM-dd maturityDate`);
+        }
+      });
+    }
+  });
+}
+
+// ---- mapping ---------------------------------------------------------------
+
+function toVaultKey(row: VaultKeyRow): VaultKey {
+  return {
+    kdf: row.kdf,
+    iterations: row.iterations,
+    salt: byteaToBytes(row.salt),
+    wrappedDek: byteaToBytes(row.wrapped_dek),
+    wrapIv: byteaToBytes(row.wrap_iv),
+    createdAt: row.created_at,
+    rotatedAt: row.rotated_at,
+  };
+}
+
+function toBankLogin(row: BankLoginRow): BankLogin {
+  return {
+    id: row.id,
+    bank: row.bank,
+    holderName: row.holder_name,
+    usernameCt: byteaToBytes(row.username_ct),
+    usernameIv: byteaToBytes(row.username_iv),
+    passwordCt: byteaToBytes(row.password_ct),
+    passwordIv: byteaToBytes(row.password_iv),
+    usernameHint: row.username_hint,
+    loginMode: row.login_mode,
+    sortOrder: row.sort_order,
+  };
+}
+
+function toBankAccount(row: BankAccountRow): BankAccount {
+  return {
+    id: row.id,
+    bankLoginId: row.bank_login_id,
+    kind: row.kind,
+    accountLast4: row.account_last4,
+    hasFds: row.has_fds,
+  };
+}
+
+function toRefreshRun(row: RefreshRunRow): RefreshRun {
+  return {
+    id: row.id,
+    recordDate: row.record_date,
+    mode: row.mode,
+    parentRunId: row.parent_run_id,
+    device: row.device,
+    status: row.status,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+  };
+}
+
+function toRefreshStep(row: RefreshStepRow): RefreshStep {
+  return {
+    id: row.id,
+    runId: row.run_id,
+    bankLoginId: row.bank_login_id,
+    bankAccountId: row.bank_account_id,
+    kind: row.kind,
+    status: row.status,
+    errorCode: row.error_code,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+  };
+}
+
+// ---- upsert_daily_snapshot -------------------------------------------------
+
+/**
+ * Save the given accounts for one day in one transaction. Accounts not listed
+ * are untouched. An account without `fds` keeps its FDs; `fds: []` clears them.
+ */
+export async function upsertDailySnapshot(
+  client: SupabaseClient,
+  date: string,
+  accounts: SnapshotAccountInput[],
+): Promise<UpsertSnapshotResult> {
+  validateSnapshotInput(date, accounts);
+
+  const p_accounts = accounts.map((acc) => {
+    const item: Record<string, unknown> = {
+      bank_account_id: acc.bankAccountId ?? null,
+      holder_name: acc.holderName.trim(),
+      bank_name: acc.bankName.trim(),
+      account_number: acc.accountNumber.trim(),
+      balance: acc.balance,
+    };
+    if (acc.fds !== undefined) {
+      item.fds = acc.fds.map((fd) => ({ principal: fd.principal, maturity_date: fd.maturityDate }));
+    }
+    return item;
+  });
+
+  const { data, error } = await client.rpc('upsert_daily_snapshot', { p_date: date, p_accounts });
+  if (error) throw error;
+
+  const result = data as {
+    daily_record_id: string;
+    accounts: Array<{ account_id: string; bank_account_id: string | null; source: UpsertSnapshotResult['accounts'][number]['source'] }>;
+  };
+  return {
+    dailyRecordId: result.daily_record_id,
+    accounts: result.accounts.map((a) => ({
+      accountId: a.account_id,
+      bankAccountId: a.bank_account_id,
+      source: a.source,
+    })),
+  };
+}
+
+// ---- vault_keys ------------------------------------------------------------
+
+/** The caller's wrapped data key, or null if the vault is not set up. */
+export async function getVaultKey(client: SupabaseClient): Promise<VaultKey | null> {
+  const { data, error } = await client.from('vault_keys').select(VAULT_KEY_COLUMNS).maybeSingle();
+  if (error) throw error;
+  return data ? toVaultKey(data as VaultKeyRow) : null;
+}
+
+export async function saveVaultKey(client: SupabaseClient, key: NewVaultKey): Promise<VaultKey> {
+  if (!(key.salt instanceof Uint8Array) || key.salt.length < 16) throw new Error('salt must be at least 16 bytes');
+  checkCipher('wrapped key', key.wrappedDek, key.wrapIv);
+  if (key.iterations !== undefined && (!Number.isInteger(key.iterations) || key.iterations < 600000)) {
+    throw new Error('iterations must be at least 600000');
+  }
+  const payload: Record<string, unknown> = {
+    salt: bytesToBytea(key.salt),
+    wrapped_dek: bytesToBytea(key.wrappedDek),
+    wrap_iv: bytesToBytea(key.wrapIv),
+  };
+  if (key.iterations !== undefined) payload.iterations = key.iterations;
+  const { data, error } = await client.from('vault_keys').insert(payload).select(VAULT_KEY_COLUMNS).single();
+  if (error) throw error;
+  return toVaultKey(data as VaultKeyRow);
+}
+
+// ---- bank_logins / bank_accounts -------------------------------------------
+
+export async function listBankLogins(client: SupabaseClient): Promise<BankLogin[]> {
+  const { data, error } = await client
+    .from('bank_logins')
+    .select(BANK_LOGIN_COLUMNS)
+    .order('sort_order', { ascending: true });
+  if (error) throw error;
+  return ((data ?? []) as BankLoginRow[]).map(toBankLogin);
+}
+
+export async function insertBankLogin(client: SupabaseClient, login: NewBankLogin): Promise<BankLogin> {
+  if (!nonEmpty(login.holderName)) throw new Error('holderName is required');
+  checkCipher('username', login.usernameCt, login.usernameIv);
+  checkCipher('password', login.passwordCt, login.passwordIv);
+  if (login.usernameHint != null && login.usernameHint.length > 4) {
+    throw new Error('usernameHint holds at most 4 characters');
+  }
+  const payload: Record<string, unknown> = {
+    bank: login.bank,
+    holder_name: login.holderName.trim(),
+    username_ct: bytesToBytea(login.usernameCt),
+    username_iv: bytesToBytea(login.usernameIv),
+    password_ct: bytesToBytea(login.passwordCt),
+    password_iv: bytesToBytea(login.passwordIv),
+    username_hint: login.usernameHint ?? null,
+  };
+  if (login.loginMode !== undefined) payload.login_mode = login.loginMode;
+  if (login.sortOrder !== undefined) payload.sort_order = login.sortOrder;
+  const { data, error } = await client.from('bank_logins').insert(payload).select(BANK_LOGIN_COLUMNS).single();
+  if (error) throw error;
+  return toBankLogin(data as BankLoginRow);
+}
+
+export async function listBankAccounts(client: SupabaseClient): Promise<BankAccount[]> {
+  const { data, error } = await client.from('bank_accounts').select(BANK_ACCOUNT_COLUMNS);
+  if (error) throw error;
+  return ((data ?? []) as BankAccountRow[]).map(toBankAccount);
+}
+
+// ---- refresh_runs / refresh_steps ------------------------------------------
+
+export async function createRefreshRun(client: SupabaseClient, run: NewRefreshRun): Promise<RefreshRun> {
+  if (!isIsoDate(run.recordDate)) throw new Error('recordDate must be a valid yyyy-MM-dd date');
+  if (!nonEmpty(run.device) || run.device.length > 100) throw new Error('device must be 1 to 100 characters');
+  const hasParent = run.parentRunId != null;
+  if ((run.mode === 'retry_failed') !== hasParent) {
+    throw new Error('a retry_failed run needs parentRunId, and a full run must not have one');
+  }
+  const { data, error } = await client
+    .from('refresh_runs')
+    .insert({
+      record_date: run.recordDate,
+      mode: run.mode,
+      parent_run_id: run.parentRunId ?? null,
+      device: run.device,
+    })
+    .select(REFRESH_RUN_COLUMNS)
+    .single();
+  if (error) throw error;
+  return toRefreshRun(data as RefreshRunRow);
+}
+
+/** The most recently started run for a day, or null. */
+export async function getLatestRunForDate(client: SupabaseClient, recordDate: string): Promise<RefreshRun | null> {
+  if (!isIsoDate(recordDate)) throw new Error('recordDate must be a valid yyyy-MM-dd date');
+  const { data, error } = await client
+    .from('refresh_runs')
+    .select(REFRESH_RUN_COLUMNS)
+    .eq('record_date', recordDate)
+    .order('started_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  return data ? toRefreshRun(data as RefreshRunRow) : null;
+}
+
+export async function insertRefreshSteps(client: SupabaseClient, steps: NewRefreshStep[]): Promise<RefreshStep[]> {
+  if (steps.length === 0) return [];
+  const rows = steps.map((s) => {
+    if ((s.kind === 'login') !== (s.bankAccountId == null)) {
+      throw new Error('a login step has no bankAccountId; balance and fds steps need one');
+    }
+    const row: Record<string, unknown> = {
+      run_id: s.runId,
+      bank_login_id: s.bankLoginId,
+      bank_account_id: s.bankAccountId ?? null,
+      kind: s.kind,
+    };
+    if (s.status !== undefined) row.status = s.status;
+    return row;
+  });
+  const { data, error } = await client.from('refresh_steps').insert(rows).select(REFRESH_STEP_COLUMNS);
+  if (error) throw error;
+  return ((data ?? []) as RefreshStepRow[]).map(toRefreshStep);
+}
+
+export async function updateRefreshStep(
+  client: SupabaseClient,
+  stepId: string,
+  update: RefreshStepUpdate,
+): Promise<RefreshStep> {
+  if (update.errorCode != null && !ERROR_CODE_RE.test(update.errorCode)) {
+    throw new Error('errorCode must be a short lowercase code such as otp_timeout');
+  }
+  const payload: Record<string, unknown> = {};
+  if (update.status !== undefined) payload.status = update.status;
+  if (update.errorCode !== undefined) payload.error_code = update.errorCode;
+  if (update.startedAt !== undefined) payload.started_at = update.startedAt;
+  if (update.finishedAt !== undefined) payload.finished_at = update.finishedAt;
+  if (Object.keys(payload).length === 0) throw new Error('nothing to update');
+  const { data, error } = await client
+    .from('refresh_steps')
+    .update(payload)
+    .eq('id', stepId)
+    .select(REFRESH_STEP_COLUMNS)
+    .single();
+  if (error) throw error;
+  return toRefreshStep(data as RefreshStepRow);
+}
