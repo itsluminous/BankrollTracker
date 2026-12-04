@@ -1,5 +1,6 @@
-import { assertFieldName, canonicalUuid, fieldAad, wrapAad, type FieldName } from './aad';
+import { assertFieldName, canonicalUuid, encodeAad, fieldAad, wrapAad, type FieldName } from './aad';
 import {
+  assertWellFormed,
   concatBytes,
   copyBytes,
   fromBytea,
@@ -11,7 +12,8 @@ import {
   zeroBytes,
   type Bytes,
 } from './bytes';
-import { VaultError } from './errors';
+import { VaultError, type VaultErrorCode } from './errors';
+import type { ExtraKeyWrap } from './extra-wrap';
 import {
   DEK_BYTES,
   GCM_TAG_BYTES,
@@ -29,7 +31,10 @@ import {
 
 /**
  * The per-user key record (one `vault_keys` row). `wrappedDek` is
- * [key version byte] || AES-GCM(KEK, DEK) and carries no secret on its own.
+ *   [key version] || AES-GCM-wrap(KEK, DEK) (48) || key-check IV (12) || key-check tag (16)
+ * The key check is an AES-GCM tag over empty plaintext under the DEK; it lets
+ * every unlock path (passphrase or device wrap) prove it holds this record's
+ * data key, and reveals nothing about the key.
  */
 export interface VaultKeyRecord {
   userId: string;
@@ -50,7 +55,7 @@ export interface VaultKeysRow {
   wrap_iv: string;
 }
 
-/** One encrypted field: `ct` is [key version byte] || ciphertext || GCM tag. */
+/** One encrypted field: `ct` is [key version] || ciphertext || GCM tag. */
 export interface EncryptedField {
   ct: Uint8Array;
   iv: Uint8Array;
@@ -64,9 +69,17 @@ export interface BankLoginSecretColumns {
   password_iv: string;
 }
 
-const WRAPPED_DEK_BYTES = 1 + DEK_BYTES + GCM_TAG_BYTES;
+const WRAP_CT_BYTES = DEK_BYTES + GCM_TAG_BYTES;
+const KEY_CHECK_BYTES = IV_BYTES + GCM_TAG_BYTES;
+const WRAPPED_DEK_BYTES = 1 + WRAP_CT_BYTES + KEY_CHECK_BYTES;
 const DEK_ALGORITHM: AesKeyGenParams = { name: 'AES-GCM', length: 256 };
 const DEK_USAGES: KeyUsage[] = ['encrypt', 'decrypt'];
+
+/** Re-throws a VaultError unchanged; anything else becomes `code` (its text is dropped). */
+function vaultFailure(e: unknown, code: VaultErrorCode): never {
+  if (e instanceof VaultError) throw e;
+  throw new VaultError(code);
+}
 
 function assertSupportedVersion(version: number | undefined): number {
   if (version === undefined || !SUPPORTED_KEY_VERSIONS.includes(version)) {
@@ -96,22 +109,67 @@ function checkRecord(userId: string, record: VaultKeyRecord): { uid: string; ver
   return { uid, version };
 }
 
-async function wrapDek(
+function keyCheckAad(version: number, uid: string): Bytes {
+  return encodeAad('key-check', [Uint8Array.of(version), utf8Encode(uid)]);
+}
+
+async function makeKeyCheck(dek: CryptoKey, uid: string, version: number): Promise<Bytes> {
+  const iv = randomBytes(IV_BYTES);
+  try {
+    const tag = await getSubtle().encrypt(
+      { name: 'AES-GCM', iv, additionalData: keyCheckAad(version, uid), tagLength: 128 },
+      dek,
+      new Uint8Array(new ArrayBuffer(0)),
+    );
+    return concatBytes(iv, new Uint8Array(tag));
+  } catch (e) {
+    vaultFailure(e, 'crypto_failed');
+  }
+}
+
+/** Throws unlock_failed unless `dek` is the data key this record was made for. */
+async function verifyKeyCheck(dek: CryptoKey, record: VaultKeyRecord, uid: string, version: number): Promise<void> {
+  const kc = record.wrappedDek.subarray(1 + WRAP_CT_BYTES);
+  try {
+    await getSubtle().decrypt(
+      { name: 'AES-GCM', iv: copyBytes(kc.subarray(0, IV_BYTES)), additionalData: keyCheckAad(version, uid), tagLength: 128 },
+      dek,
+      copyBytes(kc.subarray(IV_BYTES)),
+    );
+  } catch {
+    throw new VaultError('unlock_failed');
+  }
+}
+
+async function sealRecord(
   kek: CryptoKey,
   dek: CryptoKey,
   uid: string,
   version: number,
-  salt: Uint8Array,
+  salt: Bytes,
   iterations: number,
-): Promise<{ wrappedDek: Bytes; wrapIv: Bytes }> {
-  const iv = randomBytes(IV_BYTES);
-  const ct = await getSubtle().wrapKey('raw', dek, kek, {
-    name: 'AES-GCM',
-    iv,
-    additionalData: wrapAad(version, uid, KDF_NAME, iterations, salt),
-    tagLength: 128,
-  });
-  return { wrappedDek: concatBytes(Uint8Array.of(version), new Uint8Array(ct)), wrapIv: iv };
+): Promise<VaultKeyRecord> {
+  const wrapIv = randomBytes(IV_BYTES);
+  let wrapped: ArrayBuffer;
+  try {
+    wrapped = await getSubtle().wrapKey('raw', dek, kek, {
+      name: 'AES-GCM',
+      iv: wrapIv,
+      additionalData: wrapAad(version, uid, KDF_NAME, iterations, salt),
+      tagLength: 128,
+    });
+  } catch (e) {
+    vaultFailure(e, 'crypto_failed');
+  }
+  const keyCheck = await makeKeyCheck(dek, uid, version);
+  return {
+    userId: uid,
+    kdf: KDF_NAME,
+    iterations,
+    salt,
+    wrappedDek: concatBytes(Uint8Array.of(version), new Uint8Array(wrapped), keyCheck),
+    wrapIv,
+  };
 }
 
 async function unwrapDek(
@@ -121,10 +179,11 @@ async function unwrapDek(
   version: number,
   extractable: boolean,
 ): Promise<CryptoKey> {
+  let dek: CryptoKey;
   try {
-    return await getSubtle().unwrapKey(
+    dek = await getSubtle().unwrapKey(
       'raw',
-      copyBytes(record.wrappedDek.subarray(1)),
+      copyBytes(record.wrappedDek.subarray(1, 1 + WRAP_CT_BYTES)),
       kek,
       {
         name: 'AES-GCM',
@@ -140,6 +199,8 @@ async function unwrapDek(
     // Wrong passphrase and tampered record are deliberately indistinguishable.
     throw new VaultError('unlock_failed');
   }
+  await verifyKeyCheck(dek, record, uid, version);
+  return dek;
 }
 
 /** Derives the KEK for a record and unwraps its data key. */
@@ -156,19 +217,39 @@ async function openRecord(
   return { uid, version, dek };
 }
 
+function isSessionKey(key: unknown): key is CryptoKey {
+  if (!key || typeof key !== 'object') return false;
+  const k = key as CryptoKey;
+  const alg = k.algorithm as AesKeyAlgorithm | undefined;
+  return (
+    k.type === 'secret' &&
+    k.extractable === false &&
+    alg?.name === 'AES-GCM' &&
+    alg.length === 256 &&
+    Array.isArray(k.usages) &&
+    k.usages.length === 2 &&
+    k.usages.includes('encrypt') &&
+    k.usages.includes('decrypt')
+  );
+}
+
+/** Module-private: only this module can construct an UnlockedVault. */
+const CONSTRUCT: unique symbol = Symbol('UnlockedVault');
+
 /**
  * An unlocked vault. The data key is a non-extractable CryptoKey held only in
- * this object's private field: never serialised, stored or logged. `lock()`
- * drops it; JavaScript cannot wipe a CryptoKey, so lock relies on the
- * reference being the only one.
+ * a private field: never serialised, stored or logged. `lock()` drops it, and
+ * any operation that was in flight when lock() ran fails with `locked`.
+ * JavaScript cannot wipe a CryptoKey, so lock relies on the reference being
+ * the only one. Obtain one from createVault, unlockVault or unlockWithExtraWrap.
  */
 export class UnlockedVault {
   readonly userId: string;
   readonly keyVersion: number;
   #key: CryptoKey | null;
 
-  /** @internal Use createVault, unlockVault or unlockWithExtraWrap. */
-  constructor(userId: string, keyVersion: number, key: CryptoKey) {
+  constructor(token: typeof CONSTRUCT, userId: string, keyVersion: number, key: CryptoKey) {
+    if (token !== CONSTRUCT || !isSessionKey(key)) throw new VaultError('invalid_input');
     this.userId = userId;
     this.keyVersion = keyVersion;
     this.#key = key;
@@ -192,20 +273,23 @@ export class UnlockedVault {
     const rid = canonicalUuid(rowId);
     const f = assertFieldName(field);
     if (typeof plaintext !== 'string') throw new VaultError('invalid_input');
+    assertWellFormed(plaintext);
     const iv = randomBytes(IV_BYTES);
     const pt = utf8Encode(plaintext);
+    let ct: ArrayBuffer;
     try {
-      const ct = await getSubtle().encrypt(
+      ct = await getSubtle().encrypt(
         { name: 'AES-GCM', iv, additionalData: fieldAad(this.keyVersion, this.userId, rid, f), tagLength: 128 },
         key,
         pt,
       );
-      return { ct: concatBytes(Uint8Array.of(this.keyVersion), new Uint8Array(ct)), iv };
-    } catch {
-      throw new VaultError('invalid_input');
+    } catch (e) {
+      vaultFailure(e, 'crypto_failed');
     } finally {
       zeroBytes(pt);
     }
+    if (this.#key !== key) throw new VaultError('locked');
+    return { ct: concatBytes(Uint8Array.of(this.keyVersion), new Uint8Array(ct)), iv };
   }
 
   async decryptField(rowId: string, field: FieldName, enc: EncryptedField): Promise<string> {
@@ -229,9 +313,10 @@ export class UnlockedVault {
           copyBytes(enc.ct.subarray(1)),
         ),
       );
+      if (this.#key !== key) throw new VaultError('locked');
       return utf8Decode(pt);
-    } catch {
-      throw new VaultError('decrypt_failed');
+    } catch (e) {
+      vaultFailure(e, 'decrypt_failed');
     } finally {
       zeroBytes(pt);
     }
@@ -245,23 +330,19 @@ export async function createVault(
 ): Promise<{ record: VaultKeyRecord; vault: UnlockedVault }> {
   const uid = canonicalUuid(userId);
   const pass = normalizeNewPassphrase(passphrase);
-  const subtle = getSubtle();
   const salt = randomBytes(SALT_BYTES);
   const kek = await deriveKek(pass, salt, PBKDF2_ITERATIONS);
-  // The DEK must be extractable for wrapKey; this handle is dropped at the end
-  // of this function and the session uses a non-extractable re-unwrap.
-  const exportable = await subtle.generateKey(DEK_ALGORITHM, true, DEK_USAGES);
-  const { wrappedDek, wrapIv } = await wrapDek(kek, exportable, uid, KEY_VERSION, salt, PBKDF2_ITERATIONS);
-  const record: VaultKeyRecord = {
-    userId: uid,
-    kdf: KDF_NAME,
-    iterations: PBKDF2_ITERATIONS,
-    salt,
-    wrappedDek,
-    wrapIv,
-  };
+  // The DEK must be extractable for wrapKey. This handle stays local to this
+  // function; the session uses a non-extractable unwrap of the sealed record.
+  let exportable: CryptoKey;
+  try {
+    exportable = await getSubtle().generateKey(DEK_ALGORITHM, true, DEK_USAGES);
+  } catch (e) {
+    vaultFailure(e, 'crypto_failed');
+  }
+  const record = await sealRecord(kek, exportable, uid, KEY_VERSION, salt, PBKDF2_ITERATIONS);
   const sessionKey = await unwrapDek(kek, record, uid, KEY_VERSION, false);
-  return { record, vault: new UnlockedVault(uid, KEY_VERSION, sessionKey) };
+  return { record, vault: new UnlockedVault(CONSTRUCT, uid, KEY_VERSION, sessionKey) };
 }
 
 /** Unlocks a vault with its passphrase. The session data key is non-extractable. */
@@ -271,13 +352,15 @@ export async function unlockVault(
   passphrase: string,
 ): Promise<UnlockedVault> {
   const { uid, version, dek } = await openRecord(userId, record, passphrase, false);
-  return new UnlockedVault(uid, version, dek);
+  return new UnlockedVault(CONSTRUCT, uid, version, dek);
 }
 
 /**
- * Re-wraps the same data key under a new passphrase (new salt, new IV), so
- * every existing field ciphertext stays readable. Returns a new record; the
- * input record is not modified. Save it to `vault_keys` to take effect.
+ * Re-wraps the same data key under a new passphrase (new salt, new wrap IV,
+ * new key-check IV), so every existing field ciphertext stays readable.
+ * Returns a new record; the input record is not modified. Save it to
+ * `vault_keys` to take effect. Device-wrap enrolments keep working, because
+ * the data key is unchanged; delete them on the device to revoke them.
  */
 export async function changePassphrase(
   userId: string,
@@ -289,25 +372,67 @@ export async function changePassphrase(
   const { uid, version, dek } = await openRecord(userId, record, oldPassphrase, true);
   const salt = randomBytes(SALT_BYTES);
   const kek = await deriveKek(newPass, salt, PBKDF2_ITERATIONS);
-  const { wrappedDek, wrapIv } = await wrapDek(kek, dek, uid, version, salt, PBKDF2_ITERATIONS);
-  const next: VaultKeyRecord = { userId: uid, kdf: KDF_NAME, iterations: PBKDF2_ITERATIONS, salt, wrappedDek, wrapIv };
+  const next = await sealRecord(kek, dek, uid, version, salt, PBKDF2_ITERATIONS);
   // Prove the new record opens before handing it back.
   await unwrapDek(kek, next, uid, version, false);
   return next;
 }
 
-/** Internal: opens a record and returns an extractable data key (extra-wrap enrolment). */
-export async function openRecordExtractable(
+/**
+ * Enrols the device wrap. Needs the passphrase, because the unlocked session
+ * key is non-extractable. The raw data key exists only for this call and is
+ * zeroed afterwards. Returns the opaque blob for the device to keep; it is
+ * not a Supabase column.
+ */
+export async function enrollExtraWrap(
   userId: string,
   record: VaultKeyRecord,
   passphrase: string,
-): Promise<{ uid: string; version: number; dek: CryptoKey }> {
-  return openRecord(userId, record, passphrase, true);
+  extra: ExtraKeyWrap,
+): Promise<Bytes> {
+  const { uid, version, dek } = await openRecord(userId, record, passphrase, true);
+  let raw: Uint8Array | null = null;
+  try {
+    raw = new Uint8Array(await getSubtle().exportKey('raw', dek));
+    const blob = await extra.wrap(raw, { userId: uid, keyVersion: version });
+    if (!(blob instanceof Uint8Array) || blob.length === 0) throw new Error('empty blob');
+    return copyBytes(blob);
+  } catch (e) {
+    vaultFailure(e, 'extra_wrap_failed');
+  } finally {
+    zeroBytes(raw);
+  }
 }
 
-/** Internal: validates a record and returns its owner and key version. */
-export function recordInfo(userId: string, record: VaultKeyRecord): { uid: string; version: number } {
-  return checkRecord(userId, record);
+/**
+ * Unlocks the vault through the device wrap, without the passphrase. The key
+ * the device returns must pass this record's key check, so a stale or wrong
+ * device key fails here instead of producing unreadable ciphertext later.
+ */
+export async function unlockWithExtraWrap(
+  userId: string,
+  record: VaultKeyRecord,
+  blob: Uint8Array,
+  extra: ExtraKeyWrap,
+): Promise<UnlockedVault> {
+  const { uid, version } = checkRecord(userId, record);
+  if (!(blob instanceof Uint8Array)) throw new VaultError('invalid_input');
+  let raw: Uint8Array | null = null;
+  let copy: Bytes | null = null;
+  let key: CryptoKey;
+  try {
+    raw = await extra.unwrap(copyBytes(blob), { userId: uid, keyVersion: version });
+    if (!(raw instanceof Uint8Array) || raw.length !== DEK_BYTES) throw new Error('bad length');
+    copy = copyBytes(raw);
+    key = await getSubtle().importKey('raw', copy, DEK_ALGORITHM, false, DEK_USAGES);
+  } catch (e) {
+    vaultFailure(e, 'unlock_failed');
+  } finally {
+    zeroBytes(raw);
+    zeroBytes(copy);
+  }
+  await verifyKeyCheck(key, record, uid, version);
+  return new UnlockedVault(CONSTRUCT, uid, version, key);
 }
 
 export function toVaultKeysRow(record: VaultKeyRecord): VaultKeysRow {

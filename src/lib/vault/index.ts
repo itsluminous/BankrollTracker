@@ -14,21 +14,18 @@ export {
 export {
   changePassphrase,
   createVault,
+  enrollExtraWrap,
   fromBankLoginSecretColumns,
   fromVaultKeysRow,
   keyVersionOf,
   toBankLoginSecretColumns,
   toVaultKeysRow,
   unlockVault,
+  unlockWithExtraWrap,
   type BankLoginSecretColumns,
   type EncryptedField,
   type UnlockedVault,
   type VaultKeyRecord,
   type VaultKeysRow,
 } from './vault';
-export {
-  enrollExtraWrap,
-  unlockWithExtraWrap,
-  type ExtraKeyWrap,
-  type ExtraWrapContext,
-} from './extra-wrap';
+export type { ExtraKeyWrap, ExtraWrapContext } from './extra-wrap';

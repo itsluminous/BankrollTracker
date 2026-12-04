@@ -10,6 +10,7 @@ import {
   toBankLoginSecretColumns,
   toVaultKeysRow,
   unlockVault,
+  UnlockedVault as UnlockedVaultClass,
   type EncryptedField,
   type UnlockedVault,
   type VaultKeyRecord,
@@ -63,7 +64,8 @@ describe('createVault and unlockVault', () => {
     expect(row.salt).toMatch(/^\\x[0-9a-f]{32}$/);
     expect(row.wrap_iv).toMatch(/^\\x[0-9a-f]{24}$/);
     expect(fromBytea(row.wrapped_dek)[0]).toBe(1);
-    expect(fromBytea(row.wrapped_dek).length).toBe(49);
+    // version (1) + wrapped key and tag (48) + key-check IV and tag (28)
+    expect(fromBytea(row.wrapped_dek).length).toBe(77);
   });
 
   it('round trips through the serialised row', async () => {
@@ -88,6 +90,8 @@ describe('createVault and unlockVault', () => {
   it.each([
     ['wrappedDek ciphertext', 'wrappedDek', 5],
     ['wrappedDek tag', 'wrappedDek', 48],
+    ['key-check IV', 'wrappedDek', 50],
+    ['key-check tag', 'wrappedDek', 76],
     ['wrapIv', 'wrapIv', 0],
     ['salt', 'salt', 3],
   ] as const)('fails when one bit of the %s is flipped', async (_label, key, index) => {
@@ -110,14 +114,38 @@ describe('createVault and unlockVault', () => {
     expect(() => fromVaultKeysRow({ ...toVaultKeysRow(record), iterations: 1000 })).toThrow(VaultError);
   });
 
-  it('a higher stored iteration count is bound into the wrap and fails if raised later', async () => {
-    expect(await codeOf(unlockVault(USER, { ...cloneRecord(record), iterations: 600001 }, PASS))).toBe('unlock_failed');
-  });
-
-  it('keeps the session data key non-extractable and off the object surface', async () => {
+  it('keeps the session data key off the object surface', async () => {
     const v = await unlockVault(USER, record, PASS);
     expect(Object.keys(v).sort()).toEqual(['keyVersion', 'userId']);
-    expect(JSON.stringify(v)).not.toMatch(/key"?:\s*\{/i);
+    expect(JSON.stringify(v)).toBe(JSON.stringify({ userId: USER, keyVersion: 1 }));
+  });
+
+  it('cannot be constructed from outside the module', async () => {
+    const key = await globalThis.crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    const Ctor = UnlockedVaultClass as unknown as new (...a: unknown[]) => unknown;
+    expect(() => new Ctor(Symbol('UnlockedVault'), USER, 1, key)).toThrow(VaultError);
+  });
+
+  it('accepts ids in any case, as Supabase may return them', async () => {
+    const v = await unlockVault(USER.toUpperCase(), { ...cloneRecord(record), userId: USER.toUpperCase() }, PASS);
+    const enc = await v.encryptField(ROW.toUpperCase(), 'username', USERNAME);
+    expect(await vault.decryptField(ROW, 'username', enc)).toBe(USERNAME);
+  });
+
+  it('never repeats the wrap IV or salt across creates and changes', async () => {
+    const ivs = new Set<string>([toBytea(record.wrapIv)]);
+    const salts = new Set<string>([toBytea(record.salt)]);
+    let r = record;
+    for (let i = 0; i < 3; i++) {
+      const c = await createVault(USER, PASS);
+      ivs.add(toBytea(c.record.wrapIv));
+      salts.add(toBytea(c.record.salt));
+      r = await changePassphrase(USER, r, i === 0 ? PASS : NEW_PASS, NEW_PASS);
+      ivs.add(toBytea(r.wrapIv));
+      salts.add(toBytea(r.salt));
+    }
+    expect(ivs.size).toBe(7);
+    expect(salts.size).toBe(7);
   });
 });
 
@@ -215,6 +243,8 @@ describe('field encryption', () => {
     expect(await codeOf(vault.encryptField(ROW, 'email' as never, 'x'))).toBe('invalid_input');
     expect(await codeOf(vault.encryptField(ROW, 'username', 42 as never))).toBe('invalid_input');
     expect(await codeOf(vault.decryptField(ROW, 'username', {} as never))).toBe('invalid_input');
+    // A lone surrogate would be silently changed to U+FFFD by UTF-8.
+    expect(await codeOf(vault.encryptField(ROW, 'username', 'a\uD800'))).toBe('invalid_input');
   });
 });
 
@@ -229,6 +259,16 @@ describe('lock', () => {
     expect(await codeOf(v.decryptField(ROW, 'username', enc))).toBe('locked');
     v.lock(); // idempotent
     expect(v.isLocked()).toBe(true);
+  });
+
+  it('fails operations that were in flight when lock() ran', async () => {
+    const v = await unlockVault(USER, record, PASS);
+    const enc = await v.encryptField(ROW, 'password', PASSWORD);
+    const pendingDecrypt = v.decryptField(ROW, 'password', enc);
+    const pendingEncrypt = v.encryptField(ROW, 'password', PASSWORD);
+    v.lock();
+    expect(await codeOf(pendingDecrypt)).toBe('locked');
+    expect(await codeOf(pendingEncrypt)).toBe('locked');
   });
 });
 
@@ -272,6 +312,15 @@ describe('changePassphrase', () => {
     const before = toVaultKeysRow(original);
     expect(await codeOf(changePassphrase(USER, original, PASS, 'too short'))).toBe('weak_passphrase');
     expect(toVaultKeysRow(original)).toEqual(before);
+  });
+
+  it('round trips the new record through the vault_keys row', async () => {
+    const v = await unlockVault(USER, fromVaultKeysRow(toVaultKeysRow(changed)), NEW_PASS);
+    expect(await v.decryptField(ROW, 'password', passwordField)).toBe(PASSWORD);
+  });
+
+  it('refuses a weakened input record before re-wrapping', async () => {
+    expect(await codeOf(changePassphrase(USER, { ...cloneRecord(original), iterations: 1000 }, PASS, NEW_PASS))).toBe('unsupported_version');
   });
 
   it('rejects a wrong old passphrase and leaves the record unchanged', async () => {

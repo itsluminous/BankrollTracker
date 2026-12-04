@@ -1,5 +1,5 @@
 import { canonicalUuid, encodeAad } from '../aad';
-import { concatBytes, copyBytes, getSubtle, randomBytes, type Bytes } from '../bytes';
+import { concatBytes, copyBytes, getSubtle, randomBytes, zeroBytes, type Bytes } from '../bytes';
 import type { ExtraKeyWrap, ExtraWrapContext } from '../extra-wrap';
 
 const IV_BYTES = 12;
@@ -44,12 +44,14 @@ export class InMemoryExtraWrap implements ExtraKeyWrap {
   async wrap(rawDek: Uint8Array, ctx: ExtraWrapContext): Promise<Uint8Array> {
     this.#checkDeny();
     const iv = randomBytes(IV_BYTES);
-    const ct = await getSubtle().encrypt(
-      { name: 'AES-GCM', iv, additionalData: this.#aad(ctx) },
-      this.#key,
-      copyBytes(rawDek),
-    );
-    return concatBytes(iv, new Uint8Array(ct));
+    const copy = copyBytes(rawDek);
+    try {
+      const ct = await getSubtle().encrypt({ name: 'AES-GCM', iv, additionalData: this.#aad(ctx) }, this.#key, copy);
+      return concatBytes(iv, new Uint8Array(ct));
+    } finally {
+      // Honour the contract: wipe every copy of the raw key this double makes.
+      zeroBytes(copy);
+    }
   }
 
   async unwrap(blob: Uint8Array, ctx: ExtraWrapContext): Promise<Uint8Array> {

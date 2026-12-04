@@ -11,6 +11,7 @@ export type VaultErrorCode =
   | 'decrypt_failed'
   | 'unsupported_version'
   | 'extra_wrap_failed'
+  | 'crypto_failed'
   | 'crypto_unavailable';
 
 const MESSAGES: Readonly<Record<VaultErrorCode, string>> = {
@@ -21,6 +22,7 @@ const MESSAGES: Readonly<Record<VaultErrorCode, string>> = {
   decrypt_failed: 'Encrypted field could not be decrypted.',
   unsupported_version: 'Vault data uses an unsupported format or version.',
   extra_wrap_failed: 'Device key wrap failed.',
+  crypto_failed: 'A cryptographic operation failed.',
   crypto_unavailable: 'WebCrypto is not available in this environment.',
 };
 

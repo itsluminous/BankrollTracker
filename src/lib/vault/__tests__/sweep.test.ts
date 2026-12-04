@@ -17,6 +17,7 @@ import {
   type VaultKeyRecord,
 } from '@/lib/vault';
 import * as publicApi from '@/lib/vault';
+import * as vaultModule from '../vault';
 import { InMemoryExtraWrap } from '../testing/in-memory-extra-wrap';
 
 jest.setTimeout(120_000);
@@ -123,10 +124,39 @@ describe('secrecy sweep', () => {
     }
   });
 
-  it('does not export the test double or internals', () => {
-    expect(Object.keys(publicApi)).not.toContain('InMemoryExtraWrap');
-    expect(Object.keys(publicApi)).not.toContain('openRecordExtractable');
-    expect(Object.keys(publicApi)).not.toContain('UnlockedVault');
+  it('exports no way to obtain an extractable data key', () => {
+    // The index exports exactly this runtime surface; the test double is not in it.
+    expect(Object.keys(publicApi).sort()).toEqual([
+      'FIELD_NAMES', 'KDF_NAME', 'KEY_VERSION', 'MIN_PASSPHRASE_CODE_POINTS', 'PBKDF2_ITERATIONS',
+      'VaultError', 'changePassphrase', 'createVault', 'enrollExtraWrap', 'fromBankLoginSecretColumns',
+      'fromBytea', 'fromVaultKeysRow', 'keyVersionOf', 'toBankLoginSecretColumns', 'toBytea',
+      'toVaultKeysRow', 'unlockVault', 'unlockWithExtraWrap',
+    ]);
+    // Neither does the implementation module: every function there that opens
+    // a record either returns a non-extractable session or only a wrapped blob.
+    expect(Object.keys(vaultModule).sort()).toEqual([
+      'UnlockedVault', 'changePassphrase', 'createVault', 'enrollExtraWrap', 'fromBankLoginSecretColumns',
+      'fromVaultKeysRow', 'keyVersionOf', 'toBankLoginSecretColumns', 'toVaultKeysRow', 'unlockVault',
+      'unlockWithExtraWrap',
+    ]);
+  });
+
+  it('over-long passphrases and missing WebCrypto fail without leaking', async () => {
+    const long = 'SWEEP-' + 'x'.repeat(2000);
+    const e1 = await capture(createVault(USER, long));
+    expect((e1 as VaultError).code).toBe('invalid_input');
+    expect(surfaces(e1)).not.toContain('x'.repeat(40));
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+    expect(original?.configurable).toBe(true);
+    Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true, writable: true });
+    try {
+      const e2 = await capture(createVault(USER, PASS));
+      expect((e2 as VaultError).code).toBe('crypto_unavailable');
+      expect(surfaces(e2)).not.toContain(PASS);
+    } finally {
+      Object.defineProperty(globalThis, 'crypto', original as PropertyDescriptor);
+    }
+    expect(globalThis.crypto.subtle).toBeDefined();
   });
 
   it('vault sources never log or use browser storage', () => {

@@ -1,8 +1,16 @@
 /** @jest-environment node */
 import { VaultError } from '../errors';
-import { enrollExtraWrap, unlockWithExtraWrap, type ExtraKeyWrap, type ExtraWrapContext } from '../extra-wrap';
+import type { ExtraKeyWrap, ExtraWrapContext } from '../extra-wrap';
 import { InMemoryExtraWrap } from '../testing/in-memory-extra-wrap';
-import { createVault, fromVaultKeysRow, toVaultKeysRow, type UnlockedVault, type VaultKeyRecord } from '../vault';
+import {
+  createVault,
+  enrollExtraWrap,
+  fromVaultKeysRow,
+  toVaultKeysRow,
+  unlockWithExtraWrap,
+  type UnlockedVault,
+  type VaultKeyRecord,
+} from '../vault';
 
 jest.setTimeout(120_000);
 
@@ -96,6 +104,18 @@ describe('extra wrap', () => {
   it('rejects an unwrap result of the wrong length', async () => {
     const bad: ExtraKeyWrap = { wrap: async () => new Uint8Array(1), unwrap: async () => new Uint8Array(16) };
     expect(await codeOf(unlockWithExtraWrap(USER, record, blob, bad))).toBe('unlock_failed');
+  });
+
+  it('rejects a device key that is not this vault\'s data key', async () => {
+    const wrongKey: ExtraKeyWrap = {
+      wrap: async () => new Uint8Array(1),
+      unwrap: async () => globalThis.crypto.getRandomValues(new Uint8Array(32)),
+    };
+    expect(await codeOf(unlockWithExtraWrap(USER, record, blob, wrongKey))).toBe('unlock_failed');
+    // A real data key, but from another vault (a stale enrolment).
+    const other = await createVault(USER, PASS);
+    const otherBlob = await enrollExtraWrap(USER, other.record, PASS, device);
+    expect(await codeOf(unlockWithExtraWrap(USER, record, otherBlob, device))).toBe('unlock_failed');
   });
 
   it('needs the right passphrase to enrol', async () => {

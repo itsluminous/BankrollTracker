@@ -46,6 +46,13 @@ export function zeroBytes(b: Uint8Array | null | undefined): void {
   if (b) b.fill(0);
 }
 
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/** Rejects strings with lone UTF-16 surrogates, which UTF-8 would silently replace. */
+export function assertWellFormed(s: string): void {
+  if (LONE_SURROGATE.test(s)) throw new VaultError('invalid_input');
+}
+
 export function utf8Encode(s: string): Bytes {
   return copyBytes(new TextEncoder().encode(s));
 }
@@ -86,7 +93,7 @@ export function fromBytea(s: unknown): Bytes {
   }
   const out = allocBytes(hex.length / 2);
   for (let i = 0; i < out.length; i++) {
-    out[i] = parseInt(hex.substr(i * 2, 2), 16);
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   }
   return out;
 }

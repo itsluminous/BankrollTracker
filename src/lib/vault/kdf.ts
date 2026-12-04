@@ -1,4 +1,4 @@
-import { getSubtle, utf8Encode, zeroBytes } from './bytes';
+import { assertWellFormed, getSubtle, utf8Encode, zeroBytes } from './bytes';
 import { VaultError } from './errors';
 
 export const KDF_NAME = 'pbkdf2-sha256';
@@ -16,6 +16,7 @@ export const MAX_PASSPHRASE_CODE_POINTS = 1024;
 
 function normalize(passphrase: unknown): string {
   if (typeof passphrase !== 'string') throw new VaultError('invalid_input');
+  assertWellFormed(passphrase);
   const n = passphrase.normalize('NFC');
   if (Array.from(n).length > MAX_PASSPHRASE_CODE_POINTS) {
     throw new VaultError('invalid_input');
@@ -80,8 +81,10 @@ export async function deriveKek(
       false,
       ['wrapKey', 'unwrapKey'],
     );
-  } catch {
-    throw new VaultError('unlock_failed');
+  } catch (e) {
+    // PBKDF2 does not fail on a wrong passphrase, so this is an engine failure.
+    if (e instanceof VaultError) throw e;
+    throw new VaultError('crypto_failed');
   } finally {
     zeroBytes(pw);
   }
