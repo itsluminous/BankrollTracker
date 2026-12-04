@@ -118,6 +118,27 @@ describe('extra wrap', () => {
     expect(await codeOf(unlockWithExtraWrap(USER, record, otherBlob, device))).toBe('unlock_failed');
   });
 
+  it('fails cleanly when the device returns a non-byte value', async () => {
+    for (const value of [new ArrayBuffer(32), 'AAAA', null, 42]) {
+      const odd: ExtraKeyWrap = { wrap: async () => new Uint8Array(1), unwrap: async () => value as never };
+      const e = await unlockWithExtraWrap(USER, record, blob, odd).catch((x) => x);
+      expect(e).toBeInstanceOf(VaultError);
+      expect((e as VaultError).code).toBe('unlock_failed');
+    }
+  });
+
+  it('the test double wipes its own copy of the raw key', async () => {
+    const encSpy = jest.spyOn(globalThis.crypto.subtle, 'encrypt');
+    try {
+      await enrollExtraWrap(USER, record, PASS, device);
+      const inputs = encSpy.mock.calls.map((c) => c[2] as Uint8Array).filter((b) => b.byteLength === 32);
+      expect(inputs.length).toBe(1);
+      expect(new Uint8Array(inputs[0] as Uint8Array).every((b) => b === 0)).toBe(true);
+    } finally {
+      encSpy.mockRestore();
+    }
+  });
+
   it('needs the right passphrase to enrol', async () => {
     expect(await codeOf(enrollExtraWrap(USER, record, PASS + 'x', device))).toBe('unlock_failed');
   });

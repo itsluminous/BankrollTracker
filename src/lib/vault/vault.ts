@@ -244,15 +244,24 @@ const CONSTRUCT: unique symbol = Symbol('UnlockedVault');
  * the only one. Obtain one from createVault, unlockVault or unlockWithExtraWrap.
  */
 export class UnlockedVault {
-  readonly userId: string;
-  readonly keyVersion: number;
+  // Private, so in-process code cannot retarget the AAD or version header.
+  readonly #userId: string;
+  readonly #keyVersion: number;
   #key: CryptoKey | null;
 
   constructor(token: typeof CONSTRUCT, userId: string, keyVersion: number, key: CryptoKey) {
     if (token !== CONSTRUCT || !isSessionKey(key)) throw new VaultError('invalid_input');
-    this.userId = userId;
-    this.keyVersion = keyVersion;
+    this.#userId = userId;
+    this.#keyVersion = keyVersion;
     this.#key = key;
+  }
+
+  get userId(): string {
+    return this.#userId;
+  }
+
+  get keyVersion(): number {
+    return this.#keyVersion;
   }
 
   isLocked(): boolean {
@@ -279,7 +288,7 @@ export class UnlockedVault {
     let ct: ArrayBuffer;
     try {
       ct = await getSubtle().encrypt(
-        { name: 'AES-GCM', iv, additionalData: fieldAad(this.keyVersion, this.userId, rid, f), tagLength: 128 },
+        { name: 'AES-GCM', iv, additionalData: fieldAad(this.#keyVersion, this.#userId, rid, f), tagLength: 128 },
         key,
         pt,
       );
@@ -289,7 +298,7 @@ export class UnlockedVault {
       zeroBytes(pt);
     }
     if (this.#key !== key) throw new VaultError('locked');
-    return { ct: concatBytes(Uint8Array.of(this.keyVersion), new Uint8Array(ct)), iv };
+    return { ct: concatBytes(Uint8Array.of(this.#keyVersion), new Uint8Array(ct)), iv };
   }
 
   async decryptField(rowId: string, field: FieldName, enc: EncryptedField): Promise<string> {
@@ -303,12 +312,12 @@ export class UnlockedVault {
       throw new VaultError('decrypt_failed');
     }
     const version = assertSupportedVersion(enc.ct[0]);
-    if (version !== this.keyVersion) throw new VaultError('unsupported_version');
+    if (version !== this.#keyVersion) throw new VaultError('unsupported_version');
     let pt: Uint8Array | null = null;
     try {
       pt = new Uint8Array(
         await getSubtle().decrypt(
-          { name: 'AES-GCM', iv: copyBytes(enc.iv), additionalData: fieldAad(version, this.userId, rid, f), tagLength: 128 },
+          { name: 'AES-GCM', iv: copyBytes(enc.iv), additionalData: fieldAad(version, this.#userId, rid, f), tagLength: 128 },
           key,
           copyBytes(enc.ct.subarray(1)),
         ),
@@ -371,8 +380,10 @@ export async function changePassphrase(
   const newPass = normalizeNewPassphrase(newPassphrase);
   const { uid, version, dek } = await openRecord(userId, record, oldPassphrase, true);
   const salt = randomBytes(SALT_BYTES);
-  const kek = await deriveKek(newPass, salt, PBKDF2_ITERATIONS);
-  const next = await sealRecord(kek, dek, uid, version, salt, PBKDF2_ITERATIONS);
+  // Never lower a stronger stored work factor.
+  const iterations = Math.max(record.iterations, PBKDF2_ITERATIONS);
+  const kek = await deriveKek(newPass, salt, iterations);
+  const next = await sealRecord(kek, dek, uid, version, salt, iterations);
   // Prove the new record opens before handing it back.
   await unwrapDek(kek, next, uid, version, false);
   return next;
@@ -380,9 +391,10 @@ export async function changePassphrase(
 
 /**
  * Enrols the device wrap. Needs the passphrase, because the unlocked session
- * key is non-extractable. The raw data key exists only for this call and is
- * zeroed afterwards. Returns the opaque blob for the device to keep; it is
- * not a Supabase column.
+ * key is non-extractable. The raw data key is handed to `extra` for this
+ * call only and zeroed afterwards, so app code must pass only the trusted
+ * device plugin here (anyone with the passphrase can recover the key anyway).
+ * Returns the opaque blob for the device to keep; it is not a Supabase column.
  */
 export async function enrollExtraWrap(
   userId: string,
@@ -393,7 +405,11 @@ export async function enrollExtraWrap(
   const { uid, version, dek } = await openRecord(userId, record, passphrase, true);
   let raw: Uint8Array | null = null;
   try {
-    raw = new Uint8Array(await getSubtle().exportKey('raw', dek));
+    try {
+      raw = new Uint8Array(await getSubtle().exportKey('raw', dek));
+    } catch {
+      throw new VaultError('crypto_failed');
+    }
     const blob = await extra.wrap(raw, { userId: uid, keyVersion: version });
     if (!(blob instanceof Uint8Array) || blob.length === 0) throw new Error('empty blob');
     return copyBytes(blob);

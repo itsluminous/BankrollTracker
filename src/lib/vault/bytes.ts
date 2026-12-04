@@ -42,8 +42,8 @@ export function randomBytes(length: number): Bytes {
 }
 
 /** Best-effort wipe; the JS engine may still hold copies elsewhere. */
-export function zeroBytes(b: Uint8Array | null | undefined): void {
-  if (b) b.fill(0);
+export function zeroBytes(b: unknown): void {
+  if (b instanceof Uint8Array) b.fill(0);
 }
 
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;

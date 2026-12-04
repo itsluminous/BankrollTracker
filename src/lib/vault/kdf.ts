@@ -31,7 +31,7 @@ function normalize(passphrase: unknown): string {
  */
 export function normalizeNewPassphrase(passphrase: unknown): string {
   const n = normalize(passphrase);
-  if (Array.from(n).length < MIN_PASSPHRASE_CODE_POINTS) {
+  if (Array.from(n).length < MIN_PASSPHRASE_CODE_POINTS || n.trim().length === 0) {
     throw new VaultError('weak_passphrase');
   }
   return n;

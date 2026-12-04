@@ -42,6 +42,11 @@ describe('passphrase policy', () => {
     expect(normalizeNewPassphrase('a'.repeat(14))).toBe('a'.repeat(14));
   });
 
+  it('rejects a whitespace-only passphrase', () => {
+    expect(codeOf(() => normalizeNewPassphrase(' '.repeat(20)))).toBe('weak_passphrase');
+    expect(codeOf(() => normalizeNewPassphrase('\t\n'.repeat(10)))).toBe('weak_passphrase');
+  });
+
   it('counts code points, not UTF-16 units', () => {
     // 13 astral characters are 26 UTF-16 units but still too short.
     expect(codeOf(() => normalizeNewPassphrase('\u{1F600}'.repeat(13)))).toBe('weak_passphrase');

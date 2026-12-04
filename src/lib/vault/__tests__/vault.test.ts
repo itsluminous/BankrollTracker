@@ -114,10 +114,18 @@ describe('createVault and unlockVault', () => {
     expect(() => fromVaultKeysRow({ ...toVaultKeysRow(record), iterations: 1000 })).toThrow(VaultError);
   });
 
-  it('keeps the session data key off the object surface', async () => {
+  it('keeps the key and identity off the object surface and read-only', async () => {
     const v = await unlockVault(USER, record, PASS);
-    expect(Object.keys(v).sort()).toEqual(['keyVersion', 'userId']);
-    expect(JSON.stringify(v)).toBe(JSON.stringify({ userId: USER, keyVersion: 1 }));
+    expect(Object.keys(v)).toEqual([]);
+    expect(JSON.stringify(v)).toBe('{}');
+    expect(v.userId).toBe(USER);
+    expect(v.keyVersion).toBe(1);
+    const writable = v as unknown as { userId: string; keyVersion: number };
+    expect(() => { writable.userId = OTHER_USER; }).toThrow(TypeError);
+    expect(() => { writable.keyVersion = 2; }).toThrow(TypeError);
+    expect(v.userId).toBe(USER);
+    const enc = await v.encryptField(ROW, 'username', USERNAME);
+    expect(await vault.decryptField(ROW, 'username', enc)).toBe(USERNAME);
   });
 
   it('cannot be constructed from outside the module', async () => {
@@ -221,7 +229,10 @@ describe('field encryption', () => {
       expect(await codeOf(vault.decryptField(ROW, 'username', enc))).toBe('decrypt_failed');
     });
 
-    it("to another user's vault", async () => {
+    // Fails because the other vault has its own data key. The AAD's user
+    // binding itself is proven by binding.test.ts (exact AAD handed to
+    // WebCrypto) together with encoding.test.ts (the AAD changes per user).
+    it("to another user's vault (different data key)", async () => {
       const enc = await vault.encryptField(ROW, 'password', PASSWORD);
       const other = await createVault(OTHER_USER, PASS);
       expect(await codeOf(other.vault.decryptField(ROW, 'password', enc))).toBe('decrypt_failed');
@@ -243,8 +254,20 @@ describe('field encryption', () => {
     expect(await codeOf(vault.encryptField(ROW, 'email' as never, 'x'))).toBe('invalid_input');
     expect(await codeOf(vault.encryptField(ROW, 'username', 42 as never))).toBe('invalid_input');
     expect(await codeOf(vault.decryptField(ROW, 'username', {} as never))).toBe('invalid_input');
-    // A lone surrogate would be silently changed to U+FFFD by UTF-8.
-    expect(await codeOf(vault.encryptField(ROW, 'username', 'a\uD800'))).toBe('invalid_input');
+  });
+
+  // A lone surrogate would be silently changed to U+FFFD by UTF-8.
+  it.each([['a\uD800'], ['\uDC00x'], ['\uDC00\uDC00'], ['\uD800\uD800\uDC00'], ['x\uDBFF']])(
+    'rejects ill-formed text %j',
+    async (bad) => {
+      expect(await codeOf(vault.encryptField(ROW, 'username', bad))).toBe('invalid_input');
+      expect(await codeOf(createVault(USER, `synthetic-pass-${bad}-long`))).toBe('invalid_input');
+    },
+  );
+
+  it('accepts a well-formed surrogate pair', async () => {
+    const enc = await vault.encryptField(ROW, 'username', '\uD83D\uDD10');
+    expect(await vault.decryptField(ROW, 'username', enc)).toBe('\u{1F510}');
   });
 });
 
@@ -317,6 +340,19 @@ describe('changePassphrase', () => {
   it('round trips the new record through the vault_keys row', async () => {
     const v = await unlockVault(USER, fromVaultKeysRow(toVaultKeysRow(changed)), NEW_PASS);
     expect(await v.decryptField(ROW, 'password', passwordField)).toBe(PASSWORD);
+  });
+
+  it('never lowers a stronger stored iteration count', async () => {
+    let createStrong: typeof createVault = createVault;
+    jest.isolateModules(() => {
+      jest.doMock('../kdf', () => ({ ...jest.requireActual('../kdf'), PBKDF2_ITERATIONS: 700000 }));
+      createStrong = require('../vault').createVault;
+    });
+    const strong = (await createStrong(USER, PASS)).record;
+    expect(strong.iterations).toBe(700000);
+    const next = await changePassphrase(USER, strong, PASS, NEW_PASS);
+    expect(next.iterations).toBe(700000);
+    await expect(unlockVault(USER, next, NEW_PASS)).resolves.toBeDefined();
   });
 
   it('refuses a weakened input record before re-wrapping', async () => {

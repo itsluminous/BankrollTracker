@@ -12,7 +12,8 @@ export interface ExtraWrapContext {
  * Use it through enrollExtraWrap and unlockWithExtraWrap.
  *
  * Contract for implementations:
- * - `wrap` receives the 32 raw data-key bytes. It must not keep, log or
+ * - `wrap` receives the 32 raw data-key bytes, so only the trusted device
+ *   plugin may be passed to enrollExtraWrap. It must not keep, log or
  *   persist them, and must zero any copy it makes; the caller zeroes the
  *   array it passed. Crossing a native bridge (for example Capacitor's JSON
  *   or base64 encoding) makes copies that cannot be wiped; keep that path as

@@ -54,39 +54,67 @@ describe('associated data actually used', () => {
   });
 });
 
-describe('session keys are non-extractable on every path', () => {
-  async function sessionKeyFlags(run: () => Promise<unknown>): Promise<boolean[]> {
+describe('extractable flags on every path', () => {
+  type Log = { generate: boolean[]; unwrap: boolean[]; import: boolean[]; exports: number };
+
+  /** Records the extractable flag of every data-key-producing WebCrypto call. */
+  async function keyLog(run: () => Promise<unknown>): Promise<Log> {
+    const gen = jest.spyOn(subtle, 'generateKey');
     const unwrap = jest.spyOn(subtle, 'unwrapKey');
     const imp = jest.spyOn(subtle, 'importKey');
-    await run();
-    const flags: boolean[] = [];
-    for (const c of unwrap.mock.calls) flags.push(c[5] as boolean);
-    for (const c of imp.mock.calls) if (c[2] !== 'PBKDF2') flags.push(c[3] as boolean);
-    for (const r of [...unwrap.mock.results, ...imp.mock.results]) {
-      if (r.type === 'return') {
-        const key = await (r.value as Promise<CryptoKey>);
-        if ((key.algorithm as AesKeyAlgorithm).name === 'AES-GCM' && key.usages.includes('decrypt')) {
-          expect([...key.usages].sort()).toEqual(['decrypt', 'encrypt']);
-        }
-      }
+    const exp = jest.spyOn(subtle, 'exportKey');
+    try {
+      await run();
+      return {
+        generate: gen.mock.calls.map((c) => c[1] as boolean),
+        unwrap: unwrap.mock.calls.map((c) => c[5] as boolean),
+        import: imp.mock.calls.filter((c) => c[2] !== 'PBKDF2').map((c) => c[3] as boolean),
+        exports: exp.mock.calls.length,
+      };
+    } finally {
+      jest.restoreAllMocks();
     }
-    jest.restoreAllMocks();
-    return flags;
   }
 
-  it('createVault and unlockVault', async () => {
-    expect(await sessionKeyFlags(() => createVault(USER, PASS))).toEqual([false]);
-    expect(await sessionKeyFlags(() => unlockVault(USER, record, PASS))).toEqual([false]);
+  it('createVault: one transient extractable key to wrap, a non-extractable session key', async () => {
+    expect(await keyLog(() => createVault(USER, PASS))).toEqual({ generate: [true], unwrap: [false], import: [], exports: 0 });
   });
 
-  it('unlockWithExtraWrap', async () => {
+  it('unlockVault: non-extractable only', async () => {
+    expect(await keyLog(() => unlockVault(USER, record, PASS))).toEqual({ generate: [], unwrap: [false], import: [], exports: 0 });
+  });
+
+  it('unlockWithExtraWrap: non-extractable only', async () => {
     const device = await InMemoryExtraWrap.create();
     const blob = await enrollExtraWrap(USER, record, PASS, device);
-    expect(await sessionKeyFlags(() => unlockWithExtraWrap(USER, record, blob, device))).toEqual([false]);
+    expect(await keyLog(() => unlockWithExtraWrap(USER, record, blob, device))).toEqual({ generate: [], unwrap: [], import: [false], exports: 0 });
   });
 
-  it('only the re-wrap and enrolment paths use a transient extractable key', async () => {
-    // changePassphrase: extractable unwrap of the old record, then a non-extractable proof unwrap.
-    expect(await sessionKeyFlags(() => changePassphrase(USER, record, PASS, NEW_PASS))).toEqual([true, false]);
+  it('changePassphrase: transient extractable key to re-wrap, then a non-extractable proof', async () => {
+    expect(await keyLog(() => changePassphrase(USER, record, PASS, NEW_PASS))).toEqual({ generate: [], unwrap: [true, false], import: [], exports: 0 });
+  });
+
+  it('enrollExtraWrap: transient extractable key, exported once for the device', async () => {
+    const device = await InMemoryExtraWrap.create();
+    const log = await keyLog(() => enrollExtraWrap(USER, record, PASS, device));
+    expect(log.unwrap).toEqual([true]);
+    expect(log.exports).toBe(1);
+  });
+});
+
+describe('wrapped_dek layout', () => {
+  it('is version (1) || key wrap (48) || key-check IV (12) || key-check tag (16)', async () => {
+    const wrap = jest.spyOn(subtle, 'wrapKey');
+    const enc = jest.spyOn(subtle, 'encrypt');
+    const { record: r } = await createVault(USER, PASS);
+    const wrapped = new Uint8Array(await (wrap.mock.results[0].value as Promise<ArrayBuffer>));
+    const checkCall = enc.mock.calls.find((c) => (c[2] as ArrayBufferView).byteLength === 0)!;
+    const checkTag = new Uint8Array(await (enc.mock.results[enc.mock.calls.indexOf(checkCall)].value as Promise<ArrayBuffer>));
+    const checkIv = (checkCall[0] as AesGcmParams).iv as Uint8Array;
+    expect(r.wrappedDek.length).toBe(77);
+    expect(r.wrappedDek[0]).toBe(1);
+    expect(hex(r.wrappedDek.subarray(1, 49))).toBe(hex(wrapped));
+    expect(hex(r.wrappedDek.subarray(49, 61))).toBe(hex(checkIv));
+    expect(hex(r.wrappedDek.subarray(61, 77))).toBe(hex(checkTag));
   });
 });

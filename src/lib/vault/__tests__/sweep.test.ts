@@ -124,7 +124,9 @@ describe('secrecy sweep', () => {
     }
   });
 
-  it('exports no way to obtain an extractable data key', () => {
+  // enrollExtraWrap hands the raw key to the ExtraKeyWrap it is given, so a
+  // passphrase holder can recover the key (as they could with PBKDF2 anyway).
+  it('exports no way to obtain a data key without the passphrase', () => {
     // The index exports exactly this runtime surface; the test double is not in it.
     expect(Object.keys(publicApi).sort()).toEqual([
       'FIELD_NAMES', 'KDF_NAME', 'KEY_VERSION', 'MIN_PASSPHRASE_CODE_POINTS', 'PBKDF2_ITERATIONS',
