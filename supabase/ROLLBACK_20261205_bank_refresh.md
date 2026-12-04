@@ -13,7 +13,9 @@ Three backup tables, taken inside the migration's transaction after the pre-flig
 | `public.backup_20261205_accounts` | `public.accounts` | id, daily_record_id, user_id, holder_name, bank_name, account_number, balance, created_at |
 | `public.backup_20261205_fixed_deposits` | `public.fixed_deposits` | id, account_id, user_id, principal, maturity_date, created_at |
 
-They have RLS on, no policy, and no grants to `anon` or `authenticated`, so the app and the REST API cannot read them. The SQL editor (as `postgres`) can.
+They have RLS on, no policy, and no grants to `anon`, `authenticated` or `service_role`, so the app, the REST API and server code holding the service key cannot read them. The SQL editor (as `postgres`) can.
+
+They are not tied to `auth.users`, so deleting a user later does not remove that user's rows from the backups; drop the backups (c) before deleting a user if that matters.
 
 The migration itself never deletes or rewrites an existing row; its last step checks every old row is still present and unchanged and aborts the whole transaction otherwise. So a rollback is usually only needed to remove the new schema, not to recover data.
 
@@ -29,17 +31,19 @@ begin;
 revoke all on function public.upsert_daily_snapshot(date, jsonb) from authenticated;
 drop function if exists public.upsert_daily_snapshot(date, jsonb);
 
--- Owner-tied keys added to the original tables (dropped before the unique
--- keys they depend on). The original single-column foreign keys stay.
-alter table public.accounts drop constraint if exists accounts_bank_account_owner_fkey;
-alter table public.fixed_deposits drop constraint if exists fixed_deposits_account_owner_fkey;
-alter table public.accounts drop constraint if exists accounts_daily_record_owner_fkey;
-alter table public.accounts drop constraint if exists accounts_id_user_id_key;
-alter table public.daily_records drop constraint if exists daily_records_id_user_id_key;
-alter table public.accounts drop constraint if exists accounts_source_check;
+-- Owner-tie triggers and their functions on the original tables.
+drop trigger if exists fixed_deposits_owner_matches_account on public.fixed_deposits;
+drop trigger if exists accounts_owner_matches_day on public.accounts;
+drop trigger if exists daily_records_owner_immutable on public.daily_records;
+drop function if exists public.enforce_fixed_deposits_owner();
+drop function if exists public.enforce_accounts_owner();
+drop function if exists public.enforce_daily_records_owner();
 
+-- New constraints and indexes on accounts. The original foreign keys stay.
+alter table public.accounts drop constraint if exists accounts_bank_account_owner_fkey;
+alter table public.accounts drop constraint if exists accounts_source_check;
 drop index if exists public.accounts_daily_record_bank_account_key;
-drop index if exists public.accounts_daily_record_number_idx;
+drop index if exists public.accounts_daily_record_idx;
 drop index if exists public.accounts_bank_account_idx;
 
 alter table public.accounts
@@ -58,6 +62,8 @@ commit;
 ```
 
 After (a), the app's existing screens work as before the migration (they never used the new objects). `DB_Setup.sql` would also need its "Bank refresh schema (fresh install)" section removed to match.
+
+To apply the migration again after (a), first move the old backups out of the way (rename them, or drop them as in (c) once they are no longer needed): the migration creates `backup_20261205_*` and stops if they already exist. If the migration was ever recorded by the Supabase CLI, also delete its row from `supabase_migrations.schema_migrations`; when it was applied with the SQL editor or psql, there is no such row.
 
 ## (b) Restore the original tables' contents from the backups
 

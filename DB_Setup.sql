@@ -102,7 +102,7 @@
 
 
  -- =====================================================================
- -- Bank refresh schema (fresh install).
+ -- Bank refresh schema (fresh install). Needs Postgres 15 or later.
  -- Run everything above first, then this section. It creates the same end
  -- state as supabase/migrations/20261205000000_bank_refresh.sql, without the
  -- backups, guard and row checks that the migration needs for existing data.
@@ -116,8 +116,8 @@ create table public.vault_keys (
   user_id uuid primary key default auth.uid() references auth.users(id) on delete cascade,
   kdf text not null default 'pbkdf2-sha256' check (kdf in ('pbkdf2-sha256')),
   iterations integer not null default 600000 check (iterations >= 600000),
-  salt bytea not null check (octet_length(salt) >= 16),
-  wrapped_dek bytea not null check (octet_length(wrapped_dek) >= 17),
+  salt bytea not null check (octet_length(salt) between 16 and 64),
+  wrapped_dek bytea not null check (octet_length(wrapped_dek) between 17 and 256),
   wrap_iv bytea not null check (octet_length(wrap_iv) = 12),
   created_at timestamptz not null default now(),
   rotated_at timestamptz
@@ -128,11 +128,11 @@ create table public.bank_logins (
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   bank text not null check (bank in ('HDFC', 'PNB')),
   holder_name text not null check (char_length(holder_name) between 1 and 200),
-  username_ct bytea not null check (octet_length(username_ct) >= 17),
+  username_ct bytea not null check (octet_length(username_ct) between 17 and 1024),
   username_iv bytea not null check (octet_length(username_iv) = 12),
-  password_ct bytea not null check (octet_length(password_ct) >= 17),
+  password_ct bytea not null check (octet_length(password_ct) between 17 and 1024),
   password_iv bytea not null check (octet_length(password_iv) = 12),
-  username_hint text check (username_hint is null or char_length(username_hint) <= 4),
+  username_hint text check (username_hint is null or username_hint ~ '^[A-Za-z0-9]{1,4}$'),
   login_mode text not null default 'user_types' check (login_mode in ('user_types', 'autofill', 'auto')),
   sort_order integer not null default 0,
   created_at timestamptz not null default now(),
@@ -225,10 +225,15 @@ create policy "Users manage their own refresh steps." on public.refresh_steps
   using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 
 revoke all on table public.vault_keys from anon;
+revoke truncate, references, trigger on table public.vault_keys from authenticated;
 revoke all on table public.bank_logins from anon;
+revoke truncate, references, trigger on table public.bank_logins from authenticated;
 revoke all on table public.bank_accounts from anon;
+revoke truncate, references, trigger on table public.bank_accounts from authenticated;
 revoke all on table public.refresh_runs from anon;
+revoke truncate, references, trigger on table public.refresh_runs from authenticated;
 revoke all on table public.refresh_steps from anon;
+revoke truncate, references, trigger on table public.refresh_steps from authenticated;
 
 -- 4. New columns on accounts.
 alter table public.accounts add column if not exists bank_account_id uuid;
@@ -236,23 +241,82 @@ alter table public.accounts add column if not exists source text not null defaul
 alter table public.accounts add column if not exists refreshed_at timestamptz;
 alter table public.accounts add constraint accounts_source_check check (source in ('manual', 'refresh', 'carried'));
 
--- 5. Owner-tied keys: each child row belongs to the same user as its parent.
-alter table public.daily_records add constraint daily_records_id_user_id_key unique (id, user_id);
-alter table public.accounts add constraint accounts_id_user_id_key unique (id, user_id);
+-- 5. Owner tie for the existing child tables, enforced by triggers: an accounts
+-- row must have its daily record's user_id, a fixed_deposits row its account's,
+-- and a parent's user_id cannot change. Triggers rather than composite foreign keys, because a
+-- second foreign key between the same two tables makes PostgREST's embedded
+-- selects (daily_records -> accounts -> fixed_deposits, used by the app) fail
+-- with PGRST201. Trigger functions run as the caller, so RLS still applies.
+create or replace function public.enforce_daily_records_owner()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  if new.user_id is distinct from old.user_id then
+    raise exception 'daily_records.user_id cannot change' using errcode = '23514';
+  end if;
+  return new;
+end
+$$;
 
-alter table public.accounts add constraint accounts_daily_record_owner_fkey
-  foreign key (daily_record_id, user_id) references public.daily_records(id, user_id) on delete cascade;
+create or replace function public.enforce_accounts_owner()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  if tg_op = 'UPDATE' and new.user_id is distinct from old.user_id then
+    raise exception 'accounts.user_id cannot change' using errcode = '23514';
+  end if;
+  if not exists (
+    select 1 from public.daily_records d
+    where d.id = new.daily_record_id and d.user_id = new.user_id
+  ) then
+    raise exception 'an accounts row must belong to the same user as its daily record' using errcode = '23503';
+  end if;
+  return new;
+end
+$$;
 
-alter table public.fixed_deposits add constraint fixed_deposits_account_owner_fkey
-  foreign key (account_id, user_id) references public.accounts(id, user_id) on delete cascade;
+create or replace function public.enforce_fixed_deposits_owner()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  if not exists (
+    select 1 from public.accounts a
+    where a.id = new.account_id and a.user_id = new.user_id
+  ) then
+    raise exception 'a fixed_deposits row must belong to the same user as its account' using errcode = '23503';
+  end if;
+  return new;
+end
+$$;
 
+create trigger daily_records_owner_immutable
+  before update of user_id on public.daily_records
+  for each row execute function public.enforce_daily_records_owner();
+create trigger accounts_owner_matches_day
+  before insert or update of daily_record_id, user_id on public.accounts
+  for each row execute function public.enforce_accounts_owner();
+create trigger fixed_deposits_owner_matches_account
+  before insert or update of account_id, user_id on public.fixed_deposits
+  for each row execute function public.enforce_fixed_deposits_owner();
+
+-- Link to the bank account a refresh read. Deleting a bank login or bank
+-- account unlinks the day's rows (bank_account_id set null) and keeps them.
 alter table public.accounts add constraint accounts_bank_account_owner_fkey
-  foreign key (bank_account_id, user_id) references public.bank_accounts(id, user_id);
+  foreign key (bank_account_id, user_id) references public.bank_accounts(id, user_id)
+  on delete set null (bank_account_id);
 
 create unique index accounts_daily_record_bank_account_key
   on public.accounts(daily_record_id, bank_account_id) where bank_account_id is not null;
-create index accounts_daily_record_number_idx
-  on public.accounts(daily_record_id, bank_name, account_number);
+create index accounts_daily_record_idx on public.accounts(daily_record_id);
 create index accounts_bank_account_idx on public.accounts(bank_account_id, user_id);
 
 -- 6. upsert_daily_snapshot(p_date, p_accounts): save the given accounts for one
@@ -261,8 +325,9 @@ create index accounts_bank_account_idx on public.accounts(bank_account_id, user_
 --    "balance": integer, "fds": [{"principal": integer, "maturity_date": "yyyy-mm-dd"}]}
 -- An element with no "fds" key keeps that account's FDs; an "fds" array (even
 -- empty) replaces them. Accounts not in the payload are not touched. Any invalid
--- element raises and nothing from the call is saved. Error messages never echo
--- the submitted values.
+-- element raises and nothing from the call is saved. The function's own error
+-- messages never include submitted values; an error raised by a constraint
+-- (for example the bank_account_id foreign key) can name the key in its DETAIL.
 create or replace function public.upsert_daily_snapshot(p_date date, p_accounts jsonb)
 returns jsonb
 language plpgsql
@@ -280,6 +345,8 @@ declare
   v_account_number text;
   v_balance bigint;
   v_account_id uuid;
+  v_linked uuid;
+  v_maturity date;
   v_results jsonb := '[]'::jsonb;
 begin
   if v_uid is null then
@@ -302,17 +369,28 @@ begin
   from public.daily_records d
   where d.user_id = v_uid and d.record_date = p_date
   for update;
+  if v_record_id is null then
+    -- The day was deleted by another request between the insert and the lock.
+    raise exception 'upsert_daily_snapshot: the day changed during the save; retry' using errcode = '40001';
+  end if;
 
   for v_item in select e.value from jsonb_array_elements(p_accounts) as e loop
     if jsonb_typeof(v_item) <> 'object' then
       raise exception 'upsert_daily_snapshot: each account must be an object' using errcode = '22023';
     end if;
 
+    if jsonb_typeof(v_item -> 'holder_name') is distinct from 'string'
+       or jsonb_typeof(v_item -> 'bank_name') is distinct from 'string'
+       or jsonb_typeof(v_item -> 'account_number') is distinct from 'string' then
+      raise exception 'upsert_daily_snapshot: holder_name, bank_name and account_number must be strings' using errcode = '22023';
+    end if;
     v_holder_name := nullif(btrim(v_item ->> 'holder_name'), '');
     v_bank_name := nullif(btrim(v_item ->> 'bank_name'), '');
     v_account_number := nullif(btrim(v_item ->> 'account_number'), '');
-    if v_holder_name is null or v_bank_name is null or v_account_number is null then
-      raise exception 'upsert_daily_snapshot: holder_name, bank_name and account_number are required' using errcode = '22023';
+    if v_holder_name is null or v_bank_name is null or v_account_number is null
+       or char_length(v_holder_name) > 200 or char_length(v_bank_name) > 200
+       or char_length(v_account_number) > 200 then
+      raise exception 'upsert_daily_snapshot: holder_name, bank_name and account_number need 1 to 200 characters' using errcode = '22023';
     end if;
 
     if jsonb_typeof(v_item -> 'balance') is distinct from 'number'
@@ -333,7 +411,8 @@ begin
     end if;
 
     -- Find today's row for this account: first by its linked bank account, then
-    -- by bank name and account number (manual rows, which have no link).
+    -- by bank name and account number (manual rows, which have no link),
+    -- ignoring surrounding spaces and the bank name's case.
     v_account_id := null;
     if v_bank_account_id is not null then
       select a.id into v_account_id
@@ -348,7 +427,8 @@ begin
         select a.id into strict v_account_id
         from public.accounts a
         where a.daily_record_id = v_record_id and a.user_id = v_uid
-          and a.bank_name = v_bank_name and a.account_number = v_account_number
+          and lower(btrim(a.bank_name)) = lower(v_bank_name)
+          and btrim(a.account_number) = v_account_number
           and (v_bank_account_id is null or a.bank_account_id is null)
         for update;
       exception
@@ -369,6 +449,7 @@ begin
         v_bank_account_id, 'refresh', now()
       )
       returning id into v_account_id;
+      v_linked := v_bank_account_id;
     else
       update public.accounts a
       set holder_name = v_holder_name,
@@ -378,7 +459,8 @@ begin
           bank_account_id = coalesce(v_bank_account_id, a.bank_account_id),
           source = 'refresh',
           refreshed_at = now()
-      where a.id = v_account_id and a.user_id = v_uid;
+      where a.id = v_account_id and a.user_id = v_uid
+      returning a.bank_account_id into v_linked;
     end if;
 
     if v_item ? 'fds' then
@@ -396,14 +478,20 @@ begin
            or (v_fd ->> 'maturity_date') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then
           raise exception 'upsert_daily_snapshot: each fd needs an integer principal and a yyyy-mm-dd maturity_date' using errcode = '22023';
         end if;
+        begin
+          v_maturity := (v_fd ->> 'maturity_date')::date;
+        exception
+          when invalid_datetime_format or datetime_field_overflow then
+            raise exception 'upsert_daily_snapshot: an fd maturity_date is not a real date' using errcode = '22023';
+        end;
         insert into public.fixed_deposits (account_id, user_id, principal, maturity_date)
-        values (v_account_id, v_uid, (v_fd ->> 'principal')::bigint, (v_fd ->> 'maturity_date')::date);
+        values (v_account_id, v_uid, (v_fd ->> 'principal')::bigint, v_maturity);
       end loop;
     end if;
 
     v_results := v_results || jsonb_build_array(jsonb_build_object(
       'account_id', v_account_id,
-      'bank_account_id', v_bank_account_id,
+      'bank_account_id', v_linked,
       'source', 'refresh'
     ));
   end loop;

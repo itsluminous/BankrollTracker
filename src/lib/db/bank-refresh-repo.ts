@@ -3,8 +3,10 @@
  *
  * Every function takes the caller's Supabase client, so it runs as the signed-
  * in user and RLS applies. Inserts never send user_id: the column defaults to
- * auth.uid() and RLS rejects any other value. Errors from Supabase are thrown
- * as-is; validation errors never include the submitted values.
+ * auth.uid() and RLS rejects any other value. Reads rely on RLS to return
+ * only the caller's rows, so never pass a service-role client. Errors from
+ * Supabase are thrown as-is (a constraint error's details can name the key);
+ * this module's own validation errors never include the submitted values.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
@@ -44,6 +46,9 @@ export const REFRESH_STEP_COLUMNS =
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ERROR_CODE_RE = /^[a-z_]{1,40}$/;
+const HINT_RE = /^[A-Za-z0-9]{1,4}$/;
+const MAX_NAME_CHARS = 200;
+const MAX_CIPHERTEXT_BYTES = 1024;
 
 // ---- bytea -----------------------------------------------------------------
 
@@ -78,9 +83,17 @@ function nonEmpty(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
+function nameOk(value: unknown): value is string {
+  return nonEmpty(value) && value.trim().length <= MAX_NAME_CHARS;
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
 function checkCipher(name: string, ct: Uint8Array, iv: Uint8Array): void {
-  if (!(ct instanceof Uint8Array) || ct.length < MIN_CIPHERTEXT_BYTES) {
-    throw new Error(`${name} ciphertext is too short`);
+  if (!(ct instanceof Uint8Array) || ct.length < MIN_CIPHERTEXT_BYTES || ct.length > MAX_CIPHERTEXT_BYTES) {
+    throw new Error(`${name} ciphertext must be ${MIN_CIPHERTEXT_BYTES} to ${MAX_CIPHERTEXT_BYTES} bytes`);
   }
   if (!(iv instanceof Uint8Array) || iv.length !== IV_BYTES) {
     throw new Error(`${name} IV must be ${IV_BYTES} bytes`);
@@ -94,8 +107,8 @@ export function validateSnapshotInput(date: string, accounts: SnapshotAccountInp
     throw new Error(`accounts must hold 1 to ${MAX_SNAPSHOT_ACCOUNTS} entries`);
   }
   accounts.forEach((acc, i) => {
-    if (!nonEmpty(acc.holderName) || !nonEmpty(acc.bankName) || !nonEmpty(acc.accountNumber)) {
-      throw new Error(`account ${i}: holderName, bankName and accountNumber are required`);
+    if (!nameOk(acc.holderName) || !nameOk(acc.bankName) || !nameOk(acc.accountNumber)) {
+      throw new Error(`account ${i}: holderName, bankName and accountNumber need 1 to ${MAX_NAME_CHARS} characters`);
     }
     if (!Number.isSafeInteger(acc.balance)) {
       throw new Error(`account ${i}: balance must be an integer`);
@@ -211,6 +224,7 @@ export async function upsertDailySnapshot(
 
   const { data, error } = await client.rpc('upsert_daily_snapshot', { p_date: date, p_accounts });
   if (error) throw error;
+  if (!data) throw new Error('upsert_daily_snapshot returned no result');
 
   const result = data as {
     daily_record_id: string;
@@ -235,9 +249,17 @@ export async function getVaultKey(client: SupabaseClient): Promise<VaultKey | nu
   return data ? toVaultKey(data as VaultKeyRow) : null;
 }
 
+/** Store the caller's first vault key. Rotation is not handled here. */
 export async function saveVaultKey(client: SupabaseClient, key: NewVaultKey): Promise<VaultKey> {
-  if (!(key.salt instanceof Uint8Array) || key.salt.length < 16) throw new Error('salt must be at least 16 bytes');
-  checkCipher('wrapped key', key.wrappedDek, key.wrapIv);
+  if (!(key.salt instanceof Uint8Array) || key.salt.length < 16 || key.salt.length > 64) {
+    throw new Error('salt must be 16 to 64 bytes');
+  }
+  if (!(key.wrappedDek instanceof Uint8Array) || key.wrappedDek.length < MIN_CIPHERTEXT_BYTES || key.wrappedDek.length > 256) {
+    throw new Error(`wrapped key must be ${MIN_CIPHERTEXT_BYTES} to 256 bytes`);
+  }
+  if (!(key.wrapIv instanceof Uint8Array) || key.wrapIv.length !== IV_BYTES) {
+    throw new Error(`wrapped key IV must be ${IV_BYTES} bytes`);
+  }
   if (key.iterations !== undefined && (!Number.isInteger(key.iterations) || key.iterations < 600000)) {
     throw new Error('iterations must be at least 600000');
   }
@@ -264,11 +286,13 @@ export async function listBankLogins(client: SupabaseClient): Promise<BankLogin[
 }
 
 export async function insertBankLogin(client: SupabaseClient, login: NewBankLogin): Promise<BankLogin> {
-  if (!nonEmpty(login.holderName)) throw new Error('holderName is required');
+  if (login.bank !== 'HDFC' && login.bank !== 'PNB') throw new Error('bank must be HDFC or PNB');
+  if (!nameOk(login.holderName)) throw new Error(`holderName needs 1 to ${MAX_NAME_CHARS} characters`);
   checkCipher('username', login.usernameCt, login.usernameIv);
   checkCipher('password', login.passwordCt, login.passwordIv);
-  if (login.usernameHint != null && login.usernameHint.length > 4) {
-    throw new Error('usernameHint holds at most 4 characters');
+  if (sameBytes(login.usernameIv, login.passwordIv)) throw new Error('username and password must use different IVs');
+  if (login.usernameHint != null && !HINT_RE.test(login.usernameHint)) {
+    throw new Error('usernameHint holds 1 to 4 letters or digits');
   }
   const payload: Record<string, unknown> = {
     bank: login.bank,

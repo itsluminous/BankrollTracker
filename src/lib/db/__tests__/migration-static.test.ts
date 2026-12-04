@@ -57,15 +57,17 @@ describe('bank refresh migration: shape', () => {
     expect(stmts.filter((s) => /^(begin|commit|rollback|start transaction|end)$/.test(s))).toHaveLength(2);
   });
 
-  it('locks the existing tables before anything else', () => {
-    expect(stmts[1]).toBe(
-      'lock table public.daily_records,public.accounts,public.fixed_deposits in share row exclusive mode',
+  it('stops on Postgres older than 15, then locks the existing tables', () => {
+    expect(stmts[1]).toMatch(/^do \$\$ begin if current_setting\('server_version_num'\)::integer < 150000 then raise exception/);
+    expect(stmts[2]).toBe(
+      'lock table public.daily_records,public.accounts,public.fixed_deposits in access exclusive mode',
     );
   });
 
   it('contains no DROP or TRUNCATE', () => {
     expect(code).not.toMatch(/\bdrop\b/);
-    expect(code).not.toMatch(/\btruncate\b/);
+    // TRUNCATE may only appear as a privilege being revoked.
+    expect(stmts.filter((s) => /\btruncate\b/.test(withoutStrings(s)) && !s.startsWith('revoke '))).toEqual([]);
   });
 
   it('has exactly one DELETE, the scoped FD replace inside the function', () => {
@@ -76,8 +78,9 @@ describe('bank refresh migration: shape', () => {
     );
   });
 
-  it('runs the owner guard before any table or constraint is created', () => {
-    expect(guardIndex).toBeGreaterThan(0);
+  it('runs the owner guard before any table, constraint or trigger is created', () => {
+    expect(guardIndex).toBe(3);
+    expect(guardIndex).toBeLessThan(firstIndex(stmts, /^create trigger/));
     expect(guardIndex).toBeLessThan(firstIndex(stmts, /^create table/));
     expect(guardIndex).toBeLessThan(firstIndex(stmts, /add constraint/));
   });
@@ -98,17 +101,16 @@ describe('bank refresh migration: shape', () => {
     }
   });
 
-  it('adds owner-tied keys NOT VALID and then validates them', () => {
-    for (const c of [
-      'accounts_daily_record_owner_fkey',
-      'fixed_deposits_account_owner_fkey',
-      'accounts_bank_account_owner_fkey',
-    ]) {
-      const add = firstIndex(stmts, new RegExp(`add constraint ${c} foreign key.* not valid$`));
-      const validate = firstIndex(stmts, new RegExp(`validate constraint ${c}$`));
-      expect(add).toBeGreaterThan(0);
-      expect(validate).toBeGreaterThan(add);
-    }
+  it('unlinks, never blocks, when a bank account is deleted', () => {
+    expect(stmts).toContain(
+      'alter table public.accounts add constraint accounts_bank_account_owner_fkey foreign key(bank_account_id,user_id) references public.bank_accounts(id,user_id) on delete set null(bank_account_id)',
+    );
+  });
+
+  it('every function runs as the caller with an empty search_path', () => {
+    const fns = stmts.filter((s) => s.startsWith('create or replace function'));
+    expect(fns).toHaveLength(4);
+    for (const f of fns) expect(f).toMatch(/ language plpgsql security invoker set search_path = '' as \$\$/);
   });
 
   it('defaults accounts.source to manual so existing rows read as manual', () => {
@@ -134,6 +136,7 @@ describe('bank refresh migration: row level security', () => {
     expect(policies).toHaveLength(1);
     expect(policies[0]).toMatch(OWNER_POLICY);
     expect(stmts).toContain(`revoke all on table public.${t} from anon`);
+    expect(stmts).toContain(`revoke truncate,references,trigger on table public.${t} from authenticated`);
   });
 
   it.each(NEW_TABLES)('%s user_id is not null and tied to auth.users', (t) => {
@@ -150,7 +153,7 @@ describe('bank refresh migration: row level security', () => {
 
   it.each(BACKUPS)('%s has RLS, no policy and no API grants', (b) => {
     expect(stmts).toContain(`alter table public.${b} enable row level security`);
-    expect(stmts).toContain(`revoke all on table public.${b} from public,anon,authenticated`);
+    expect(stmts).toContain(`revoke all on table public.${b} from public,anon,authenticated,service_role`);
     expect(stmts.some((s) => s.startsWith('create policy') && s.includes(`public.${b} `))).toBe(false);
     expect(stmts.some((s) => s.startsWith('grant') && s.includes(b))).toBe(false);
   });
@@ -177,7 +180,7 @@ describe('bank refresh migration: secrets', () => {
     for (const def of cols) {
       const [name, type] = def.split(' ');
       if (name === 'username_hint') {
-        expect(def).toMatch(/char_length\(username_hint\) <= 4/);
+        expect(def).toContain("username_hint ~ '^[A-Za-z0-9]{1,4}$'");
         continue;
       }
       if (SENSITIVE.test(name)) expect(type).toBe('bytea');
@@ -188,9 +191,10 @@ describe('bank refresh migration: secrets', () => {
     for (const iv of ['username_iv', 'password_iv', 'wrap_iv']) {
       expect(all).toContain(`check(octet_length(${iv}) = 12)`);
     }
-    for (const ct of ['username_ct', 'password_ct', 'wrapped_dek']) {
-      expect(all).toContain(`check(octet_length(${ct}) >= 17)`);
-    }
+    expect(all).toContain('check(octet_length(username_ct) between 17 and 1024)');
+    expect(all).toContain('check(octet_length(password_ct) between 17 and 1024)');
+    expect(all).toContain('check(octet_length(wrapped_dek) between 17 and 256)');
+    expect(all).toContain('check(octet_length(salt) between 16 and 64)');
     expect(all).toContain('check(iterations >= 600000)');
   });
 
@@ -230,7 +234,7 @@ describe('upsert_daily_snapshot', () => {
 
   it('scopes every write to the caller', () => {
     expect(fnBody).toContain('values(v_uid,p_date)');
-    expect(fnBody).toContain('where a.id = v_account_id and a.user_id = v_uid;');
+    expect(fnBody).toContain('where a.id = v_account_id and a.user_id = v_uid returning a.bank_account_id into v_linked;');
     expect(fnBody).toContain('values(v_account_id,v_uid,');
     expect(fnBody).toContain('where d.user_id = v_uid and d.record_date = p_date for update;');
   });
@@ -245,6 +249,28 @@ describe('upsert_daily_snapshot', () => {
     const del = fnBody.indexOf('delete from public.fixed_deposits');
     expect(guard).toBeGreaterThan(0);
     expect(del).toBeGreaterThan(guard);
+  });
+
+  it('refuses a day that vanished between insert and lock', () => {
+    expect(fnBody).toContain("if v_record_id is null then raise exception");
+  });
+
+  it('turns a bad FD date into its own error, never the value', () => {
+    expect(fnBody).toMatch(/v_maturity :=\(v_fd ->> 'maturity_date'\)::date; exception when invalid_datetime_format or datetime_field_overflow then raise exception/);
+  });
+
+  it('checks names are strings of at most 200 characters', () => {
+    expect(fnBody).toContain("jsonb_typeof(v_item -> 'holder_name') is distinct from 'string'");
+    expect(fnBody).toContain('char_length(v_account_number) > 200');
+  });
+
+  it('matches manual rows ignoring spaces and bank-name case', () => {
+    expect(fnBody).toContain('and lower(btrim(a.bank_name)) = lower(v_bank_name) and btrim(a.account_number) = v_account_number');
+  });
+
+  it('reports the link the row actually has', () => {
+    expect(fnBody).toContain('returning a.bank_account_id into v_linked;');
+    expect(fnBody).toContain("'bank_account_id',v_linked");
   });
 
   it('raises on an ambiguous manual match instead of picking one', () => {

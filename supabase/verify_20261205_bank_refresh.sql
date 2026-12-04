@@ -1,11 +1,14 @@
 -- Verification for supabase/migrations/20261205000000_bank_refresh.sql.
 --
--- LOCAL, DISPOSABLE DATABASE ONLY. NEVER RUN THIS AGAINST THE LIVE SUPABASE
--- PROJECT. It refuses to start if public.daily_records already exists, which
--- is true of the live database.
+-- LOCAL, DISPOSABLE DATABASE ONLY. NEVER RUN THIS AGAINST ANY SUPABASE
+-- PROJECT. Its setup runs in one transaction that first refuses any database
+-- that has public.daily_records, an auth schema, or Supabase's roles
+-- (supabase_admin, authenticator), so on a real project that setup is rolled
+-- back even in a client that ignores errors; every later section also runs in
+-- a transaction that ends in ROLLBACK, apart from the migration itself, which
+-- only psql's \i can load. Run it with psql only.
 --
--- It needs an empty Postgres 15+ database. A plain container is simplest
--- (a `supabase start` stack would auto-apply the migration before the seed):
+-- It needs an empty plain Postgres 15+ database, for example a container:
 --
 --   docker run --rm -d --name bankroll-verify -e POSTGRES_PASSWORD=verify \
 --     -p 127.0.0.1:54329:5432 postgres:16
@@ -28,10 +31,14 @@
 
 \set ON_ERROR_STOP on
 
+begin;
+
 do $$
 begin
-  if to_regclass('public.daily_records') is not null then
-    raise exception 'verify script refuses to run: public.daily_records already exists. Use an empty, disposable database.';
+  if to_regclass('public.daily_records') is not null
+     or exists (select 1 from pg_namespace where nspname = 'auth')
+     or exists (select 1 from pg_roles where rolname in ('supabase_admin', 'authenticator')) then
+    raise exception 'verify script refuses to run: this is not an empty plain Postgres database. Use a disposable container.';
   end if;
 end
 $$;
@@ -147,6 +154,8 @@ select (select count(*) from public.daily_records) as daily_records,
        (select count(*) from public.accounts) as accounts,
        (select count(*) from public.fixed_deposits) as fixed_deposits;
 
+commit;
+
 -- 3. Guard. A's day gets an account row owned by B (the old schema allows
 -- this). The migration must stop at its guard; its final COMMIT then rolls
 -- the whole open transaction back, test row included. Expect a WARNING about
@@ -204,9 +213,18 @@ begin
 end
 $$;
 
--- 4b. Owner-tied keys, checked as the table owner (RLS does not apply).
+-- 4b. Owner tie, checked as the table owner (RLS does not apply).
 do $$
 begin
+  if exists (
+    select 1 from pg_constraint
+    where contype = 'f' and conrelid in ('public.accounts'::regclass, 'public.fixed_deposits'::regclass)
+    group by conrelid, confrelid having count(*) > 1
+  ) then
+    raise exception 'FAIL embed: two foreign keys between the same tables would break PostgREST embedded selects';
+  end if;
+  raise notice 'PASS embed: one foreign key per parent, so the app''s embedded selects stay unambiguous';
+
   begin
     insert into public.accounts (daily_record_id, user_id, holder_name, bank_name, account_number, balance)
     values ('a1000000-0000-4000-8000-000000000002', 'bbbbbbbb-0000-4000-8000-000000000002', 'Mismatch', 'TESTBANK', '77777777', 1);
@@ -221,6 +239,24 @@ begin
   exception when foreign_key_violation then
     raise notice 'PASS integrity: FD row with another user''s account rejected';
   end;
+  begin
+    update public.accounts set user_id = 'bbbbbbbb-0000-4000-8000-000000000002'
+    where id = 'a2000000-0000-4000-8000-000000000002';
+    raise exception 'FAIL integrity: an account row changed owner';
+  exception when check_violation then
+    raise notice 'PASS integrity: an account row cannot change owner';
+  end;
+  begin
+    update public.daily_records set user_id = 'bbbbbbbb-0000-4000-8000-000000000002'
+    where id = 'a1000000-0000-4000-8000-000000000002';
+    raise exception 'FAIL integrity: a daily record changed owner';
+  exception when check_violation then
+    raise notice 'PASS integrity: a daily record cannot change owner';
+  end;
+  -- The app's own write shape (child user_id = signed-in user) still works.
+  insert into public.accounts (daily_record_id, user_id, holder_name, bank_name, account_number, balance)
+  values ('a1000000-0000-4000-8000-000000000001', 'aaaaaaaa-0000-4000-8000-000000000001', 'Synthetic A', 'NEWBANK', '00003333', 5);
+  raise notice 'PASS integrity: a correctly owned account row is accepted';
 end
 $$;
 
@@ -274,6 +310,66 @@ begin
 end
 $$;
 
+reset role;
+
+-- A's rows in the new tables, written as the owner, for the isolation check.
+insert into public.vault_keys (user_id, salt, wrapped_dek, wrap_iv)
+values ('aaaaaaaa-0000-4000-8000-000000000001', decode(repeat('05', 16), 'hex'),
+        decode(repeat('06', 49), 'hex'), decode(repeat('07', 12), 'hex'));
+insert into public.bank_logins (id, user_id, bank, holder_name, username_ct, username_iv, password_ct, password_iv)
+values ('aaaa1111-0000-4000-8000-000000000001', 'aaaaaaaa-0000-4000-8000-000000000001', 'HDFC', 'Synthetic A',
+        decode(repeat('01', 17), 'hex'), decode(repeat('02', 12), 'hex'),
+        decode(repeat('03', 17), 'hex'), decode(repeat('04', 12), 'hex'));
+insert into public.bank_accounts (id, user_id, bank_login_id, kind, account_last4)
+values ('aaaa2222-0000-4000-8000-000000000001', 'aaaaaaaa-0000-4000-8000-000000000001',
+        'aaaa1111-0000-4000-8000-000000000001', 'savings', '1111');
+insert into public.refresh_runs (id, user_id, record_date, mode, device)
+values ('aaaa3333-0000-4000-8000-000000000001', 'aaaaaaaa-0000-4000-8000-000000000001', '2026-12-04', 'full', 'verify');
+insert into public.refresh_steps (user_id, run_id, bank_login_id, kind)
+values ('aaaaaaaa-0000-4000-8000-000000000001', 'aaaa3333-0000-4000-8000-000000000001',
+        'aaaa1111-0000-4000-8000-000000000001', 'login');
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"bbbbbbbb-0000-4000-8000-000000000002","role":"authenticated"}', true);
+do $$
+declare
+  v_n integer;
+begin
+  if (select count(*) from public.vault_keys) <> 0
+     or (select count(*) from public.bank_logins where user_id <> 'bbbbbbbb-0000-4000-8000-000000000002') <> 0
+     or (select count(*) from public.bank_accounts where user_id <> 'bbbbbbbb-0000-4000-8000-000000000002') <> 0
+     or (select count(*) from public.refresh_runs) <> 0 or (select count(*) from public.refresh_steps) <> 0 then
+    raise exception 'FAIL rls: B can read A''s rows in a new table';
+  end if;
+  update public.bank_logins set holder_name = 'x' where id = 'aaaa1111-0000-4000-8000-000000000001';
+  get diagnostics v_n = row_count;
+  if v_n <> 0 then raise exception 'FAIL rls: B updated A''s bank login'; end if;
+  delete from public.bank_logins where id = 'aaaa1111-0000-4000-8000-000000000001';
+  get diagnostics v_n = row_count;
+  if v_n <> 0 then raise exception 'FAIL rls: B deleted A''s bank login'; end if;
+  begin
+    insert into public.refresh_runs (record_date, mode, parent_run_id, device)
+    values ('2026-12-04', 'retry_failed', 'aaaa3333-0000-4000-8000-000000000001', 'verify');
+    raise exception 'FAIL rls: B created a retry of A''s run';
+  exception when foreign_key_violation then
+    raise notice 'PASS rls: B cannot point a run at A''s run';
+  end;
+  raise notice 'PASS rls: B cannot read, change or delete A''s rows in the new tables';
+end
+$$;
+reset role;
+
+set local role anon;
+do $$
+begin
+  begin
+    perform 1 from public.bank_logins limit 1;
+    raise exception 'FAIL grants: anon can read bank_logins';
+  exception when insufficient_privilege then
+    raise notice 'PASS grants: anon cannot read bank_logins';
+  end;
+end
+$$;
 reset role;
 
 do $$
@@ -355,6 +451,54 @@ begin
     raise exception 'FAIL rpc: FDs changed although the payload had no fds key';
   end if;
   raise notice 'PASS rpc: no fds key keeps the FDs';
+
+  -- "fds": [] removes the account's FDs.
+  perform public.upsert_daily_snapshot('2026-12-04',
+    '[{"holder_name":"Synthetic A","bank_name":"OTHERBANK","account_number":"00002222","balance":2100,"fds":[]}]'::jsonb);
+  if (select count(*) from public.fixed_deposits where account_id = 'a2000000-0000-4000-8000-000000000003') <> 0 then
+    raise exception 'FAIL rpc: fds [] did not clear the FDs';
+  end if;
+  raise notice 'PASS rpc: fds [] clears the FDs';
+
+  -- Linking: a bank_account_id links the manual row, and later calls find it by the link
+  -- even when the payload's bank name changes; the result reports the stored link.
+  v_result := public.upsert_daily_snapshot('2026-12-04',
+    '[{"bank_account_id":"aaaa2222-0000-4000-8000-000000000001","holder_name":"Synthetic A",
+       "bank_name":" testbank ","account_number":"00001111","balance":1650}]'::jsonb);
+  if (v_result -> 'accounts' -> 0 ->> 'account_id') <> 'a2000000-0000-4000-8000-000000000002'
+     or (v_result -> 'accounts' -> 0 ->> 'bank_account_id') <> 'aaaa2222-0000-4000-8000-000000000001' then
+    raise exception 'FAIL rpc: the manual row was not matched and linked';
+  end if;
+  v_result := public.upsert_daily_snapshot('2026-12-04',
+    '[{"bank_account_id":"aaaa2222-0000-4000-8000-000000000001","holder_name":"Synthetic A",
+       "bank_name":"TESTBANK RENAMED","account_number":"00001111","balance":1660}]'::jsonb);
+  if (v_result -> 'accounts' -> 0 ->> 'account_id') <> 'a2000000-0000-4000-8000-000000000002' then
+    raise exception 'FAIL rpc: the linked row was not found by its link';
+  end if;
+  v_result := public.upsert_daily_snapshot('2026-12-04',
+    '[{"holder_name":"Synthetic A","bank_name":"TESTBANK RENAMED","account_number":"00001111","balance":1670}]'::jsonb);
+  if (v_result -> 'accounts' -> 0 ->> 'bank_account_id') <> 'aaaa2222-0000-4000-8000-000000000001' then
+    raise exception 'FAIL rpc: the result did not report the stored link';
+  end if;
+  raise notice 'PASS rpc: link, find by link, and report the stored link';
+
+  -- Deleting the bank login unlinks the day's row and keeps it.
+  delete from public.bank_logins where id = 'aaaa1111-0000-4000-8000-000000000001';
+  if not exists (select 1 from public.accounts where id = 'a2000000-0000-4000-8000-000000000002'
+                 and bank_account_id is null and balance = 1670) then
+    raise exception 'FAIL unlink: deleting a bank login did not keep and unlink the account row';
+  end if;
+  raise notice 'PASS unlink: deleting a bank login keeps the day''s row, unlinked';
+
+  -- A real-looking but impossible FD date is refused with the function's own error.
+  begin
+    perform public.upsert_daily_snapshot('2026-12-04',
+      '[{"holder_name":"Synthetic A","bank_name":"OTHERBANK","account_number":"00002222","balance":1,
+         "fds":[{"principal":1,"maturity_date":"2027-13-01"}]}]'::jsonb);
+    raise exception 'FAIL rpc: an impossible FD date was accepted';
+  exception when invalid_parameter_value then
+    raise notice 'PASS rpc: an impossible FD date is refused as invalid input';
+  end;
 
   -- A new day creates the day and the account.
   v_result := public.upsert_daily_snapshot('2026-12-05',

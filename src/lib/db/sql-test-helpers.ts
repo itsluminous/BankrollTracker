@@ -4,10 +4,11 @@
  * No Postgres server is available where these tests run, so the schema is
  * checked as text: the file is split into top-level statements (respecting
  * quotes, dollar-quoted bodies and comments), comments are removed, and each
- * statement is lowercased with whitespace collapsed so patterns stay simple.
+ * statement is lowercased outside string literals with whitespace collapsed,
+ * so patterns stay simple and literal values keep their case.
  */
 import { existsSync, readFileSync } from 'fs';
-import { join } from 'path';
+import { join, resolve } from 'path';
 
 export const REPO_ROOT = join(__dirname, '..', '..', '..');
 
@@ -16,11 +17,11 @@ export const SETUP_FILE = 'DB_Setup.sql';
 export const VERIFY_FILE = 'supabase/verify_20261205_bank_refresh.sql';
 
 export function repoFileExists(rel: string): boolean {
-  return existsSync(join(REPO_ROOT, rel));
+  return existsSync(resolve(REPO_ROOT, rel));
 }
 
 export function readRepoFile(rel: string): string {
-  return readFileSync(join(REPO_ROOT, rel), 'utf8');
+  return readFileSync(resolve(REPO_ROOT, rel), 'utf8');
 }
 
 /**
@@ -130,13 +131,20 @@ function stripCommentsOnly(body: string): string {
   return res;
 }
 
+/** Lowercase everything except single-quoted string literals. */
+function lowerOutsideStrings(sql: string): string {
+  return sql
+    .split(/('(?:[^']|'')*')/)
+    .map((part, i) => (i % 2 === 1 ? part : part.toLowerCase()))
+    .join('');
+}
+
 /**
- * Lowercase and collapse whitespace. Spaces before and inside "(", before ")"
+ * Lowercase (outside string literals) and collapse whitespace. Spaces before and inside "(", before ")"
  * and around "," are removed; a space after ")" is kept.
  */
 export function normalize(stmt: string): string {
-  return stmt
-    .toLowerCase()
+  return lowerOutsideStrings(stmt)
     .replace(/\s+/g, ' ')
     .replace(/\s*\(\s*/g, '(')
     .replace(/\s+\)/g, ')')

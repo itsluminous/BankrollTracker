@@ -8,6 +8,7 @@ import {
   getVaultKey,
   insertBankLogin,
   insertRefreshSteps,
+  listBankAccounts,
   listBankLogins,
   saveVaultKey,
   updateRefreshStep,
@@ -136,6 +137,7 @@ describe('upsertDailySnapshot', () => {
     ['more than 50 accounts', '2026-12-05', Array.from({ length: 51 }, () => account())],
     ['a fractional balance', '2026-12-05', [account({ balance: 12.5 })]],
     ['a missing bank name', '2026-12-05', [account({ bankName: '  ' })]],
+    ['a holder name over 200 characters', '2026-12-05', [account({ holderName: 'x'.repeat(201) })]],
     ['a bad bankAccountId', '2026-12-05', [account({ bankAccountId: 'not-a-uuid' })]],
     ['a bad FD date', '2026-12-05', [account({ fds: [{ principal: 1, maturityDate: '2027-13-01' }] })]],
     ['a negative FD principal', '2026-12-05', [account({ fds: [{ principal: -1, maturityDate: '2027-01-01' }] })]],
@@ -150,6 +152,11 @@ describe('upsertDailySnapshot', () => {
     await expect(
       upsertDailySnapshot(client, '2026-12-05', [account({ accountNumber: '9876543210', balance: 1.5 })]),
     ).rejects.toThrow(expect.objectContaining({ message: expect.not.stringContaining('9876543210') }));
+  });
+
+  it('throws when the RPC returns no result', async () => {
+    const { client } = fakeClient({ data: null, error: null });
+    await expect(upsertDailySnapshot(client, '2026-12-05', [account()])).rejects.toThrow('no result');
   });
 
   it('throws the Supabase error', async () => {
@@ -210,6 +217,10 @@ describe('bank logins', () => {
     ['a short IV', { passwordIv: bytes(16, 4) }],
     ['a short ciphertext', { usernameCt: bytes(16, 1) }],
     ['a long hint', { usernameHint: '12345' }],
+    ['a hint with symbols', { usernameHint: 'a@1' }],
+    ['the same IV for username and password', { passwordIv: bytes(12, 2) }],
+    ['an oversized ciphertext', { passwordCt: bytes(1025, 3) }],
+    ['an unknown bank', { bank: 'SBI' as unknown as 'PNB' }],
   ])('rejects %s before any call', async (_label, over) => {
     const { client, calls } = fakeClient({ data: row, error: null });
     await expect(
@@ -224,6 +235,25 @@ describe('bank logins', () => {
       }),
     ).rejects.toThrow();
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('bank accounts', () => {
+  it('lists bank accounts and maps them', async () => {
+    const { client, calls } = fakeClient({
+      data: [{ id: 'ba1', bank_login_id: 'l1', kind: 'savings', account_last4: '1111', has_fds: true }],
+      error: null,
+    });
+    expect(await listBankAccounts(client)).toEqual([
+      { id: 'ba1', bankLoginId: 'l1', kind: 'savings', accountLast4: '1111', hasFds: true },
+    ]);
+    expect(calls[0]).toEqual({ method: 'from', args: ['bank_accounts'] });
+  });
+
+  it('throws the Supabase error', async () => {
+    const err = { message: 'denied' };
+    const { client } = fakeClient({ data: null, error: err });
+    await expect(listBankAccounts(client)).rejects.toBe(err);
   });
 });
 
