@@ -1,7 +1,6 @@
 package app.bankrolltracker.probe;
 
 import android.annotation.SuppressLint;
-import android.app.Activity;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Message;
@@ -17,7 +16,9 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.TextView;
-import android.window.OnBackInvokedDispatcher;
+
+import androidx.activity.ComponentActivity;
+import androidx.activity.OnBackPressedCallback;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -35,11 +36,12 @@ import app.bankrolltracker.R;
  * read; the only URL ever loaded is what is typed in the field.
  *
  * Runs in its own process (android:process=":probe") with its own WebView
- * data directory, so its cookies and storage are separate from the app's
- * WebView and the process-wide debugging switch below cannot be turned back
- * on by Capacitor's bridge.
+ * data directory (API 28+; on older Android it refuses to start), so its
+ * cookies and storage are separate from the app's WebView and the
+ * process-wide debugging switch below cannot be turned back on by
+ * Capacitor's bridge.
  */
-public class BankProbeActivity extends Activity {
+public class BankProbeActivity extends ComponentActivity {
 
     private final List<WebView> windows = new ArrayList<>();
     private FrameLayout container;
@@ -49,16 +51,38 @@ public class BankProbeActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        // Must run before any WebView exists in this process.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            try {
-                WebView.setDataDirectorySuffix("bankprobe");
-            } catch (IllegalStateException ignored) {
-                // Already set or a WebView already exists in this process.
-            }
-        }
         // Do not restore an earlier page: every session starts from the field.
         super.onCreate(null);
+
+        // Back (button, key and gesture, including predictive back): WebView
+        // history first, then the top child window, then leave the screen.
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (!windows.isEmpty() && (topWindow().canGoBack() || windows.size() > 1)) {
+                    handleBack();
+                } else {
+                    finish();
+                }
+            }
+        });
+
+        // Below API 28 a second process cannot have its own WebView data
+        // directory, so the probe would share cookies and storage with the
+        // main app's WebView. Refuse rather than mix them.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            TextView notice = new TextView(this);
+            notice.setPadding(32, 32, 32, 32);
+            notice.setText(R.string.probe_needs_android_9);
+            setContentView(notice);
+            return;
+        }
+        // Must run before any WebView exists in this process.
+        try {
+            WebView.setDataDirectorySuffix("bankprobe");
+        } catch (IllegalStateException ignored) {
+            // Already set or a WebView already exists in this process.
+        }
         setContentView(R.layout.activity_bank_probe);
 
         View root = findViewById(R.id.probe_root);
@@ -83,13 +107,8 @@ public class BankProbeActivity extends Activity {
         updateWindowControls();
 
         findViewById(R.id.probe_open).setOnClickListener(v -> openTypedUrl());
-        findViewById(R.id.probe_back).setOnClickListener(v -> handleBack(false));
+        findViewById(R.id.probe_back).setOnClickListener(v -> handleBack());
         closeWindowButton.setOnClickListener(v -> closeTopWindow());
-
-        if (Build.VERSION.SDK_INT >= 33) {
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> handleBack(true));
-        }
     }
 
     @Override
@@ -114,6 +133,8 @@ public class BankProbeActivity extends Activity {
         s.setJavaScriptCanOpenWindowsAutomatically(true);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
+        // No form autocomplete on API 24-25 (importantForAutofill covers 26+).
+        disableSavedFormData(s);
         // User agent left at the WebView default (no setUserAgentString).
 
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
@@ -158,6 +179,11 @@ public class BankProbeActivity extends Activity {
         return webView;
     }
 
+    @SuppressWarnings("deprecation")
+    private static void disableSavedFormData(WebSettings s) {
+        s.setSaveFormData(false);
+    }
+
     private void openTypedUrl() {
         String url = ProbeUrls.toLoadableUrl(urlField.getText().toString());
         if (url == null) {
@@ -170,26 +196,14 @@ public class BankProbeActivity extends Activity {
         showStatus("Opening " + url);
     }
 
-    private void handleBack(boolean finishWhenDone) {
+    /** Go back in the top window's history, or close the top child window. */
+    private void handleBack() {
+        if (windows.isEmpty()) return;
         WebView top = topWindow();
         if (top.canGoBack()) {
             top.goBack();
         } else if (windows.size() > 1) {
             closeTopWindow();
-        } else if (finishWhenDone) {
-            finish();
-        }
-    }
-
-    @Override
-    @SuppressWarnings("deprecation")
-    public void onBackPressed() {
-        // Only reached below API 33; API 33+ uses the OnBackInvokedCallback above.
-        WebView top = topWindow();
-        if (top.canGoBack() || windows.size() > 1) {
-            handleBack(false);
-        } else {
-            super.onBackPressed();
         }
     }
 
