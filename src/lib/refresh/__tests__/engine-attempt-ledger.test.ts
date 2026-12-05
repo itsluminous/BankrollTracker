@@ -428,6 +428,24 @@ describe('review round 10 (code-review.md)', () => {
   });
 });
 
+describe('review round 11 (code-review.md)', () => {
+  it('R11-1: a clear soon after this phone crashed mid-login settles at its own stuck step and sticks', async () => {
+    const t = Date.UTC(2026, 11, 5, 4, 0, 0);
+    const store = new MemoryRefreshStore();
+    await store.createRun(
+      { id: 'crashed', recordDate: '2026-12-05', mode: 'full', parentRunId: null, status: 'running', startedAt: t, finishedAt: null },
+      [{ id: 'own-stuck', runId: 'crashed', order: 0, bankLoginId: LOGIN, accountId: null, kind: 'login', status: 'running', errorCode: null, retryOf: null, startedAt: t, finishedAt: null }],
+    );
+    await store.setLoginPolicy({
+      bankLoginId: LOGIN, modeCap: null, raiseBlockedUntil: null, lastSecurityPromptAt: null,
+      loginAttempts: { refusedSubmits: 2, stepIds: ['own-stuck'], settledStepId: null, refusedWith: null },
+    });
+    expect(await loginBlocks(store, [pnbAdapter], [pnbLogin(LOGIN)], '2026-12-05', 3)).toHaveLength(1);
+    await clearLoginBlock(store, LOGIN, '2026-12-05', t + 60_000);
+    expect(await loginBlocks(store, [pnbAdapter], [pnbLogin(LOGIN)], '2026-12-05', 3)).toEqual([]);
+  });
+});
+
 describe('clearing a block ("I checked, try this login again")', () => {
   it('lets the next run submit the password again, still at most limit - 1 times', async () => {
     const r = pnbRig({ answers: [{ value: 'AAAA' }, { value: 'BBBB' }, { value: 'CCCC' }, { value: 'DDDD' }, { value: 'EEEE' }] });

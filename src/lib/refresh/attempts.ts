@@ -73,7 +73,8 @@ export const basePolicy = (bankLoginId: string): LoginPolicy => ({
  * of them. The walk stops at the first accepted step, so each step is placed
  * where it is least able to hide a refusal: an accepted step at its start
  * (the earliest the password can have been accepted), any other step at its
- * end (the latest it can have submitted), and a step still running on top.
+ * end (the latest it can have submitted), a step still running on top, and a
+ * pending or skipped step (it submitted nothing) at its start or its run's.
  * The times come from each device's clock (recorded residual: clock skew).
  */
 export async function loginStepHistory(
@@ -230,13 +231,17 @@ export async function clearLoginBlock(
   now: number,
 ): Promise<void> {
   const history = await loginStepHistory(store, recordDate);
+  const policy0 = await store.getLoginPolicy(bankLoginId);
+  // This device's own steps: the Refresh screens clear only while no run is going, so an own step
+  // still marked running is one a crashed run left behind.
+  const own = new Set(policy0?.loginAttempts?.stepIds ?? []);
   // Settle at the newest step that has ended, or whose run ended or was cut off (STALE_RUN_MS, the
   // retry offer's rule): a step still running on another device may yet be refused.
   const ended: ReadonlyArray<RefreshStep['status']> = ['done', 'failed', 'skipped'];
   let newest: RefreshStep | undefined;
   for (const s of history) {
     if (s.bankLoginId !== bankLoginId) continue;
-    if (ended.includes(s.status)) {
+    if (ended.includes(s.status) || own.has(s.id)) {
       newest = s;
       break;
     }
@@ -246,7 +251,7 @@ export async function clearLoginBlock(
       break;
     }
   }
-  const policy = (await store.getLoginPolicy(bankLoginId)) ?? basePolicy(bankLoginId);
+  const policy = policy0 ?? basePolicy(bankLoginId);
   const settledStepId = newest?.id ?? policy.loginAttempts?.settledStepId ?? null;
   await store.setLoginPolicy({ ...policy, loginAttempts: { ...emptyLedger(), settledStepId } });
 }
