@@ -17,7 +17,7 @@ import {
 } from './attempts';
 import { materialize, planFull, planRetry } from './plan';
 import type { PromptRequest, ResultSink, UserPrompter } from './prompter';
-import { secretRef, type SecretRef } from './secrets';
+import { secretRef, SecretUnavailableError, type SecretRef } from './secrets';
 import { MAX_LEDGER_STEPS, MAX_REFUSED_SUBMITS, type RefreshRun, type RefreshStep, type RefreshStore } from './storage';
 import type {
   AccountTarget,
@@ -624,6 +624,8 @@ export class RefreshEngine {
       if (e instanceof RefreshStoreError) throw e;
       if (rs.signal.aborted || (isAbortError(e) && rs.signal.aborted)) code = 'cancelled';
       else if (e instanceof StepFailure) code = e.code;
+      // The resolver refused before any value reached the page (vault locked, or a row that does not decrypt).
+      else if (e instanceof SecretUnavailableError) code = e.code;
       else code = 'host_error';
       // Invariant kept here, not only by the fail sites: session_open means no password went in,
       // and attempts.ts does not count it, so a step that filled one is recorded as layout_changed,

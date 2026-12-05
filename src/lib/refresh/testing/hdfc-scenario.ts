@@ -6,6 +6,7 @@
 import * as path from 'path';
 import type { FakeClock } from '../clock';
 import type { LoginTarget } from '../types';
+import type { SecretResolver } from '../secrets';
 import { FakeHost, fixedSecrets, type Transition } from './fake-host';
 import { fixturePages, loadFixtureSet } from './fixture-harness';
 import { SENTINEL } from './scenario';
@@ -50,6 +51,8 @@ export interface HdfcScenario {
   fdLoadMs?: number | null;
   /** Fixed Deposit opens in a new tab. */
   fdNewTab?: boolean;
+  /** The resolver the host fills with (a production vault resolver); default: fixed test values. */
+  secrets?: SecretResolver;
   /** What the vault returns as the password. */
   password?: string;
   /**
@@ -189,7 +192,7 @@ export function hdfcHost(clock: FakeClock, sc: HdfcScenario = {}, loginIds: stri
     redirects: {
       [`${HDFC}/retail-app/`]: sc.sessionOpen === 'late' ? selectContext : sc.sessionOpen ? dashboard : sc.splitLogin ? splitLoginUrl : urlOf('login'),
     },
-    secrets: fixedSecrets(secrets),
+    secrets: sc.secrets ?? fixedSecrets(secrets),
     clock,
   });
   return host;

@@ -451,6 +451,41 @@ export async function listBankLogins(client: SupabaseClient): Promise<BankLogin[
   return ((data ?? []) as BankLoginRow[]).map(toBankLogin);
 }
 
+/** One encrypted field of one bank login, with the row's login mode, as stored (RLS limits it to the signed-in user). */
+export interface BankLoginSecretField {
+  id: string;
+  loginMode: LoginMode;
+  ct: Uint8Array;
+  iv: Uint8Array;
+}
+
+/**
+ * Reads only the ciphertext and IV of one field of one bank login, plus its
+ * login mode. Null when no such row is visible or its bytes are not bytea
+ * text (nothing usable to decrypt). Throws on a read error.
+ */
+export async function getBankLoginSecretField(
+  client: SupabaseClient,
+  id: string,
+  field: 'username' | 'password',
+): Promise<BankLoginSecretField | null> {
+  const cols = field === 'username' ? 'id,login_mode,username_ct,username_iv' : 'id,login_mode,password_ct,password_iv';
+  const { data, error } = await client.from('bank_logins').select(cols).eq('id', id).maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  const row = data as unknown as Record<string, string>;
+  if (row.id !== id) return null;
+  let ct: Uint8Array;
+  let iv: Uint8Array;
+  try {
+    ct = byteaToBytes(row[`${field}_ct`]);
+    iv = byteaToBytes(row[`${field}_iv`]);
+  } catch {
+    return null;
+  }
+  return { id: row.id, loginMode: row.login_mode as LoginMode, ct, iv };
+}
+
 export async function insertBankLogin(client: SupabaseClient, login: NewBankLogin): Promise<BankLogin> {
   checkBank(login.bank);
   if (!nameOk(login.holderName)) throw new Error(`holderName needs 1 to ${MAX_NAME_CHARS} characters`);

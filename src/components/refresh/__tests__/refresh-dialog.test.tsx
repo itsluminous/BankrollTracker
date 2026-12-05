@@ -173,11 +173,12 @@ describe('RefreshDialog', () => {
     await pump(deps.clock, () => !!screen.queryByTestId('summary'));
   });
 
-  it('says the vault is locked and points to Settings', async () => {
+  it('says the vault stayed locked and the refresh did not start', async () => {
     const deps = testDeps({ locked: true });
     await openAndStart(deps);
     await settleUi();
-    expect(screen.getByTestId('vault-locked')).toHaveTextContent('Unlock them in Settings');
+    // The unlock prompt is the vault provider's; when it gives no vault the run never starts.
+    expect(screen.getByTestId('vault-locked')).toHaveTextContent('The vault stayed locked, so the refresh did not start.');
     expect(screen.queryByLabelText(/passphrase/i)).toBeNull();
   });
 

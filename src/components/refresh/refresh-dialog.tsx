@@ -167,6 +167,13 @@ export function RefreshDialog({ open, onOpenChange, controller, platform, clock,
           </div>
         )}
 
+        {(s.phase === 'running' || s.phase === 'finished') && controller.vaultLocked && (
+          <Alert data-testid="vault-locked-run" role="status">
+            <Lock className="h-4 w-4" aria-hidden />
+            <AlertDescription>{t('refresh.vaultLockedRun')}</AlertDescription>
+          </Alert>
+        )}
+
         {view && (
           <RunPanel
             view={view}

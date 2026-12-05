@@ -39,10 +39,20 @@ export interface RefreshPlatform {
 }
 
 /**
- * The vault, owned by the Settings worker. Resolves to null while it is locked;
- * the dialog then points to Settings and never asks for the passphrase itself.
+ * Credentials for one run: the resolver the host calls at each fill.
+ * `isLocked` (when present) turns true once the vault locks; no fill of the
+ * run can happen after that, and the dialog says so.
  */
-export type GetUnlockedVault = () => Promise<SecretResolver | null>;
+export interface RunSecrets extends SecretResolver {
+  isLocked?(): boolean;
+}
+
+/**
+ * Called when a run starts that has a login the app fills. Production asks
+ * through the vault's own unlock prompt (vaultUnlocker). Resolves to null when
+ * the vault stays locked (the prompt was closed): the run does not start.
+ */
+export type GetUnlockedVault = () => Promise<RunSecrets | null>;
 
 export interface RefreshDeps {
   /** null on the web: the dialog shows "Refresh runs in the Android app". */

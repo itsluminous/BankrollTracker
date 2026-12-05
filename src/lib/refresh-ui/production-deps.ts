@@ -5,6 +5,7 @@ import type { GetUnlockedVault, RefreshDeps, RefreshPlatform } from './deps';
 import { appPolicyStore } from './app-policy-store';
 import type { PolicyStore } from './local-policy-store';
 import { SupabaseRefreshStore } from './supabase-store';
+import { vaultUnlocker, type VaultUnlock } from './vault-resolver';
 
 /**
  * Bank logins from Settings as engine targets. Only the bank, the holder name
@@ -49,12 +50,19 @@ export function uuidV4(): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
-/** The vault belongs to the Settings task; until it is injected, logins count as locked. */
+/** No vault given: every run that needs a saved login counts as locked and does not start. */
 export const lockedVault: GetUnlockedVault = async () => null;
 
 export function productionRefreshDeps(o: {
   client: SupabaseClient;
   platform?: RefreshPlatform | null;
+  /**
+   * The app's vault (VaultContextValue). A run that fills a login asks for it
+   * through the vault's unlock prompt; the resolver then decrypts each field
+   * from its bank_logins row only when the host fills it (vault-resolver.ts).
+   */
+  vault?: VaultUnlock;
+  /** Overrides `vault` (tests and the dev preview). */
   getUnlockedVault?: GetUnlockedVault;
   sink?: ResultSink;
   /** Per-login policies; defaults to the app's shared store (bank_logins caps), which Settings reads too. */
@@ -70,7 +78,7 @@ export function productionRefreshDeps(o: {
     }),
     sink: o.sink ?? unwiredSink,
     loadLogins: () => loadLoginTargets(o.client),
-    getUnlockedVault: o.getUnlockedVault ?? lockedVault,
+    getUnlockedVault: o.getUnlockedVault ?? (o.vault ? vaultUnlocker(o.client, o.vault) : lockedVault),
     clock: systemClock,
     newId: uuidV4,
   };

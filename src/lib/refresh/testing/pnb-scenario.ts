@@ -6,6 +6,7 @@
 import * as path from 'path';
 import type { FakeClock } from '../clock';
 import type { LoginTarget } from '../types';
+import type { SecretResolver } from '../secrets';
 import { FakeHost, fixedSecrets, type Transition } from './fake-host';
 import { fixturePages, loadFixtureSet } from './fixture-harness';
 import { SENTINEL } from './scenario';
@@ -52,6 +53,8 @@ export interface PnbScenario {
   changePasswordLink?: boolean;
   /** The password page's Log In always lands on PNB's "login is locked" page. */
   lockOnSubmit?: boolean;
+  /** The resolver the host fills with (a production vault resolver); default: fixed test values. */
+  secrets?: SecretResolver;
   /** What the vault returns. */
   username?: string;
   password?: string;
@@ -130,7 +133,7 @@ export function pnbHost(clock: FakeClock, sc: PnbScenario = {}, loginIds: string
     clicks,
     // loginUrl is the site root; the fixture for it carries a query string.
     redirects: { [`${PNB}/`]: U.landing },
-    secrets: fixedSecrets(secrets),
+    secrets: sc.secrets ?? fixedSecrets(secrets),
     clock,
   });
 }

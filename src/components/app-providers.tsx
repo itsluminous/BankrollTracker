@@ -13,8 +13,8 @@ export const DEV_PREVIEW_PREFIX = '/dev/';
 /**
  * One vault for the whole app, keyed to the signed-in user, so it stays
  * unlocked across routes. Signing out or switching user locks it. The refresh
- * dialog does not read it yet: production has no refresh platform, and its
- * deps use lockedVault until the platform task wires a credential resolver.
+ * deps ask it for the passphrase when a run fills a saved login, and decrypt
+ * each field only when the bank page is filled (refresh-ui/vault-resolver).
  * RefreshPolicyProvider gives Settings the refresh engine's login cap.
  */
 function RealProviders({ children }: { children: React.ReactNode }) {

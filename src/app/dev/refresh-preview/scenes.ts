@@ -13,6 +13,7 @@ import {
   type CapturedImage,
   type LoginTarget,
   type PromptRequest,
+  type SecretResolver,
   type UserPrompter,
 } from '@/lib/refresh';
 import { exampleAdapter } from '@/lib/refresh/adapters/example';
@@ -21,7 +22,8 @@ import { FakeHost, fixedSecrets, type FakePage, type Transition } from '@/lib/re
 
 /** The synthetic values the example bank's fixture pages accept. Not real credentials. */
 export const PREVIEW_CODES = { otp: '908172', captcha: 'Q7XK' };
-const CREDS = { username: 'SENTINEL-USER-7f3a', password: 'SENTINEL-PASS-9c1e' };
+export const PREVIEW_CREDS = { username: 'SENTINEL-USER-7f3a', password: 'SENTINEL-PASS-9c1e' };
+const CREDS = PREVIEW_CREDS;
 const D = 'https://bank.example';
 
 export interface PreviewScenario {
@@ -77,7 +79,8 @@ function captchaImage(): CapturedImage {
 }
 
 /** The example bank's desktop flow, as in the engine's test scenario. */
-export function previewHost(clock: FakeClock, pages: Record<string, FakePage>, logins: LoginTarget[], sc: PreviewScenario = {}): FakeHost {
+/** `secrets`: what the host fills with; default the synthetic values above. */
+export function previewHost(clock: FakeClock, pages: Record<string, FakePage>, logins: LoginTarget[], sc: PreviewScenario = {}, secrets?: SecretResolver): FakeHost {
   const useCaptcha = sc.captcha ?? true;
   const useOtp = sc.otp ?? true;
   const landing = `${D}${sc.landing ?? '/app/home'}`;
@@ -98,9 +101,9 @@ export function previewHost(clock: FakeClock, pages: Record<string, FakePage>, l
     on(`${D}${p}`, 'a#nav-accounts', { goto: `${D}/app/accounts` });
     on(`${D}${p}`, 'a#nav-deposits', { goto: `${D}/app/deposits` });
   }
-  const secrets: Record<string, typeof CREDS> = {};
-  for (const l of logins) secrets[l.id] = sc.wrongPasswordFor?.includes(l.id) ? { ...CREDS, password: 'SENTINEL-WRONG-0000' } : CREDS;
-  const host = new FakeHost({ pages, clicks, secrets: fixedSecrets(secrets), clock });
+  const fixed: Record<string, typeof CREDS> = {};
+  for (const l of logins) fixed[l.id] = sc.wrongPasswordFor?.includes(l.id) ? { ...CREDS, password: 'SENTINEL-WRONG-0000' } : CREDS;
+  const host = new FakeHost({ pages, clicks, secrets: secrets ?? fixedSecrets(fixed), clock });
   const capture = host.captureRect.bind(host);
   host.captureRect = async (selector, signal) => {
     await capture(selector, signal);

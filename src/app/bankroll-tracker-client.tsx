@@ -35,6 +35,7 @@ import type { Account, DailyRecord } from "@/lib/types";
 import { useTranslation } from "react-i18next";
 import { RefreshButton } from "@/components/refresh/refresh-button";
 import { productionRefreshDeps } from "@/lib/refresh-ui/production-deps";
+import { VaultContext } from "@/components/vault/vault-context";
 
 const NoDataView = ({ onAdd }: { onAdd: () => void }) => {
   const { t } = useTranslation();
@@ -66,7 +67,12 @@ export default function BankrollTrackerClient() {
   const isEditing = searchParams.get("editing") === "true";
 
   // The web app has no bank host, so the Refresh dialog explains that refresh runs in the Android app.
-  const refreshDeps = React.useMemo(() => productionRefreshDeps({ client: supabase }), []);
+  // A run that fills a saved login asks for the vault through its own unlock prompt.
+  const requestUnlock = React.useContext(VaultContext)?.requestUnlock;
+  const refreshDeps = React.useMemo(
+    () => productionRefreshDeps({ client: supabase, ...(requestUnlock ? { vault: { requestUnlock } } : {}) }),
+    [requestUnlock],
+  );
 
   const addTodayByHand = () => {
     const params = new URLSearchParams(searchParams.toString());

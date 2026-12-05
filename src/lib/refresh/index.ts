@@ -11,6 +11,14 @@ export * from './plan';
 export * from './policy';
 export * from './attempts';
 export * from './prompter';
-export { secretRef, isSecretRef, type SecretRef, type SecretResolver, type SecretField } from './secrets';
+export {
+  secretRef,
+  isSecretRef,
+  SecretUnavailableError,
+  type SecretRef,
+  type SecretResolver,
+  type SecretField,
+  type SecretUnavailableCode,
+} from './secrets';
 export { systemClock, FakeClock, type Clock } from './clock';
 export { RefreshEngine, DEFAULT_ENGINE_OPTIONS, type EngineDeps, type EngineOptions, type RunInput } from './engine';

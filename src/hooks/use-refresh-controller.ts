@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   clearLoginBlock,
   DEFAULT_ENGINE_OPTIONS,
@@ -12,10 +12,11 @@ import {
   type LoginTarget,
   type RefreshRun,
   type RefreshStep,
-  type SecretResolver,
   type StepView,
 } from '@/lib/refresh';
-import { recordDateOf, type RefreshDeps } from '@/lib/refresh-ui/deps';
+import { recordDateOf, type RefreshDeps, type RunSecrets } from '@/lib/refresh-ui/deps';
+import { noCredentials } from '@/lib/refresh-ui/vault-resolver';
+import { VaultContext } from '@/components/vault/vault-context';
 import { UiPrompter } from '@/lib/refresh-ui/ui-prompter';
 import { reduceRunView, type RunView } from '@/lib/refresh-ui/view-state';
 
@@ -63,6 +64,11 @@ export interface RefreshController {
   skip(stepId: string): boolean;
   /** After a finished run, back to idle. Does nothing while a run is going. */
   reset(): void;
+  /**
+   * The vault locked during the current (or last shown) run: no login of it
+   * is filled from then on. False for a run that needed no saved login.
+   */
+  vaultLocked: boolean;
 }
 
 /**
@@ -70,7 +76,8 @@ export interface RefreshController {
  * (the header badge shows it); it stops on stop() or unmount.
  *
  * Credentials: the vault resolver from getUnlockedVault() is passed straight
- * to the host for one run and never put in React state.
+ * to the host for one run and never put in React state; only whether it has
+ * locked is. A run whose logins are all user_types asks for no vault at all.
  */
 function toStoredStep(st: StepView, runId: string): RefreshStep {
   return {
@@ -96,6 +103,9 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
   const [logins, setLogins] = useState<LoginTarget[]>([]);
   const [knownPartial, setKnownPartial] = useState(false);
   const [blocks, setBlocks] = useState<BlockView[]>([]);
+  const [vaultLocked, setVaultLocked] = useState(false);
+  // While a run goes: reads whether its vault has locked. Holds no value.
+  const lockProbeRef = useRef<(() => boolean) | null>(null);
   const prompter = useMemo(() => new UiPrompter(), []);
   const runningRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
@@ -119,6 +129,16 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
       abortRef.current?.abort();
     };
   }, []);
+
+  const checkLock = useCallback(() => {
+    if (lockProbeRef.current?.() && mountedRef.current) setVaultLocked(true);
+  }, []);
+
+  // A lock through the app's vault (the user, auto-lock, sign-out) re-renders here; a fill would fail anyway.
+  const vaultStatus = useContext(VaultContext)?.status;
+  useEffect(() => {
+    checkLock();
+  }, [vaultStatus, checkLock]);
 
   // For the header badge only: a failed read leaves the badge idle.
   useEffect(() => {
@@ -183,12 +203,17 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
       if (!platform || runningRef.current) return;
       runningRef.current = true;
       cancelStartRef.current = false;
+      if (mountedRef.current) setVaultLocked(false);
       // Show that the run is starting (and offer Stop) while the vault unlocks.
       safeSet({ phase: 'running', view: null });
       try {
-        let vault: SecretResolver | null;
+        // Only a login the app fills needs the vault: the stored mode is the most the engine
+        // may use (adapters and caps only lower it), so a run of user_types logins needs none.
+        const inRun = parentRunId && offerForLocked ? new Set(offerForLocked.unfinished.map((st) => st.bankLoginId)) : null;
+        const needsVault = loginsRef.current.some((l) => l.loginMode !== 'user_types' && (!inRun || inRun.has(l.id)));
+        let vault: RunSecrets | null;
         try {
-          vault = await d.getUnlockedVault();
+          vault = needsVault ? await d.getUnlockedVault() : noCredentials;
         } catch {
           vault = null;
         }
@@ -208,6 +233,8 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
         }
         const ac = new AbortController();
         abortRef.current = ac;
+        const probe = vault.isLocked?.bind(vault);
+        lockProbeRef.current = probe ? () => probe() : null;
         let view: RunView | null = null;
         const engine = new RefreshEngine(
           {
@@ -231,6 +258,7 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
             signal: ac.signal,
             onEvent: (e) => {
               view = reduceRunView(view, e);
+              checkLock();
               safeSet({ phase: 'running', view });
             },
           });
@@ -252,13 +280,15 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
             safeSet({ phase: 'start_failed' });
           }
         } finally {
+          checkLock();
+          lockProbeRef.current = null;
           abortRef.current = null;
         }
       } finally {
         runningRef.current = false;
       }
     },
-    [prompter, safeSet],
+    [prompter, safeSet, checkLock],
   );
 
   const start = useCallback(
@@ -288,7 +318,10 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
   const reset = useCallback(() => {
     if (runningRef.current) return;
     loadSeqRef.current++;
-    if (mountedRef.current) setBlocks([]);
+    if (mountedRef.current) {
+      setBlocks([]);
+      setVaultLocked(false);
+    }
     safeSet({ phase: 'idle' });
   }, [safeSet]);
 
@@ -316,5 +349,5 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
         ? 'partial'
         : 'idle';
 
-  return { state, logins, badge, blocks, clearBlock, open, start, retryFailed, stop, answer, skip, reset };
+  return { state, logins, badge, blocks, clearBlock, open, start, retryFailed, stop, answer, skip, reset, vaultLocked };
 }

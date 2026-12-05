@@ -108,6 +108,10 @@ export const ERROR_CODES = [
    */
   'login_blocked',
   'save_failed',
+  /** The vault was locked when the login needed its saved username or password; nothing was filled. */
+  'vault_locked',
+  /** The saved username or password could not be decrypted (damaged or changed row, other key); nothing was filled. */
+  'credentials_unreadable',
   'host_error',
   'no_adapter',
   'user_skipped',

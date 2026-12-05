@@ -6,10 +6,17 @@
  * real engine over the fake host and an in-memory store on a fake clock:
  * nothing here talks to Supabase, a bank or the network.
  */
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Home, LineChart, Power, Wallet } from 'lucide-react';
-import { FakeClock, MemoryRefreshStore, MemoryResultSink, type SecretResolver } from '@/lib/refresh';
+import { FakeClock, MemoryRefreshStore, MemoryResultSink, SecretUnavailableError, type SecretRef, type SecretResolver } from '@/lib/refresh';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { createVault } from '@/lib/vault';
+import { saveVaultKey } from '@/lib/db/bank-refresh-repo';
+import { FakeSupabase } from '@/lib/db/testing/fake-supabase';
+import { VaultProvider, useVault } from '@/components/vault/vault-provider';
+import type { RunSecrets } from '@/lib/refresh-ui/deps';
+import { vaultUnlocker } from '@/lib/refresh-ui/vault-resolver';
 import { exampleAdapter } from '@/lib/refresh/adapters/example';
 import type { FakeHost, FakePage } from '@/lib/refresh/testing/fake-host';
 import type { BankPageProps, RefreshDeps, RefreshPlatform } from '@/lib/refresh-ui/deps';
@@ -19,7 +26,7 @@ import { RefreshIconButton } from '@/components/refresh/refresh-button';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import type { Scene } from './scene-names';
-import { PREVIEW_CODES, PREVIEW_LOCKING_BANK, previewHost, previewLogins, seedPartialRun, tick, type PreviewScenario } from './scenes';
+import { PREVIEW_CODES, PREVIEW_CREDS, PREVIEW_LOCKING_BANK, previewHost, previewLogins, seedPartialRun, tick, type PreviewScenario } from './scenes';
 
 
 interface PageView {
@@ -68,14 +75,41 @@ function PreviewBankPage({ interactive, origin }: BankPageProps) {
 
 const stubVault: SecretResolver = { resolve: async () => '' };
 
-function makeDeps(scene: Scene, clock: FakeClock, store: MemoryRefreshStore, pages: Record<string, FakePage>, onHost: (h: FakeHost) => void): RefreshDeps {
+const PREVIEW_USER = '00000000-0000-4000-8000-00000000d3a1';
+const PREVIEW_PASSPHRASE = 'preview vault passphrase';
+const VAULT_SCENES: readonly Scene[] = ['unlock', 'unlocked-progress', 'vault-locked'];
+
+/** The app's vault in the preview: the real VaultProvider over an in-memory client holding a synthetic vault key. */
+export interface PreviewVault {
+  client: SupabaseClient;
+  vault: MutableRefObject<ReturnType<typeof useVault> | null>;
+  /** One shared unlock: StrictMode runs the drive effect twice, and a second unlock would lock the first vault. */
+  unlocking?: Promise<unknown>;
+}
+
+/**
+ * Vault scenes ask through the production unlocker and its real prompt. The
+ * preview logins are not bank_logins rows, so the host fills the synthetic
+ * values, but only while the run's vault is unlocked, as the real resolver does.
+ */
+function lockAware(run: RunSecrets, lockBefore?: (ref: SecretRef) => void): SecretResolver {
+  return {
+    async resolve(ref) {
+      lockBefore?.(ref);
+      if (run.isLocked?.()) throw new SecretUnavailableError('vault_locked');
+      return PREVIEW_CREDS[ref.field];
+    },
+  };
+}
+
+function makeDeps(scene: Scene, clock: FakeClock, store: MemoryRefreshStore, pages: Record<string, FakePage>, onHost: (h: FakeHost) => void, pv: PreviewVault | null): RefreshDeps {
   const locking = scene === 'blocked-offer' || scene === 'blocked-summary';
   const logins = previewLogins(locking);
   if (scene === 'login') logins[0] = { ...logins[0], loginMode: 'user_types' };
   const sc: PreviewScenario =
     scene === 'security'
       ? { captcha: false, otp: false, landing: '/app/welcome' }
-      : scene === 'timeout' || scene === 'progress'
+      : scene === 'timeout' || scene === 'progress' || scene === 'unlocked-progress' || scene === 'vault-locked'
         ? { captcha: false }
         : locking
           ? { wrongPasswordFor: ['login-pnb'] }
@@ -83,8 +117,12 @@ function makeDeps(scene: Scene, clock: FakeClock, store: MemoryRefreshStore, pag
   const platform: RefreshPlatform = {
     device: 'Preview',
     adapters: [exampleAdapter, PREVIEW_LOCKING_BANK],
-    createHost: () => {
-      const h = previewHost(clock, pages, logins, sc);
+    createHost: (secrets) => {
+      // vault-locked: the person locks the vault just as the second login is about to be filled,
+      // so the screenshot shows that fill refused while the first login keeps reading.
+      const lockBefore =
+        scene === 'vault-locked' && pv ? (ref: SecretRef) => ref.bankLoginId !== logins[0].id && pv.vault.current?.lock() : undefined;
+      const h = previewHost(clock, pages, logins, sc, pv ? lockAware(secrets, lockBefore) : undefined);
       onHost(h);
       return h;
     },
@@ -98,7 +136,7 @@ function makeDeps(scene: Scene, clock: FakeClock, store: MemoryRefreshStore, pag
     store,
     sink: new MemoryResultSink(),
     loadLogins: async () => logins,
-    getUnlockedVault: async () => stubVault,
+    getUnlockedVault: pv ? vaultUnlocker(pv.client, { requestUnlock: () => pv.vault.current!.requestUnlock() }) : async () => stubVault,
     clock,
   };
 }
@@ -114,7 +152,7 @@ function setInput(label: string, value: string) {
 }
 
 /** Drives a scene to its frame: start, answer what the scene answers, stop when it is reached. */
-async function drive(scene: Scene, clock: FakeClock, ctl: () => RefreshController, rerender: () => void) {
+async function drive(scene: Scene, clock: FakeClock, ctl: () => RefreshController, rerender: () => void, pv: PreviewVault | null) {
   const c = () => ctl();
   const until = async (done: () => boolean, onStep?: () => void) => {
     for (let i = 0; i < 20_000; i++) {
@@ -142,10 +180,36 @@ async function drive(scene: Scene, clock: FakeClock, ctl: () => RefreshControlle
     document.querySelector('[data-testid^="block-"]')?.scrollIntoView({ block: 'center' });
     return;
   }
+  if (scene === 'vault-locked') {
+    pv!.unlocking ??= pv!.vault.current!.unlock(PREVIEW_PASSPHRASE, true);
+    await pv!.unlocking;
+  }
   void c().start(c().state.phase === 'ready' && (c().state as { offer: unknown }).offer ? 'retry' : 'full');
 
   const rows = () => viewOf(c())?.rows ?? [];
+  const promptShown = () => !!document.querySelector('[role="dialog"] input[type="password"]');
   switch (scene) {
+    case 'unlock':
+      await until(promptShown);
+      return;
+    case 'unlocked-progress': {
+      await until(promptShown);
+      setInput('Vault passphrase', PREVIEW_PASSPHRASE);
+      await new Promise((r) => setTimeout(r, 50));
+      const btn = [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent?.trim() === 'Unlock') as HTMLButtonElement | undefined;
+      btn?.click();
+      // Stop mid-run: the first login has logged in with its decrypted values and is reading.
+      await until(() => rows()[0]?.steps.some((st) => st.kind === 'login' && st.status === 'done') === true, answer(['login-hdfc'], ['otp', 'captcha']));
+      return;
+    }
+    case 'vault-locked':
+      // Lock once the first login has logged in; it keeps reading, the next login is not filled.
+      // The host locks the vault right before the second login's first fill (see makeDeps).
+      await until(
+        () => !!document.querySelector('[data-testid="vault-locked-run"]') && rows()[1]?.failure === 'vault_locked',
+        answer(['login-hdfc'], ['otp', 'captcha']),
+      );
+      return;
     case 'progress':
       await until(() => document.querySelector('iframe')?.getAttribute('srcdoc')?.includes('accounts-table') === true, answer(['login-hdfc'], ['otp']));
       return;
@@ -181,14 +245,54 @@ async function drive(scene: Scene, clock: FakeClock, ctl: () => RefreshControlle
   }
 }
 
-export function RefreshPreview({ pages, scene, theme }: { pages: Record<string, FakePage>; scene: Scene; theme: 'light' | 'dark' }) {
+type PreviewProps = { pages: Record<string, FakePage>; scene: Scene; theme: 'light' | 'dark' };
+
+export function RefreshPreview(props: PreviewProps) {
+  return VAULT_SCENES.includes(props.scene) ? <WithPreviewVault {...props} /> : <RefreshPreviewInner {...props} pv={null} />;
+}
+
+/** Seeds a synthetic vault key (locked) and mounts the real VaultProvider, as the app does. */
+function WithPreviewVault(props: PreviewProps) {
+  // FakeSupabase.client builds a new object per access; VaultProvider reloads (and locks) on a
+  // new client, so take it once.
+  const [db, setDb] = useState<SupabaseClient | null>(null);
+  useEffect(() => {
+    let live = true;
+    const fake = new FakeSupabase(PREVIEW_USER);
+    void createVault(PREVIEW_USER, PREVIEW_PASSPHRASE).then(async ({ record, vault }) => {
+      vault.lock();
+      await saveVaultKey(fake.client, { iterations: record.iterations, salt: record.salt, wrappedDek: record.wrappedDek, wrapIv: record.wrapIv });
+      if (live) setDb(fake.client);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!db) return null;
+  return (
+    <VaultProvider client={db} userId={PREVIEW_USER}>
+      <VaultBridge {...props} client={db} />
+    </VaultProvider>
+  );
+}
+
+function VaultBridge(props: PreviewProps & { client: SupabaseClient }) {
+  const vault = useVault();
+  const ref = useRef<ReturnType<typeof useVault> | null>(null);
+  ref.current = vault;
+  const pv = useMemo<PreviewVault>(() => ({ client: props.client, vault: ref }), [props.client]);
+  if (vault.status === 'loading' || vault.status === 'signed_out') return null;
+  return <RefreshPreviewInner pages={props.pages} scene={props.scene} theme={props.theme} pv={pv} />;
+}
+
+function RefreshPreviewInner({ pages, scene, theme, pv }: PreviewProps & { pv: PreviewVault | null }) {
   const { t } = useTranslation();
   const clock = useMemo(() => new FakeClock(), []);
   const store = useMemo(() => new MemoryRefreshStore(), []);
   const [host, setHost] = useState<FakeHost | null>(null);
   const [version, setVersion] = useState(0);
   const [seeded, setSeeded] = useState(scene !== 'offer' && scene !== 'web' && scene !== 'blocked-offer');
-  const deps = useMemo(() => makeDeps(scene, clock, store, pages, setHost), [scene, clock, store, pages]);
+  const deps = useMemo(() => makeDeps(scene, clock, store, pages, setHost, pv), [scene, clock, store, pages, pv]);
   const controller = useRefreshController(deps);
   const ctlRef = useRef(controller);
   ctlRef.current = controller;
@@ -211,13 +315,13 @@ export function RefreshPreview({ pages, scene, theme }: { pages: Record<string, 
   useEffect(() => {
     if (!seeded) return;
     let live = true;
-    drive(scene, clock, () => ctlRef.current, () => live && setVersion((v) => v + 1)).then(() => {
+    drive(scene, clock, () => ctlRef.current, () => live && setVersion((v) => v + 1), pv).then(() => {
       if (live) document.body.dataset.previewReady = scene;
     });
     return () => {
       live = false;
     };
-  }, [seeded, scene, clock]);
+  }, [seeded, scene, clock, pv]);
 
   return (
     <PageCtx.Provider value={{ host, pages, version }}>
