@@ -290,8 +290,11 @@ describe('lock', () => {
     const pendingDecrypt = v.decryptField(ROW, 'password', enc);
     const pendingEncrypt = v.encryptField(ROW, 'password', PASSWORD);
     v.lock();
-    expect(await codeOf(pendingDecrypt)).toBe('locked');
-    expect(await codeOf(pendingEncrypt)).toBe('locked');
+    // Observe both now: awaiting one first leaves the other's rejection
+    // unobserved, and Jest fails the test if it settles in that window.
+    const [decryptCode, encryptCode] = await Promise.all([codeOf(pendingDecrypt), codeOf(pendingEncrypt)]);
+    expect(decryptCode).toBe('locked');
+    expect(encryptCode).toBe('locked');
   });
 });
 
