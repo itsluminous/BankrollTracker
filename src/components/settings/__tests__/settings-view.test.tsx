@@ -6,6 +6,8 @@ import { FakeSupabase, allStoredText } from '@/lib/db/testing/fake-supabase';
 import { VaultProvider, useVault } from '@/components/vault/vault-provider';
 import { SettingsView } from '../settings-view';
 import { maskUsername } from '../use-bank-logins';
+import { LoginPolicyContext } from '../login-mode-control';
+import type { LoginPolicySource, LoginPolicyView } from '@/lib/settings/login-mode';
 
 jest.setTimeout(60_000);
 jest.mock('next/link', () => {
@@ -374,5 +376,111 @@ describe('secrecy', () => {
       }
     }
     for (const s of spies) s.mockRestore();
+  });
+});
+
+describe('login mode', () => {
+  const modeRow = (id: string) => screen.findByTestId(`login-mode-${id}`);
+  const radios = (row: HTMLElement) => within(row).getAllByRole('radio');
+
+  it('HDFC offers typing and autofill only, defaults to typing and shows the test note', async () => {
+    const { db } = await seeded();
+    renderSettings(db);
+    const row = await modeRow(HDFC_ID);
+    expect(radios(row).map((r) => r.getAttribute('aria-label'))).toEqual([
+      'settings.loginMode.user_types',
+      'settings.loginMode.autofill',
+    ]);
+    expect(within(row).getByRole('radio', { name: 'settings.loginMode.user_types' })).toBeChecked();
+    expect(row.textContent).toContain('settings.loginMode.hdfcNote');
+    const pnb = await modeRow(PNB_ID);
+    expect(radios(pnb)).toHaveLength(3);
+    expect(pnb.textContent).not.toContain('settings.loginMode.hdfcNote');
+  });
+
+  it('switches HDFC to autofill and back without the vault, writing only login_mode', async () => {
+    const { db } = await seeded();
+    renderSettings(db);
+    const row = await modeRow(HDFC_ID);
+    expect(vaultApi.status).not.toBe('unlocked');
+    fireEvent.click(within(row).getByRole('radio', { name: 'settings.loginMode.autofill' }));
+    await waitFor(() => expect(db.tables.bank_logins.find((l) => l.id === HDFC_ID)!.login_mode).toBe('autofill'));
+    await waitFor(() => expect(within(row).getByRole('radio', { name: 'settings.loginMode.autofill' })).toBeChecked());
+    fireEvent.click(within(row).getByRole('radio', { name: 'settings.loginMode.user_types' }));
+    await waitFor(() => expect(db.tables.bank_logins.find((l) => l.id === HDFC_ID)!.login_mode).toBe('user_types'));
+    const updates = db.log.filter((c) => c.op === 'update' && c.table === 'bank_logins');
+    expect(updates.map((c) => Object.keys(c.payload as object))).toEqual([['login_mode'], ['login_mode']]);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('shows a fixed error and keeps the old mode when the save fails', async () => {
+    const { db } = await seeded();
+    renderSettings(db);
+    const row = await modeRow(PNB_ID);
+    db.failNext('bank_logins', 'update');
+    fireEvent.click(within(row).getByRole('radio', { name: 'settings.loginMode.auto' }));
+    expect(await within(row).findByText('settings.errors.save_failed')).toBeInTheDocument();
+    expect(within(row).getByRole('radio', { name: 'settings.loginMode.user_types' })).toBeChecked();
+    expect(db.tables.bank_logins.find((l) => l.id === PNB_ID)!.login_mode).toBe('user_types');
+  });
+
+  function stubPolicy(initial: LoginPolicyView, raiseResult: Awaited<ReturnType<LoginPolicySource['raise']>> = { ok: true }) {
+    let current: LoginPolicyView | null = initial;
+    const source: LoginPolicySource & { raised: string[] } = {
+      raised: [],
+      get: async (id) => (current && current.bankLoginId === id ? current : null),
+      raise: async (id) => {
+        source.raised.push(id);
+        if (raiseResult.ok && current?.bankLoginId === id) current = { ...current, modeCap: null, raiseBlockedUntil: null };
+        return raiseResult;
+      },
+    };
+    return source;
+  }
+
+  function renderWithPolicy(db: FakeSupabase, source: LoginPolicySource) {
+    return render(
+      <LoginPolicyContext.Provider value={source}>
+        <VaultProvider client={db.client} userId={USER}>
+          <Grab />
+          <SettingsView />
+        </VaultProvider>
+      </LoginPolicyContext.Provider>,
+    );
+  }
+
+  it('shows the cap after a security prompt and lets the user lift it deliberately', async () => {
+    const { db } = await seeded();
+    db.tables.bank_logins.find((l) => l.id === PNB_ID)!.login_mode = 'auto';
+    const promptAt = Date.UTC(2026, 11, 3, 9, 0);
+    const source = stubPolicy({ bankLoginId: PNB_ID, modeCap: 'user_types', raiseBlockedUntil: null, lastSecurityPromptAt: promptAt });
+    renderWithPolicy(db, source);
+    const row = await modeRow(PNB_ID);
+    expect(await within(row).findByText('settings.loginMode.lowered')).toBeInTheDocument();
+    expect(within(row).getByRole('radio', { name: 'settings.loginMode.user_types' })).toBeChecked();
+    expect(within(row).getByRole('radio', { name: 'settings.loginMode.auto' })).toBeDisabled();
+    // HDFC has no cap: nothing shown there.
+    expect((await modeRow(HDFC_ID)).textContent).not.toContain('settings.loginMode.lowered');
+
+    fireEvent.click(within(row).getByRole('button', { name: 'settings.loginMode.raise' }));
+    await waitFor(() => expect(within(row).queryByText('settings.loginMode.lowered')).not.toBeInTheDocument());
+    expect(source.raised).toEqual([PNB_ID]);
+    // Lifting the cap restores the stored choice; no mode write happened.
+    expect(within(row).getByRole('radio', { name: 'settings.loginMode.auto' })).toBeChecked();
+    expect(db.log.filter((c) => c.op === 'update')).toHaveLength(0);
+  });
+
+  it('inside the cool-off it says when the faster login can be allowed again', async () => {
+    const { db } = await seeded();
+    const until = Date.now() + 3 * 24 * 60 * 60 * 1000;
+    const source = stubPolicy(
+      { bankLoginId: HDFC_ID, modeCap: 'user_types', raiseBlockedUntil: until, lastSecurityPromptAt: Date.now() },
+      { ok: false, reason: 'cool_off', until },
+    );
+    renderWithPolicy(db, source);
+    const row = await modeRow(HDFC_ID);
+    expect(await within(row).findByText('settings.loginMode.coolOff')).toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: 'settings.loginMode.raise' })).not.toBeInTheDocument();
+    expect(within(row).getByRole('radio', { name: 'settings.loginMode.autofill' })).toBeDisabled();
   });
 });

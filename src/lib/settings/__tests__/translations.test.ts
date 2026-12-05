@@ -57,4 +57,12 @@ describe('settings and vault translations', () => {
     expect(en.vault.passphraseHint).toContain('{{min}}');
     expect(en.vault.resetTypeLabel).toContain('{{word}}');
   });
+
+  it('has a label and a body for every login mode, and the cap dates', () => {
+    const modes = ['user_types', 'autofill', 'auto'];
+    const missing = modes.flatMap((m) => [`settings.loginMode.${m}`, `settings.loginMode.${m}Body`]).filter((k) => !has(k));
+    expect(missing).toEqual([]);
+    expect(en.settings.loginMode.lowered).toContain('{{date}}');
+    expect(en.settings.loginMode.coolOff).toContain('{{date}}');
+  });
 });

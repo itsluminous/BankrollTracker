@@ -149,6 +149,20 @@
       "decrypt_failed": "A saved login could not be read. Enter its username and password again.",
       "crypto_failed": "Encryption is not available in this browser.",
       "partial_save": "The login was saved without its accounts. Edit it to add them."
+    },
+    "loginMode": {
+      "title": "How the app logs in",
+      "user_types": "I type the login",
+      "user_typesBody": "The bank page opens; you type the username and password and tap Login.",
+      "autofill": "Fill my login, I tap Login",
+      "autofillBody": "The app fills the username and password; you tap Login.",
+      "auto": "Fully automatic",
+      "autoBody": "The app fills in and logs in; it asks you only when the bank needs you.",
+      "hdfcNote": "Turn on autofill only after the HDFC test in the Android app showed no reset-password prompt.",
+      "lowered": "Switched back to typing the login after a security prompt on {{date}}.",
+      "loweredNoDate": "Switched back to typing the login after a security prompt.",
+      "raise": "Allow the faster login again",
+      "coolOff": "You can allow the faster login again from {{date}}."
     }
   },
   "vault": {

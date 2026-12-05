@@ -8,7 +8,7 @@
  * data, and makes no network call.
  *
  * Query: ?theme=dark|light  &state=list|locked|absent|setup|setup-error|unlock|unlock-error|
- *   add|edit|password|delete|change|reset|empty
+ *   add|edit|password|delete|change|reset|empty|modes|capped
  */
 import * as React from 'react';
 import { useSearchParams } from 'next/navigation';
@@ -17,11 +17,38 @@ import { insertBankAccounts, insertBankLogin, saveVaultKey } from '@/lib/db/bank
 import { FakeSupabase } from '@/lib/db/testing/fake-supabase';
 import { VaultProvider, useVault } from '@/components/vault/vault-provider';
 import { SettingsView } from '@/components/settings/settings-view';
+import { LoginPolicyContext } from '@/components/settings/login-mode-control';
+import type { LoginMode } from '@/lib/db/bank-refresh-types';
+import type { LoginPolicySource, LoginPolicyView } from '@/lib/settings/login-mode';
 
 const PREVIEW_USER = '00000000-0000-4000-8000-00000000d3a0';
 const PREVIEW_PASSPHRASE = 'preview vault passphrase';
+const PNB_PREVIEW_ID = '00000000-0000-4000-8000-0000000000a3';
 
-async function seed(db: FakeSupabase, withVault: boolean, withLogins: boolean): Promise<void> {
+/** Stored login modes per preview state (holder -> mode); default is user_types. */
+const MODES: Record<string, Record<string, LoginMode>> = {
+  modes: { User1: 'autofill', User3: 'auto' },
+  capped: { User1: 'autofill', User3: 'auto' },
+};
+
+/** In-memory stand-in for the refresh engine's login policy, for the capped state only. */
+function previewPolicy(): LoginPolicySource {
+  let current: LoginPolicyView | null = {
+    bankLoginId: PNB_PREVIEW_ID,
+    modeCap: 'user_types',
+    raiseBlockedUntil: null,
+    lastSecurityPromptAt: Date.UTC(2026, 11, 3, 9, 30),
+  };
+  return {
+    get: async (id) => (current?.bankLoginId === id ? current : null),
+    raise: async () => {
+      current = null;
+      return { ok: true };
+    },
+  };
+}
+
+async function seed(db: FakeSupabase, withVault: boolean, withLogins: boolean, modes: Record<string, LoginMode> = {}): Promise<void> {
   if (!withVault) return;
   const { record, vault } = await createVault(PREVIEW_USER, PREVIEW_PASSPHRASE);
   await saveVaultKey(db.client, {
@@ -37,7 +64,7 @@ async function seed(db: FakeSupabase, withVault: boolean, withLogins: boolean): 
     ['00000000-0000-4000-8000-0000000000a3', 'PNB', 'User3', 'demo-user-0310', [['savings', '3456', true]]],
   ];
   for (const [id, bank, holder, user, accounts] of logins) {
-    await addLogin(db, vault, id, bank, holder, user, accounts);
+    await addLogin(db, vault, id, bank, holder, user, accounts, modes[holder]);
   }
   vault.lock();
 }
@@ -50,10 +77,11 @@ async function addLogin(
   holder: string,
   user: string,
   accounts: Array<['savings' | 'current', string, boolean]>,
+  loginMode?: LoginMode,
 ) {
   const u = await vault.encryptField(id, 'username', user);
   const p = await vault.encryptField(id, 'password', `preview-password-${holder}`);
-  await insertBankLogin(db.client, { id, bank, holderName: holder, usernameCt: u.ct, usernameIv: u.iv, passwordCt: p.ct, passwordIv: p.iv });
+  await insertBankLogin(db.client, { id, bank, holderName: holder, usernameCt: u.ct, usernameIv: u.iv, passwordCt: p.ct, passwordIv: p.iv, loginMode });
   await insertBankAccounts(db.client, id, accounts.map(([kind, accountLast4, hasFds]) => ({ kind, accountLast4, hasFds })));
 }
 
@@ -81,7 +109,7 @@ function StateDriver({ state }: { state: string }) {
     if (ran.current || vault.status === 'loading' || vault.status === 'signed_out') return;
     ran.current = true;
     void (async () => {
-      const needsUnlock = ['list', 'add', 'edit', 'password', 'delete', 'change', 'reset'].includes(state);
+      const needsUnlock = ['list', 'add', 'edit', 'password', 'delete', 'change', 'reset', 'modes', 'capped'].includes(state);
       if (needsUnlock && vault.status === 'locked') await vault.unlock(PREVIEW_PASSPHRASE, true);
       await wait(400);
       const card = (holder: string) =>
@@ -149,15 +177,18 @@ function SettingsPreview() {
     const fake = new FakeSupabase(PREVIEW_USER);
     const withVault = state !== 'absent' && state !== 'setup' && state !== 'setup-error';
     const withLogins = state !== 'empty' && withVault;
-    void seed(fake, withVault, withLogins).then(() => setDb(fake));
+    void seed(fake, withVault, withLogins, MODES[state]).then(() => setDb(fake));
   }, [state]);
 
+  const policy = React.useMemo(() => (state === 'capped' ? previewPolicy() : null), [state]);
   if (!db) return null;
   return (
-    <VaultProvider client={db.client} userId={PREVIEW_USER}>
-      <SettingsView />
-      <StateDriver state={state} />
-    </VaultProvider>
+    <LoginPolicyContext.Provider value={policy}>
+      <VaultProvider client={db.client} userId={PREVIEW_USER}>
+        <SettingsView />
+        <StateDriver state={state} />
+      </VaultProvider>
+    </LoginPolicyContext.Provider>
   );
 }
 

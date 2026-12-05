@@ -13,7 +13,7 @@ import {
   updateBankLogin,
   updateBankLoginSecrets,
 } from '@/lib/db/bank-refresh-repo';
-import type { Bank, BankAccount, BankAccountKind, BankLogin } from '@/lib/db/bank-refresh-types';
+import type { Bank, BankAccount, BankAccountKind, BankLogin, LoginMode } from '@/lib/db/bank-refresh-types';
 import { SettingsError, toSettingsError } from '@/lib/settings/errors';
 import { useDataClient, useVault } from '@/components/vault/vault-context';
 
@@ -218,6 +218,21 @@ export function useBankLogins() {
     [requireClient, vault, load],
   );
 
+  /** How the refresh logs in. A plain column: no vault needed. */
+  const setLoginMode = React.useCallback(
+    async (id: string, mode: LoginMode) => {
+      const c = requireClient();
+      try {
+        await updateBankLogin(c, id, { loginMode: mode });
+      } catch (e) {
+        throw toSettingsError(e, 'save_failed');
+      } finally {
+        await load();
+      }
+    },
+    [requireClient, load],
+  );
+
   const removeLogin = React.useCallback(
     async (id: string) => {
       const c = requireClient();
@@ -232,5 +247,5 @@ export function useBankLogins() {
     [requireClient, load],
   );
 
-  return { items, loadError, usernames, reload: load, addLogin, editLogin, changePassword, removeLogin };
+  return { items, loadError, usernames, reload: load, addLogin, editLogin, changePassword, setLoginMode, removeLogin };
 }

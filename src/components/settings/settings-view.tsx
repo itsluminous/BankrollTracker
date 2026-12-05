@@ -23,7 +23,9 @@ import { VaultCard } from '@/components/vault/vault-card';
 import { useVault } from '@/components/vault/vault-context';
 import { ErrorNote } from '@/components/vault/vault-dialogs';
 import { toSettingsError, type SettingsErrorCode } from '@/lib/settings/errors';
+import type { LoginMode } from '@/lib/db/bank-refresh-types';
 import { LoginDialog, PasswordDialog } from './login-dialogs';
+import { LoginModeControl } from './login-mode-control';
 import { maskUsername, useBankLogins, type LoginDraft, type LoginWithAccounts } from './use-bank-logins';
 
 function loginLabel(item: LoginWithAccounts): string {
@@ -37,6 +39,7 @@ function LoginCard({
   onEdit,
   onPassword,
   onDelete,
+  onLoginMode,
 }: {
   item: LoginWithAccounts;
   username: string | undefined;
@@ -44,6 +47,7 @@ function LoginCard({
   onEdit: () => void;
   onPassword: () => void;
   onDelete: () => void;
+  onLoginMode: (mode: LoginMode) => Promise<void>;
 }) {
   const { t } = useTranslation();
   const { login, accounts } = item;
@@ -54,52 +58,55 @@ function LoginCard({
       : t('settings.usernameLocked');
   return (
     <Card data-testid={`login-card-${login.id}`}>
-      <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start">
-        <div className="flex min-w-0 flex-1 gap-3">
-          <BankLogo bankName={login.bank} />
-          <div className="min-w-0 space-y-1">
-            <p className="font-semibold leading-tight">
-              {login.bank} <span className="text-muted-foreground">{login.holderName}</span>
-            </p>
-            <p className="text-sm text-muted-foreground">
-              {usernameLine} {'\u00b7'} {t('settings.passwordSaved')}
-            </p>
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {accounts.length === 0 ? (
-                <span className="text-sm text-muted-foreground">{t('settings.noAccountsYet')}</span>
-              ) : (
-                accounts.map((a) => (
-                  <Badge key={a.id} variant="secondary" className="font-normal">
-                    {t(`settings.kind.${a.kind}`)} {'\u2022\u2022\u2022\u2022'}
-                    {a.accountLast4}
-                    {a.hasFds ? ` \u00b7 ${t('settings.fds')}` : ''}
-                  </Badge>
-                ))
-              )}
+      <CardContent className="space-y-3 p-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+          <div className="flex min-w-0 flex-1 gap-3">
+            <BankLogo bankName={login.bank} />
+            <div className="min-w-0 space-y-1">
+              <p className="font-semibold leading-tight">
+                {login.bank} <span className="text-muted-foreground">{login.holderName}</span>
+              </p>
+              <p className="text-sm text-muted-foreground">
+                {usernameLine} {'\u00b7'} {t('settings.passwordSaved')}
+              </p>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {accounts.length === 0 ? (
+                  <span className="text-sm text-muted-foreground">{t('settings.noAccountsYet')}</span>
+                ) : (
+                  accounts.map((a) => (
+                    <Badge key={a.id} variant="secondary" className="font-normal">
+                      {t(`settings.kind.${a.kind}`)} {'\u2022\u2022\u2022\u2022'}
+                      {a.accountLast4}
+                      {a.hasFds ? ` \u00b7 ${t('settings.fds')}` : ''}
+                    </Badge>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2 sm:flex-col sm:items-stretch">
+            <Button size="sm" onClick={onPassword}>
+              <KeyRound className="mr-2 h-4 w-4" />
+              {t('settings.changePassword')}
+            </Button>
+            <div className="flex gap-2">
+              <Button size="sm" variant="outline" className="flex-1" onClick={onEdit}>
+                <Pencil className="mr-2 h-4 w-4" />
+                {t('settings.edit')}
+              </Button>
+              <Button
+                size="icon"
+                variant="outline"
+                className="h-9 w-9 text-destructive hover:text-destructive"
+                onClick={onDelete}
+                aria-label={t('settings.deleteNamed', { login: loginLabel(item) })}
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
             </div>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2 sm:flex-col sm:items-stretch">
-          <Button size="sm" onClick={onPassword}>
-            <KeyRound className="mr-2 h-4 w-4" />
-            {t('settings.changePassword')}
-          </Button>
-          <div className="flex gap-2">
-            <Button size="sm" variant="outline" className="flex-1" onClick={onEdit}>
-              <Pencil className="mr-2 h-4 w-4" />
-              {t('settings.edit')}
-            </Button>
-            <Button
-              size="icon"
-              variant="outline"
-              className="h-9 w-9 text-destructive hover:text-destructive"
-              onClick={onDelete}
-              aria-label={t('settings.deleteNamed', { login: loginLabel(item) })}
-            >
-              <Trash2 className="h-4 w-4" />
-            </Button>
-          </div>
-        </div>
+        <LoginModeControl item={item} onChange={onLoginMode} />
       </CardContent>
     </Card>
   );
@@ -233,6 +240,7 @@ export function SettingsView() {
                     setDeleteError(null);
                     setDialog({ kind: 'delete', item });
                   }}
+                  onLoginMode={(mode) => logins.setLoginMode(item.login.id, mode)}
                 />
               ))
             )}
