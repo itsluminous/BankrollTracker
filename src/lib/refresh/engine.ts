@@ -443,7 +443,7 @@ export class RefreshEngine {
       // Nothing is injected into the login page: wait on the native URL alone until the bank shows a logged-in page.
       await this.waitForPostLoginUrl(ctx);
     }
-    await this.drive(ctx, { kind: 'login' });
+    await this.drive(ctx, { kind: 'login', mode: ctx.mode });
   }
 
   /** user_types: the user types and taps on the bank page. Only host.windows() (native) is used. */
@@ -545,9 +545,17 @@ export class RefreshEngine {
       return;
     }
     const form = ctx.adapter.loginForm(page, c);
-    if (!form) return fail('layout_changed');
-    const present = (['username', 'password'] as const).filter((k) => typeof form[k] === 'string' && form[k] !== '');
-    if (present.length === 0) return fail('layout_changed');
+    const present = form ? (['username', 'password'] as const).filter((k) => typeof form[k] === 'string' && form[k] !== '') : [];
+    if (!form || present.length === 0) {
+      // Autofill, after the credentials went in: a login page with nothing to fill (a bank's
+      // "continue here" or OTP-method page the adapter left to the person) waits for the person,
+      // in the same login window, as user_types does.
+      if (ctx.mode === 'autofill' && ctx.credentialsFilled.size > 0) {
+        await this.waitOnPage(ctx, 'login', r.state, this.loginDeadline(ctx));
+        return;
+      }
+      return fail('layout_changed');
+    }
 
     // Each credential field is filled once per step. A login page whose fields were all filled already
     // means the bank refused them, unless it says the CAPTCHA in the form was wrong. Never

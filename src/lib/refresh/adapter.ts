@@ -10,7 +10,12 @@ export interface ParsedPage {
 
 /** What the current step wants from the bank. */
 export type Goal =
-  | { kind: 'login' }
+  /**
+   * `mode` is the login mode the engine is using for this login, so a bank can
+   * tap its in-between sign-in buttons ("Proceed Here", "Get OTP") only in
+   * autofill. An adapter that does not need it ignores it.
+   */
+  | { kind: 'login'; mode?: LoginMode }
   | { kind: 'balance'; account: AccountTarget }
   | { kind: 'fds'; account: AccountTarget };
 
