@@ -1,7 +1,7 @@
 # Rollback: 20261205000000_bank_refresh
 
 Migration: `supabase/migrations/20261205000000_bank_refresh.sql`.
-This note is kept outside `supabase/migrations/` on purpose, so no tool ever runs it as a migration. Everything here is for kupraki to run by hand, in the Supabase SQL editor or with `psql -v ON_ERROR_STOP=1`, and only after deciding to.
+This note is kept outside `supabase/migrations/` on purpose, so no tool ever runs it as a migration. Everything here is for the owner to run by hand, in the Supabase SQL editor or with `psql -v ON_ERROR_STOP=1`, and only after deciding to.
 
 ## What the migration leaves behind to roll back with
 
@@ -117,7 +117,7 @@ commit;
 
 ## (c) The backups stay
 
-Neither (a) nor (b) removes the backups. They stay until kupraki decides they are no longer needed (for example after two weeks of normal use), and then:
+Neither (a) nor (b) removes the backups. They stay until the owner decides they are no longer needed (for example after two weeks of normal use), and then:
 
 ```sql
 drop table public.backup_20261205_fixed_deposits;

@@ -92,7 +92,7 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
-    // Approved by kupraki: bank WebView helpers and SMS User Consent (no SMS permission).
+    // Approved by the owner: bank WebView helpers and SMS User Consent (no SMS permission).
     implementation "androidx.webkit:webkit:$androidxWebkitVersion"
     implementation "com.google.android.gms:play-services-auth-api-phone:$playServicesAuthApiPhoneVersion"
     testImplementation "junit:junit:$junitVersion"

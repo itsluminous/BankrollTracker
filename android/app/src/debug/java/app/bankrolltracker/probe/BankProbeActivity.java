@@ -27,7 +27,7 @@ import app.bankrolltracker.R;
 
 /**
  * DEBUG BUILDS ONLY (src/debug). Test ladder rung 2: a plain WebView where
- * kupraki opens the bank's public login page and types the login by hand.
+ * the user opens the bank's public login page and types the login by hand.
  *
  * The WebView is configured the way the later BankWebView plugin will be, and
  * the app does nothing to the page: no JavaScript interface, no
