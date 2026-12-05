@@ -117,6 +117,35 @@ describe('RefreshDialog', () => {
     expect(welcome).toBeGreaterThan(-1);
     expect(host.log.slice(welcome).filter((a) => a.op === 'click' || a.op === 'fill' || a.op === 'navigate')).toEqual([]);
     expect(screen.getByTestId('row-login-1')).toHaveTextContent('Stopped');
+    // The alert says to finish on the bank page by hand, so the page is handed over.
+    expect(screen.getByTestId('bank-page')).toHaveAttribute('data-interactive', 'true');
+    expect(screen.getByTestId('bank-page-mode')).toHaveTextContent('You have control');
+    expect(screen.queryByRole('button', { name: 'Take over' })).toBeNull();
+  });
+
+  it('a login skipped by another bank\'s security prompt says it never ran', async () => {
+    const logins = [exampleLogin('login-1'), exampleLogin('login-2', { label: 'Example - Second' })];
+    const deps = testDeps({ logins, scenario: { captcha: false, otp: false, landing: '/app/welcome' } });
+    await openAndStart(deps);
+    await pump(deps.clock, () => !!screen.queryByTestId('summary'));
+    const second = screen.getByTestId('row-login-2');
+    expect(second).toHaveTextContent('Stopped');
+    expect(second).toHaveTextContent("Not run: the refresh stopped after another bank's security prompt.");
+    expect(second).not.toHaveTextContent('The bank showed its security block');
+    expect(screen.getByTestId('row-login-1')).toHaveTextContent('The bank showed its security block');
+  });
+
+  it('stops claiming automation drives the page once the run is over', async () => {
+    const deps = testDeps();
+    await openAndStart(deps);
+    await pump(deps.clock, () => !!screen.queryByLabelText('CAPTCHA'));
+    answerPrompt(SENTINEL.captcha, 'CAPTCHA', 'Submit');
+    await pump(deps.clock, () => !!screen.queryByLabelText('Or type the OTP'));
+    answerPrompt(SENTINEL.otp, 'Or type the OTP', 'Submit OTP');
+    await pump(deps.clock, () => !!screen.queryByTestId('summary'));
+    expect(screen.getByTestId('bank-page')).toHaveAttribute('data-interactive', 'false');
+    expect(screen.getByTestId('bank-page-mode')).toHaveTextContent('Automation has stopped');
+    expect(screen.getByTestId('bank-page-mode')).not.toHaveTextContent('Watching only');
   });
 
   it('offers "Retry failed only" by default after a partial run, and can run a full refresh instead', async () => {

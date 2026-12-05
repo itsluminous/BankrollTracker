@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { AlertTriangle, CheckCircle2, Circle, Eye, Hand, Loader2, MinusCircle, ShieldAlert, XCircle } from 'lucide-react';
 import type { Clock, StepView } from '@/lib/refresh';
 import type { BankPageProps, SmsAutofill } from '@/lib/refresh-ui/deps';
-import { ERROR_TEXT_KEY, progress, type LoginRow, type RowStatus, type RunView } from '@/lib/refresh-ui/view-state';
+import { progress, stepReasonKey, type LoginRow, type RowStatus, type RunView } from '@/lib/refresh-ui/view-state';
 import { cn, formatCurrency } from '@/lib/utils';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -67,7 +67,7 @@ function LoginRowCard({ row, view, clock, smsAutofill, onAnswer, onSkip }: { row
               <span>{stepText(t, s.kind, s.accountKind, s.accountLast4)}</span>
               <span className="sr-only"> {t(`refresh.status.${s.status}`)}</span>
               {s.errorCode && (s.status === 'failed' || s.status === 'skipped') && (
-                <span className="block text-xs text-muted-foreground">{t(ERROR_TEXT_KEY[s.errorCode])}</span>
+                <span className="block text-xs text-muted-foreground">{t(stepReasonKey(s.errorCode, row.bankLoginId, view.securityStop))}</span>
               )}
             </span>
           </li>
@@ -79,7 +79,7 @@ function LoginRowCard({ row, view, clock, smsAutofill, onAnswer, onSkip }: { row
         </p>
       )}
       {row.timedOut && (
-        <p className="flex items-center gap-2 text-xs font-medium text-destructive" data-testid="timed-out">
+        <p className="flex items-center gap-2 text-xs font-medium text-destructive dark:text-red-400" data-testid="timed-out">
           <AlertTriangle className="h-4 w-4" aria-hidden />
           {t('refresh.timedOut')}
         </p>
@@ -102,19 +102,23 @@ function LoginRowCard({ row, view, clock, smsAutofill, onAnswer, onSkip }: { row
  * The visible bank page. Watch-only by default so kupraki can observe what
  * automation does; "Take over" hands the page to kupraki. While a bank waits
  * for kupraki to type the login (user_types, as HDFC does), the page is
- * interactive on its own.
+ * interactive on its own, and so is it after a security stop, where the
+ * dialog tells kupraki to finish on the bank page by hand. Once the run is
+ * over, the page no longer claims automation is driving it.
  */
 function BankPageArea({ view, BankPage }: { view: RunView; BankPage: ComponentType<BankPageProps> }) {
   const { t } = useTranslation();
   const [takenOver, setTakenOver] = useState(false);
   const loginNeeded = view.prompt?.kind === 'login';
-  const interactive = takenOver || loginNeeded;
+  const securityHandOver = !!view.securityStop;
+  const automationStopped = !!view.summary || securityHandOver;
+  const interactive = takenOver || loginNeeded || securityHandOver;
   useEffect(() => setTakenOver(false), [view.runId]);
   return (
     <section className="space-y-2" aria-label={t('refresh.bankPage.title')} data-testid="bank-page-area">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-medium">{t('refresh.bankPage.title')}</h3>
-        {!loginNeeded && (
+        {!loginNeeded && !securityHandOver && (
           <Button type="button" size="sm" variant={takenOver ? 'secondary' : 'outline'} onClick={() => setTakenOver((v) => !v)} aria-pressed={takenOver}>
             {takenOver ? <Eye className="mr-1 h-4 w-4" aria-hidden /> : <Hand className="mr-1 h-4 w-4" aria-hidden />}
             {takenOver ? t('refresh.bankPage.giveBack') : t('refresh.bankPage.takeOver')}
@@ -122,7 +126,7 @@ function BankPageArea({ view, BankPage }: { view: RunView; BankPage: ComponentTy
         )}
       </div>
       <p className="text-xs text-muted-foreground" data-testid="bank-page-mode">
-        {interactive ? t('refresh.bankPage.takenOver') : t('refresh.bankPage.watching')}
+        {interactive ? t('refresh.bankPage.takenOver') : automationStopped ? t('refresh.bankPage.finished') : t('refresh.bankPage.watching')}
         {view.bankPage.origin ? ` ${t('refresh.bankPage.origin', { origin: view.bankPage.origin })}` : ''}
       </p>
       <div
@@ -185,7 +189,7 @@ export function RunSummaryView({ view, canRetry, onRetry, storeFailed }: { view:
                 <span className="font-medium">
                   {x.bankLabel} · {stepText(t, x.kind, x.accountKind, x.accountLast4)}
                 </span>
-                {x.errorCode && <span className="block text-xs text-muted-foreground">{t(ERROR_TEXT_KEY[x.errorCode])}</span>}
+                {x.errorCode && <span className="block text-xs text-muted-foreground">{t(stepReasonKey(x.errorCode, x.bankLoginId, view.securityStop))}</span>}
               </li>
             ))}
           </ul>
@@ -217,7 +221,7 @@ export function RunPanel(props: RunPanelProps) {
         <p className="text-xs text-muted-foreground">{t('refresh.progress', p)}</p>
       </div>
       {view.securityStop && (
-        <Alert variant="destructive" data-testid="security-stop">
+        <Alert variant="destructive" data-testid="security-stop" className="dark:text-red-400 [&>svg]:dark:text-red-400">
           <ShieldAlert className="h-4 w-4" aria-hidden />
           <AlertTitle>{t('refresh.security.title', { bank: view.securityStop.label })}</AlertTitle>
           <AlertDescription>{t('refresh.security.body', { bank: view.securityStop.label })}</AlertDescription>

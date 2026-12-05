@@ -55,6 +55,9 @@ export const emptyRunView = (): RunView | null => null;
 
 function rowStatus(steps: readonly StepView[]): RowStatus {
   if (steps.some((s) => s.errorCode === 'security_prompt' && s.status === 'failed')) return 'stopped';
+  // The engine halts the whole run on a security prompt and skips every later
+  // login with the same code; those logins never ran, so they are stopped too.
+  if (steps.length > 0 && steps.every((s) => s.status === 'skipped' && s.errorCode === 'security_prompt')) return 'stopped';
   if (steps.some((s) => s.status === 'needs_user')) return 'needs_user';
   if (steps.some((s) => s.status === 'running')) return 'running';
   if (steps.every((s) => s.status === 'done')) return 'done';
@@ -179,24 +182,19 @@ export function progress(view: RunView): { finished: number; total: number } {
   return { finished: steps.filter((s) => s.status === 'done' || s.status === 'failed' || s.status === 'skipped').length, total: steps.length };
 }
 
-/** i18n key for an error code's plain-language reason. Every ErrorCode has one. */
-export const ERROR_TEXT_KEY: Record<ErrorCode, string> = {
-  otp_timeout: 'refresh.error.otp_timeout',
-  otp_wrong: 'refresh.error.otp_wrong',
-  captcha_timeout: 'refresh.error.captcha_timeout',
-  captcha_wrong: 'refresh.error.captcha_wrong',
-  login_timeout: 'refresh.error.login_timeout',
-  login_rejected: 'refresh.error.login_rejected',
-  security_prompt: 'refresh.error.security_prompt',
-  locked: 'refresh.error.locked',
-  session_lost: 'refresh.error.session_lost',
-  layout_changed: 'refresh.error.layout_changed',
-  unexpected_origin: 'refresh.error.unexpected_origin',
-  account_not_found: 'refresh.error.account_not_found',
-  login_failed: 'refresh.error.login_failed',
-  save_failed: 'refresh.error.save_failed',
-  host_error: 'refresh.error.host_error',
-  no_adapter: 'refresh.error.no_adapter',
-  user_skipped: 'refresh.error.user_skipped',
-  cancelled: 'refresh.error.cancelled',
-};
+/**
+ * i18n key for a step's reason in a run view. A step skipped by the security
+ * halt on a login other than the one whose bank showed the prompt never ran,
+ * so it gets its own reason instead of "the bank showed its security block".
+ */
+export function stepReasonKey(code: ErrorCode, bankLoginId: string, securityStop: RunView['securityStop']): string {
+  if (code === 'security_prompt' && securityStop && securityStop.bankLoginId !== bankLoginId) return 'refresh.error.security_halted_other';
+  return errorTextKey(code);
+}
+
+/**
+ * i18n key for an error code's plain-language reason. Derived from the code,
+ * not a fixed map, so an engine that adds a code needs only its locale string;
+ * the locale test over ERROR_CODES fails when that string is missing.
+ */
+export const errorTextKey = (code: ErrorCode): string => `refresh.error.${code}`;

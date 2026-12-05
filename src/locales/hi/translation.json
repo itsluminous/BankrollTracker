@@ -128,7 +128,8 @@
       "giveBack": "Watch only",
       "notShown": "The bank page appears here when the refresh starts.",
       "loginHint": "Type your login on the bank page and tap the bank's own Login button. The app fills and clicks nothing until you are logged in.",
-      "origin": "Showing {{origin}}"
+      "origin": "Showing {{origin}}",
+      "finished": "Automation has stopped. Take over to use the page yourself."
     },
     "prompt": {
       "otpTitle": "{{bank}} sent an OTP to the registered mobile.",
@@ -182,13 +183,14 @@
         "partial": "partly failed",
         "cancelled": "stopped"
       },
-      "close": "Close"
+      "close": "Close",
+      "description": "See the last refresh, or add today by hand."
     },
     "error": {
       "otp_timeout": "No OTP was entered within 5 minutes.",
       "otp_wrong": "The bank did not accept the OTP.",
       "captcha_timeout": "No CAPTCHA was entered within 5 minutes.",
-      "captcha_wrong": "The CAPTCHA was wrong three times.",
+      "captcha_wrong": "The CAPTCHA was wrong on every try this bank allows.",
       "login_timeout": "The login was not finished on the bank page within 5 minutes.",
       "login_rejected": "The bank rejected the username or password. Check them in Settings.",
       "security_prompt": "The bank showed its security block. Nothing was clicked.",
@@ -202,7 +204,9 @@
       "host_error": "The bank page could not be driven.",
       "no_adapter": "This app version cannot read this bank yet.",
       "user_skipped": "Skipped.",
-      "cancelled": "Stopped before it ran."
+      "cancelled": "Stopped before it ran.",
+      "security_halted_other": "Not run: the refresh stopped after another bank's security prompt.",
+      "fd_owner_ambiguous": "The bank does not say which account its FDs belong to. Add them by hand."
     },
     "startFailed": "The refresh could not start. Try again."
   }

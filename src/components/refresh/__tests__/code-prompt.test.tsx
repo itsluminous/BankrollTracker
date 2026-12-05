@@ -96,6 +96,12 @@ describe('CodePrompt', () => {
     expect(screen.getByText('Try 2 of 3')).toBeInTheDocument();
   });
 
+  it('shows the try limit the engine sends, not a fixed count (PNB allows 2)', () => {
+    const clock = new FakeClock(0);
+    render(<CodePrompt prompt={otp(clock, { kind: 'captcha', attempt: 2, maxAttempts: 2, image: { mime: 'image/png', base64: PNG } })} bankLabel="PNB - User3" clock={clock} onSubmit={() => true} onSkip={() => undefined} />);
+    expect(screen.getByText('Try 2 of 2')).toBeInTheDocument();
+  });
+
   it('re-enables when the engine no longer has the prompt open', () => {
     const clock = new FakeClock();
     render(<CodePrompt prompt={otp(clock)} bankLabel="Bank A" clock={clock} onSubmit={() => false} onSkip={() => undefined} />);

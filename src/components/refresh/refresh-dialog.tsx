@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Lock } from 'lucide-react';
 import type { Clock } from '@/lib/refresh';
 import type { RefreshPlatform } from '@/lib/refresh-ui/deps';
-import { ERROR_TEXT_KEY } from '@/lib/refresh-ui/view-state';
+import { errorTextKey } from '@/lib/refresh-ui/view-state';
 import type { RefreshChoice, RefreshController } from '@/hooks/use-refresh-controller';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -49,7 +49,7 @@ function OfferChoice({ controller, choice, setChoice }: { controller: RefreshCon
                 <li key={st.id}>
                   {d.label ? `${d.label} · ` : ''}
                   {d.step}
-                  {st.errorCode ? ` (${t(ERROR_TEXT_KEY[st.errorCode])})` : ''}
+                  {st.errorCode ? ` (${t(errorTextKey(st.errorCode))})` : ''}
                 </li>
               );
             })}
@@ -110,7 +110,7 @@ export function RefreshDialog({ open, onOpenChange, controller, platform, clock,
       <DialogContent className={wide ? 'max-h-[92vh] max-w-4xl overflow-y-auto' : 'max-h-[92vh] max-w-lg overflow-y-auto'}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{s.phase === 'web' ? t('refresh.web.body') : t('refresh.intro')}</DialogDescription>
+          <DialogDescription>{s.phase === 'web' ? t('refresh.web.description') : t('refresh.intro')}</DialogDescription>
         </DialogHeader>
 
         {(s.phase === 'idle' || s.phase === 'loading') && <p className="text-sm text-muted-foreground">{t('refresh.loading')}</p>}

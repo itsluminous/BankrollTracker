@@ -4,7 +4,7 @@ import { format } from 'date-fns';
 import { useTranslation } from 'react-i18next';
 import { Smartphone } from 'lucide-react';
 import type { LoginTarget, RefreshRun, RefreshStep } from '@/lib/refresh';
-import { ERROR_TEXT_KEY } from '@/lib/refresh-ui/view-state';
+import { errorTextKey } from '@/lib/refresh-ui/view-state';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { describeStoredStep } from './step-text';
@@ -47,7 +47,7 @@ export function WebRefreshPanel({ lastRun, unfinished, logins, onAddByHand }: We
                   <li key={s.id}>
                     {d.label ? `${d.label} · ` : ''}
                     {d.step}
-                    {s.errorCode && <span className="block text-xs text-muted-foreground">{t(ERROR_TEXT_KEY[s.errorCode])}</span>}
+                    {s.errorCode && <span className="block text-xs text-muted-foreground">{t(errorTextKey(s.errorCode))}</span>}
                   </li>
                 );
               })}

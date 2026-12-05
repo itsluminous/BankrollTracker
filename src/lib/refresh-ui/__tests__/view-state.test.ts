@@ -2,7 +2,7 @@ import { ERROR_CODES, type RefreshEvent } from '@/lib/refresh';
 import { rig } from '@/lib/refresh/testing/rig';
 import { exampleLogin, SENTINEL } from '@/lib/refresh/testing/scenario';
 import en from '../../../locales/en/translation.json';
-import { ERROR_TEXT_KEY, progress, reduceRunView, type RunView } from '../view-state';
+import { errorTextKey, progress, reduceRunView, stepReasonKey, type RunView } from '../view-state';
 
 const replay = (events: RefreshEvent[]) => events.reduce<RunView | null>(reduceRunView, null);
 
@@ -61,6 +61,19 @@ describe('reduceRunView over real engine runs', () => {
     expect(view.lowered).toEqual(['login-1']);
   });
 
+  it('marks a later login skipped by the security halt as stopped, with its own reason', async () => {
+    const logins = [exampleLogin('login-1'), exampleLogin('login-2', { label: 'Example - Second' })];
+    const r = rig({ logins, scenario: { captcha: false, otp: false, landing: '/app/welcome' } });
+    await r.run();
+    const view = replay(r.events)!;
+    expect(view.rows.map((x) => x.status)).toEqual(['stopped', 'stopped']);
+    const second = view.rows[1].steps[0];
+    expect(second).toMatchObject({ status: 'skipped', errorCode: 'security_prompt' });
+    expect(stepReasonKey('security_prompt', 'login-2', view.securityStop)).toBe('refresh.error.security_halted_other');
+    expect(stepReasonKey('security_prompt', 'login-1', view.securityStop)).toBe('refresh.error.security_prompt');
+    expect(stepReasonKey('otp_timeout', 'login-2', view.securityStop)).toBe('refresh.error.otp_timeout');
+  });
+
   it('keeps rows per login in run order for two logins', async () => {
     const logins = [exampleLogin('login-1'), exampleLogin('login-2', { label: 'Example - Second' })];
     const r = rig({ logins, scenario: { captcha: false, otp: false } });
@@ -90,7 +103,7 @@ describe('error text', () => {
   it('has an English text for every error code', () => {
     const refresh = (en as { refresh: { error: Record<string, string> } }).refresh;
     for (const code of ERROR_CODES) {
-      const key = ERROR_TEXT_KEY[code].replace('refresh.error.', '');
+      const key = errorTextKey(code).replace('refresh.error.', '');
       expect(refresh.error[key]).toEqual(expect.any(String));
     }
   });
