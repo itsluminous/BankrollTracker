@@ -73,5 +73,131 @@
   },
   "footer": {
     "repository": "सोर्स"
+  },
+  "refresh": {
+    "button": "Refresh balances",
+    "buttonRunning": "Refresh running",
+    "buttonNeedsYou": "Refresh needs you",
+    "buttonPartial": "Last refresh partly failed",
+    "title": "Refresh balances",
+    "titleFull": "Refreshing · full refresh",
+    "titleRetry": "Refreshing · retry failed only",
+    "titleDone": "Refresh finished",
+    "loading": "Loading bank logins...",
+    "loadFailed": "Bank logins could not be loaded. Check the connection and try again.",
+    "noLogins": "No bank logins yet. Add them in Settings first.",
+    "vaultLocked": "Saved bank logins are locked. Unlock them in Settings, then start the refresh again.",
+    "intro": "The app reads each bank in turn. The bank page stays visible so you can watch what automation does.",
+    "start": "Start",
+    "cancel": "Cancel",
+    "close": "Close",
+    "stop": "Stop refresh",
+    "offer": {
+      "title": "Previous refresh partly failed",
+      "detail": "{{count}} steps did not finish:",
+      "retry": "Retry failed only",
+      "retryDetail": "Runs only the steps that did not finish, with their logins. Accounts already read today stay as they are.",
+      "full": "Full refresh",
+      "fullDetail": "Every login again. Each account keeps today's value until its new read succeeds."
+    },
+    "step": {
+      "login": "Login",
+      "balance": "{{kind}} ••••{{last4}} balance",
+      "fds": "••••{{last4}} FDs",
+      "savings": "Savings",
+      "current": "Current"
+    },
+    "status": {
+      "pending": "Waiting",
+      "running": "Running",
+      "needs_user": "Needs you",
+      "done": "Done",
+      "failed": "Failed",
+      "skipped": "Skipped",
+      "stopped": "Stopped",
+      "waiting": "Waiting"
+    },
+    "progress": "{{finished}} of {{total}} steps",
+    "lastAction": "Automation: {{action}}",
+    "bankPage": {
+      "title": "Bank page",
+      "watching": "Watching only. Automation is driving this page.",
+      "takenOver": "You have control of the bank page.",
+      "takeOver": "Take over",
+      "giveBack": "Watch only",
+      "notShown": "The bank page appears here when the refresh starts.",
+      "loginHint": "Type your login on the bank page and tap the bank's own Login button. The app fills and clicks nothing until you are logged in."
+    },
+    "prompt": {
+      "otpTitle": "{{bank}} sent an OTP to the registered mobile.",
+      "captchaTitle": "Type the characters in the picture.",
+      "loginTitle": "Log in on the bank page.",
+      "timeLeft": "{{time}} left of 5:00",
+      "attempt": "Try {{attempt}} of {{max}}",
+      "autofillWaiting": "Autofill from SMS: waiting for the bank's message.",
+      "autofillFilled": "Filled from SMS. Check it, then tap Submit.",
+      "autofillUnavailable": "SMS autofill is not available here.",
+      "otpLabel": "Or type the OTP",
+      "captchaLabel": "CAPTCHA",
+      "captchaAlt": "CAPTCHA picture from the bank page",
+      "submitOtp": "Submit OTP",
+      "submit": "Submit",
+      "skip": "Skip",
+      "otherPhone": "OTP on another phone? Type it here; the timer keeps running.",
+      "onPage": "You can also answer on the bank page.",
+      "enterHint": "Enter does not submit. Tap Submit when the code is complete."
+    },
+    "security": {
+      "title": "{{bank}} showed a security prompt",
+      "body": "{{bank}} showed a security prompt (for HDFC, its \"reset your password\" block), a sign that the bank spotted automation. Nothing was clicked and the refresh stopped. Finish on the bank page by hand, or close and add today's figures by hand. For the next 7 days this login asks you to type it yourself."
+    },
+    "timedOut": "Timed out after 5 minutes. Other accounts were saved.",
+    "summary": {
+      "title": "Summary",
+      "counts": "{{done}} done · {{failed}} failed · {{skipped}} skipped",
+      "updated": "Updated",
+      "notUpdated": "Not updated",
+      "keptNote": "Accounts not updated keep their earlier value for today.",
+      "balance": "Balance read",
+      "fds": "{{count}} FDs",
+      "noneUpdated": "No account was updated.",
+      "failedSteps": "What failed and why",
+      "retry": "Retry failed only",
+      "cancelled": "The refresh was stopped."
+    },
+    "web": {
+      "title": "Refresh runs in the Android app",
+      "body": "Banks can only be read from the phone app. Balances refreshed there show up here.",
+      "lastRun": "Last refresh: {{when}} · {{status}}",
+      "noRun": "No refresh has run today.",
+      "failedSteps": "Steps that did not finish:",
+      "addByHand": "Add today by hand",
+      "runStatus": {
+        "running": "still running",
+        "done": "all steps done",
+        "partial": "partly failed",
+        "cancelled": "stopped"
+      }
+    },
+    "error": {
+      "otp_timeout": "No OTP was entered within 5 minutes.",
+      "otp_wrong": "The bank did not accept the OTP.",
+      "captcha_timeout": "No CAPTCHA was entered within 5 minutes.",
+      "captcha_wrong": "The CAPTCHA was wrong three times.",
+      "login_timeout": "The login was not finished on the bank page within 5 minutes.",
+      "login_rejected": "The bank rejected the username or password. Check them in Settings.",
+      "security_prompt": "The bank showed its security block. Nothing was clicked.",
+      "locked": "The bank says this login is locked.",
+      "session_lost": "The bank ended the session.",
+      "layout_changed": "The bank page looked different from what the app expects.",
+      "unexpected_origin": "The bank page moved to an unexpected site, so the app stopped.",
+      "account_not_found": "This account was not on the bank page.",
+      "login_failed": "Skipped because the login did not finish.",
+      "save_failed": "The balance was read but could not be saved.",
+      "host_error": "The bank page could not be driven.",
+      "no_adapter": "This app version cannot read this bank yet.",
+      "user_skipped": "Skipped.",
+      "cancelled": "Stopped before it ran."
+    }
   }
 }
