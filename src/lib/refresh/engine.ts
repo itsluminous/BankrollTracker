@@ -364,6 +364,41 @@ export class RefreshEngine {
       // A failed balance read still lets the FD step run; the FD step saves what was read.
       if (code !== null && isLastForAccount) await this.saveAccountQuietly(ctx, account);
     }
+    await this.logout(rs, login, adapter, rest[rest.length - 1] ?? loginStep);
+  }
+
+  /**
+   * Best effort: the adapter's logout clicks, after the login's reads are saved. At most
+   * MAX_LOGOUT_CLICKS, each on a page read just before it and guarded like any click. A logout
+   * that goes wrong changes no step and no run outcome. A security prompt seen here is handled
+   * as anywhere else: nothing on it is clicked, the run halts and the login is capped.
+   */
+  private async logout(rs: RunState, login: LoginTarget, adapter: BankAdapter, step: RefreshStep): Promise<void> {
+    if (!adapter.logout || rs.halted || rs.signal.aborted) return;
+    const ctx = this.newCtx(rs, step, login, adapter, 'auto');
+    let last: { selector: string; state: PageState } | null = null;
+    for (let round = 0; round < MAX_LOGOUT_CLICKS; round++) {
+      try {
+        await this.settle(ctx);
+        const r = await this.read(ctx);
+        if (r.c.view === 'security_prompt') fail('security_prompt');
+        const action = adapter.logout(r.page, r.c);
+        if (!action || action.type !== 'click' || typeof action.selector !== 'string') return;
+        // The same click on the same page did nothing: never click it again.
+        if (last && last.selector === action.selector && SAME(last.state, r.state)) return;
+        const el = r.page.doc.querySelector(action.selector);
+        if (!el || !isActionable(el)) return;
+        last = { selector: action.selector, state: r.state };
+        await this.perform(ctx, action, r.state);
+      } catch (e) {
+        if (e instanceof RefreshStoreError) throw e;
+        if (e instanceof StepFailure && e.code === 'security_prompt' && !rs.signal.aborted) {
+          rs.halted = true;
+          await this.onSecurityPrompt(ctx);
+        }
+        return;
+      }
+    }
   }
 
   private newCtx(run: RunState, step: RefreshStep, login: LoginTarget, adapter: BankAdapter, mode: LoginMode): StepCtx {
@@ -1269,6 +1304,8 @@ function safeLabel(label: string): string {
 
 const LAST4 = /^\d{4}$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+/** Logout is a bank's Logout button and its confirmation. */
+const MAX_LOGOUT_CLICKS = 2;
 /** More FD rows than this on one list page is taken as a page the adapter misread. */
 const MAX_FD_DETAILS = 50;
 /** FD row keys are short and value-free (an index), so they can never carry page text. */

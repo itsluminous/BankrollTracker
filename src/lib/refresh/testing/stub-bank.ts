@@ -43,7 +43,7 @@ export interface StubScenario {
   /** Where the Accounts link goes. */
   accountsTo?: '/app/accounts' | '/app/reset';
   /** Where Logout goes. */
-  logoutTo?: '/app/confirm' | '/app/confirm-blocked' | '/app/reset' | '/app/bye';
+  logoutTo?: '/app/confirm' | '/app/confirm-blocked' | '/app/reset' | '/app/bye' | '/app/home';
   /** What the vault returns as the password (to test a refused login). */
   password?: string;
 }

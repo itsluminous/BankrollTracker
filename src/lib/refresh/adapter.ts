@@ -133,6 +133,15 @@ export interface BankAdapter {
    * `fd_owner_ambiguous` when more than one is marked, rather than guess.
    */
   fdsUnlinked?: boolean;
+  /**
+   * Best effort, after the login's reads: the next click that logs out (the
+   * bank's Logout, then its confirmation), or null when there is nothing left
+   * to click. The engine makes at most two such clicks, each guarded by
+   * `blockers` like any other, never after a security prompt or a failed
+   * login, and a logout that goes wrong never fails a read. Only clicks are
+   * performed; any other action ends the logout.
+   */
+  logout?(page: ParsedPage, c: Classification): Action | null;
 }
 
 /** One FD row on a list page. `ref` is a short, value-free key for the row (an index), never page text. */
