@@ -33,6 +33,8 @@ import DailyView from "@/components/daily-view";
 import DataEntryForm from "@/components/data-entry-form";
 import type { DailyRecord } from "@/lib/types";
 import { useTranslation } from "react-i18next";
+import { RefreshButton } from "@/components/refresh/refresh-button";
+import { productionRefreshDeps } from "@/lib/refresh-ui/production-deps";
 
 const NoDataView = ({ onAdd }: { onAdd: () => void }) => {
   const { t } = useTranslation();
@@ -62,6 +64,17 @@ export default function BankrollTrackerClient() {
   const date = urlDateStr && isValid(parseISO(urlDateStr)) ? parseISO(urlDateStr) : undefined;
   const view = searchParams.get("view") === "trend" ? "trend" : "dashboard";
   const isEditing = searchParams.get("editing") === "true";
+
+  // The web app has no bank host, so the Refresh dialog explains that refresh runs in the Android app.
+  const refreshDeps = React.useMemo(() => productionRefreshDeps({ client: supabase }), []);
+
+  const addTodayByHand = () => {
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("date", format(new Date(), "yyyy-MM-dd"));
+    params.set("view", "dashboard");
+    params.set("editing", "true");
+    router.push(`${pathname}?${params.toString()}`);
+  };
 
   React.useEffect(() => {
     if (loading || date) return;
@@ -173,6 +186,7 @@ export default function BankrollTrackerClient() {
           </h1>
         </Link>
         <div className="flex items-center gap-4">
+          <RefreshButton deps={refreshDeps} onAddByHand={addTodayByHand} showLabel={!isMobile} />
           {view === "dashboard" ? (
             <Button variant="outline" onClick={() => setView("trend")}>
               <LineChart className="mr-2 h-4 w-4" />
