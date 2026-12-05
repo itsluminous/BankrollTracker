@@ -98,7 +98,8 @@
       "retry": "Retry failed only",
       "retryDetail": "Runs only the steps that did not finish, with their logins. Accounts already read today stay as they are.",
       "full": "Full refresh",
-      "fullDetail": "Every login again. Each account keeps today's value until its new read succeeds."
+      "fullDetail": "Every login again. Each account keeps today's value until its new read succeeds.",
+      "when": "Today {{time}}"
     },
     "step": {
       "login": "Login",
@@ -126,7 +127,8 @@
       "takeOver": "Take over",
       "giveBack": "Watch only",
       "notShown": "The bank page appears here when the refresh starts.",
-      "loginHint": "Type your login on the bank page and tap the bank's own Login button. The app fills and clicks nothing until you are logged in."
+      "loginHint": "Type your login on the bank page and tap the bank's own Login button. The app fills and clicks nothing until you are logged in.",
+      "origin": "Showing {{origin}}"
     },
     "prompt": {
       "otpTitle": "{{bank}} sent an OTP to the registered mobile.",
@@ -163,7 +165,9 @@
       "noneUpdated": "No account was updated.",
       "failedSteps": "What failed and why",
       "retry": "Retry failed only",
-      "cancelled": "The refresh was stopped."
+      "cancelled": "The refresh was stopped.",
+      "storeFailed": "The refresh status could not be saved, so other devices may not show this run.",
+      "timedOutNote": "A prompt timed out after 5 minutes; the refresh moved on."
     },
     "web": {
       "title": "Refresh runs in the Android app",
@@ -177,7 +181,8 @@
         "done": "all steps done",
         "partial": "partly failed",
         "cancelled": "stopped"
-      }
+      },
+      "close": "Close"
     },
     "error": {
       "otp_timeout": "No OTP was entered within 5 minutes.",
@@ -198,6 +203,7 @@
       "no_adapter": "This app version cannot read this bank yet.",
       "user_skipped": "Skipped.",
       "cancelled": "Stopped before it ran."
-    }
+    },
+    "startFailed": "The refresh could not start. Try again."
   }
 }
