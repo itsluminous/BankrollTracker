@@ -379,6 +379,12 @@ describe('refresh runs and steps', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('counts device characters as the database does', async () => {
+    const { client, calls } = fakeClient({ data: runRow, error: null });
+    await createRefreshRun(client, { recordDate: '2026-12-05', mode: 'full', device: '\u{1F4F1}'.repeat(100) });
+    expect(calls.find((c) => c.method === 'insert')).toBeDefined();
+  });
+
   it('refuses an empty or over-long device name', async () => {
     const { client, calls } = fakeClient({ data: runRow, error: null });
     await expect(createRefreshRun(client, { recordDate: '2026-12-05', mode: 'full', device: '' })).rejects.toThrow();

@@ -431,6 +431,15 @@ begin
       where a.daily_record_id = v_record_id and a.user_id = v_uid
         and a.bank_account_id = v_bank_account_id
       for update;
+      -- Found by its link: refuse to rename it into another row of the day.
+      if v_account_id is not null and exists (
+        select 1 from public.accounts a
+        where a.daily_record_id = v_record_id and a.user_id = v_uid and a.id <> v_account_id
+          and lower(btrim(a.bank_name)) = lower(v_bank_name)
+          and btrim(a.account_number) = v_account_number
+      ) then
+        raise exception 'upsert_daily_snapshot: another row for this day already has this bank name and number' using errcode = '21000';
+      end if;
     end if;
 
     if v_account_id is null then

@@ -262,6 +262,10 @@ describe('upsert_daily_snapshot', () => {
     expect(fnBody).toContain('where d.user_id = v_uid and d.record_date = p_date for no key update;');
   });
 
+  it('refuses to rename a linked row into another row of the day', () => {
+    expect(fnBody).toContain("raise exception 'upsert_daily_snapshot: another row for this day already has this bank name and number'");
+  });
+
   it('refuses a name match linked to a different bank account', () => {
     expect(fnBody).toContain('if v_bank_account_id is not null and v_linked is not null and v_linked <> v_bank_account_id then raise exception');
   });

@@ -346,7 +346,8 @@ export async function listBankAccounts(client: SupabaseClient): Promise<BankAcco
 
 export async function createRefreshRun(client: SupabaseClient, run: NewRefreshRun): Promise<RefreshRun> {
   if (!isIsoDate(run.recordDate)) throw new Error('recordDate must be a valid yyyy-MM-dd date');
-  if (!nonEmpty(run.device) || run.device.length > 100) throw new Error('device must be 1 to 100 characters');
+  const deviceChars = typeof run.device === 'string' ? [...run.device].length : 0;
+  if (deviceChars < 1 || deviceChars > 100) throw new Error('device must be 1 to 100 characters');
   const hasParent = run.parentRunId != null;
   if ((run.mode === 'retry_failed') !== hasParent) {
     throw new Error('a retry_failed run needs parentRunId, and a full run must not have one');

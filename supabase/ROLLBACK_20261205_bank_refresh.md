@@ -58,13 +58,10 @@ drop table if exists public.bank_accounts;
 drop table if exists public.bank_logins;
 drop table if exists public.vault_keys;
 
--- Optional: give back the privileges Supabase grants by default, which the
--- migration revoked from the original tables.
-grant truncate, references, trigger on table public.daily_records, public.accounts, public.fixed_deposits
-  to anon, authenticated;
-
 commit;
 ```
+
+(a) leaves in place the migration's revoke of TRUNCATE, REFERENCES and TRIGGER on the three original tables from `anon` and `authenticated`. The app never uses them, and TRUNCATE would bypass RLS, so giving them back is not recommended.
 
 After (a), the app's existing screens work as before the migration (they never used the new objects). `DB_Setup.sql` would also need its "Bank refresh schema (fresh install)" section removed to match.
 

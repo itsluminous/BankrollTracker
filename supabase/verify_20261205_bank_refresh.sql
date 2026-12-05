@@ -388,6 +388,19 @@ end
 $$;
 reset role;
 
+set local role service_role;
+do $$
+begin
+  begin
+    perform 1 from public.backup_20261205_accounts limit 1;
+    raise exception 'FAIL grants: service_role can read a backup table';
+  exception when insufficient_privilege then
+    raise notice 'PASS grants: backup tables are not readable by service_role';
+  end;
+end
+$$;
+reset role;
+
 set local role anon;
 do $$
 begin
@@ -510,6 +523,16 @@ begin
     raise exception 'FAIL rpc: the result did not report the stored link';
   end if;
   raise notice 'PASS rpc: link, find by link, and report the stored link';
+
+  -- Found by its link, the row may not be renamed into another row of the day.
+  begin
+    perform public.upsert_daily_snapshot('2026-12-04',
+      '[{"bank_account_id":"aaaa2222-0000-4000-8000-000000000001","holder_name":"Synthetic A",
+         "bank_name":"OTHERBANK","account_number":"00002222","balance":8}]'::jsonb);
+    raise exception 'FAIL rpc: a linked row was renamed into another row';
+  exception when cardinality_violation then
+    raise notice 'PASS rpc: a linked row cannot take another row''s name and number';
+  end;
 
   -- One row reached twice in one call, once by name and once by its link: refused.
   begin

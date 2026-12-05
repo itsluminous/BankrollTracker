@@ -1,24 +1,23 @@
 -- Bank refresh schema (additive). Design: the in-app refresh design's
 -- ARCHITECTURE.md, sections 4-6 (security model, schema, resume and retry).
 --
--- What this does, in one transaction:
---   0. Stops unless the server is Postgres 15 or later.
---   1. Locks daily_records, accounts and fixed_deposits against all access.
---   2. Aborts with counts if any child row's user_id differs from its parent's.
---   3. Backs up the three tables (backup_20261205_*), locked down from the API.
---   4. Creates vault_keys, bank_logins, bank_accounts, refresh_runs, refresh_steps
---      with RLS limited to auth.uid().
---   5. Adds accounts.bank_account_id, accounts.source ('manual' for every
+-- What this does, in one transaction. It first stops unless the server is
+-- Postgres 15 or later and locks daily_records, accounts and fixed_deposits
+-- against all access, then runs the numbered sections below:
+--   0. Aborts with counts if any child row's user_id differs from its parent's.
+--   1. Backs up the three tables (backup_20261205_*), locked down from the API.
+--   2. Creates vault_keys, bank_logins, bank_accounts, refresh_runs and
+--      refresh_steps.
+--   3. Turns on RLS for them, limited to auth.uid(), and tightens grants.
+--   4. Adds accounts.bank_account_id, accounts.source ('manual' for every
 --      existing row) and accounts.refreshed_at.
---   6. Ties child rows to their parent's owner with triggers (not composite
+--   5. Ties child rows to their parent's owner with triggers (not composite
 --      foreign keys: a second foreign key between daily_records and accounts,
 --      or accounts and fixed_deposits, makes the app's PostgREST embedded
 --      selects ambiguous, PGRST201).
---   7. Defines upsert_daily_snapshot, which saves the accounts it is given
+--   6. Defines upsert_daily_snapshot, which saves the accounts it is given
 --      (usually one) for a day atomically and leaves other accounts' rows alone.
---   8. Checks that every pre-existing row is still present and unchanged.
--- Steps 0-1 run as the "0. Pre-flight guard" and "1. Backups" sections below;
--- the numbered section headings that follow are 2 to 7.
+--   7. Checks that every pre-existing row is still present and unchanged.
 --
 -- Nothing here drops, truncates or deletes existing data. The only DELETE is in
 -- upsert_daily_snapshot and removes only the FD rows of the one account being
@@ -413,6 +412,15 @@ begin
       where a.daily_record_id = v_record_id and a.user_id = v_uid
         and a.bank_account_id = v_bank_account_id
       for update;
+      -- Found by its link: refuse to rename it into another row of the day.
+      if v_account_id is not null and exists (
+        select 1 from public.accounts a
+        where a.daily_record_id = v_record_id and a.user_id = v_uid and a.id <> v_account_id
+          and lower(btrim(a.bank_name)) = lower(v_bank_name)
+          and btrim(a.account_number) = v_account_number
+      ) then
+        raise exception 'upsert_daily_snapshot: another row for this day already has this bank name and number' using errcode = '21000';
+      end if;
     end if;
 
     if v_account_id is null then
