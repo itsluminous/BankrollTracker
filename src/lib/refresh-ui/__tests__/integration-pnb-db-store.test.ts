@@ -113,4 +113,23 @@ describe('PNB refused login, then a retry, over DbPolicyStore and SupabaseRefres
     expect(passwordFills(a.hosts.slice(hostsBefore))).toBe(0);
     expect(a.hosts.length).toBe(hostsBefore + 1);
   });
+  it("a refusal on no chain from the day's latest run is found through listRefreshRuns and still blocks another phone", async () => {
+    const clock = new FakeClock(Date.UTC(2026, 11, 5, 4, 0, 0));
+    const holder: { db?: DbPolicyStore } = {};
+    const policies: PolicyStore = { getLoginPolicy: (id) => holder.db!.getLoginPolicy(id), setLoginPolicy: (p) => holder.db!.setLoginPolicy(p) };
+    const a = pnbProductionDeps({ clock, scenario: { password: 'WRONG-PASS' }, policies });
+    holder.db = new DbPolicyStore(a.sb.client, new LocalPolicyStore(memoryStorage(), clock), clock);
+    const refused = await runOn(a, [{ value: SENTINEL.captcha }]);
+    expect(refused.steps[0]).toMatchObject({ errorCode: 'login_rejected' });
+    // A later full run of the day that has no PNB step (no parent): it is the day's latest run.
+    clock.advance(60_000);
+    await a.store.createRun({ id: 'ffffffff-0000-4000-8000-0000000000f1', recordDate: '2026-12-05', mode: 'full', parentRunId: null, status: 'done', startedAt: clock.now(), finishedAt: clock.now() }, []);
+    // Phone B: the same tables, the DB-backed store, an empty device cache.
+    const bPolicies = new DbPolicyStore(a.sb.client, new LocalPolicyStore(memoryStorage(), clock), clock);
+    const b: PnbProductionDeps = { ...a, store: new SupabaseRefreshStore({ client: a.sb.client, device: 'Phone B', policies: bPolicies }) };
+    const hostsBefore = a.hosts.length;
+    const onB = await runOn(b, [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }]);
+    expect(onB.steps[0]).toMatchObject({ status: 'skipped', errorCode: 'login_blocked' });
+    expect(passwordFills(a.hosts.slice(hostsBefore))).toBe(0);
+  });
 });

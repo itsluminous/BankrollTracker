@@ -96,6 +96,8 @@ function hdfcOverPlugin(o: { logins: LoginTarget[]; isolated: boolean; scenario?
   const clock = o.clock ?? new FakeClock(Date.UTC(2026, 11, 5, 4, 0, 0));
   const page = hdfcHost(clock, o.scenario, o.logins.map((l) => l.id));
   const plugin = new HdfcSessionPlugin(page, o.isolated);
+  // Like native: each session's windows are new WebViews with new ids (the engine marks the login's own as known).
+  plugin.newWindowIdsPerSession = true;
   const secrets = Object.fromEntries(o.logins.map((l) => [l.id, { username: SENTINEL.username, password: SENTINEL.password }]));
   const host = new CapacitorRefreshHost({ plugin, adapters: [hdfcAdapter], secrets: fixedSecrets(secrets), clock });
   const sink = new MemoryResultSink();
@@ -112,7 +114,7 @@ describe('two HDFC logins in user_types, each in its own bank session', () => {
   const a = hdfcLogin('hdfc-1');
   const b = hdfcLogin('hdfc-2');
 
-  it('with a new session per login, the second login signs in for itself and reads only its own data', async () => {
+  it('with a new session per login, the second login signs in for itself and saves under its own login', async () => {
     const r = hdfcOverPlugin({ logins: [a, b], isolated: true });
     hdfcPerson(r.clock, r.page, { typesCredentials: true, tapsSignIn: true, typesOtp: true });
     const summary = await r.run();
@@ -120,11 +122,14 @@ describe('two HDFC logins in user_types, each in its own bank session', () => {
     // Login one's logout was refused: its bank session stayed open, yet login two was not session_open.
     expect(r.plugin.logoutsRefused).toBeGreaterThanOrEqual(1);
     expect(r.plugin.sessions).toBe(2);
-    // Each login's saves are under its own login and accounts, and no more than its own accounts.
+    // The synthetic pages are the same for both logins, so this checks where each login's reads are
+    // saved (its own login and accounts), not that the bank showed different data.
     expect(r.sink.saves.map((s) => s.bankLoginId)).toEqual(['hdfc-1', 'hdfc-1', 'hdfc-1', 'hdfc-2', 'hdfc-2', 'hdfc-2']);
     for (const s of r.sink.saves) expect(s.accountId.startsWith(`${s.bankLoginId}-acc-`)).toBe(true);
     // user_types: the app typed nothing on either sign-in.
     expect(fillsOn(r.plugin)).toBe(0);
+    // No "switch to the new bank tab" for either login's own new window.
+    expect(r.plugin.calls.filter((c) => c.method === 'focusWindow')).toHaveLength(0);
   });
 
   it('with a shared cookie jar, the session_open guard stops the second login before anything is read', async () => {

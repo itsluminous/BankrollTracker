@@ -172,8 +172,9 @@ export function attemptState(
     if (known.has(s.id)) continue;
     // Another device's marker: it was blocked there (this device's own markers are in its record).
     if (s.errorCode === 'login_blocked') blockedSeen = true;
-    // Never started (a run cut off before it), skipped, or no adapter: no password was submitted.
-    if (s.status === 'pending' || s.status === 'skipped' || s.errorCode === 'no_adapter') continue;
+    // Never started (a run cut off before it), skipped, no adapter, or stopped as session_open (it
+    // fails before any sign-in page is filled or shown to the person): no password was submitted.
+    if (s.status === 'pending' || s.status === 'skipped' || s.errorCode === 'no_adapter' || s.errorCode === 'session_open') continue;
     refused += stepSubmitMax(adapter, engineCaptchaMax);
     unknownStepIds.push(s.id);
   }
@@ -250,8 +251,10 @@ export async function clearLoginBlock(
       break;
     }
   }
-  const policy = policy0 ?? basePolicy(bankLoginId);
-  const settledStepId = newest?.id ?? policy.loginAttempts?.settledStepId ?? null;
+  const settledStepId = newest?.id ?? policy0?.loginAttempts?.settledStepId ?? null;
+  // Read again right before the write: the reads above awaited, and a policy store that compares a
+  // write with its last view (DbPolicyStore) must see this write's caps as the view spread back.
+  const policy = (await store.getLoginPolicy(bankLoginId)) ?? basePolicy(bankLoginId);
   await store.setLoginPolicy({ ...policy, loginAttempts: { ...emptyLedger(), settledStepId } });
 }
 

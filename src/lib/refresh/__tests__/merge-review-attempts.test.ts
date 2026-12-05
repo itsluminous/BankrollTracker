@@ -1,0 +1,105 @@
+/**
+ * Integration review findings (merge of pnb-block-retry, paise-schema-followup
+ * and hdfc-adapter): HDFC's attempt limit with run history from another
+ * device, and a clear racing a cap lifted elsewhere on the DB-backed store.
+ * Synthetic pages, fake host, in-memory Supabase stand-in; no network.
+ */
+import { hdfcAdapter } from '../adapters/hdfc';
+import { clearLoginBlock } from '../attempts';
+import { FakeClock } from '../clock';
+import { capAfterSecurityPrompt, COOL_OFF_MS } from '../policy';
+import { adapterRig } from '../testing/adapter-rig';
+import { hdfcHost, hdfcLogin, hdfcPerson } from '../testing/hdfc-scenario';
+import { blockNetwork } from '../testing/network-guard';
+import { MemoryRefreshStore, type RefreshStore } from '../storage';
+import { DbPolicyStore } from '@/lib/refresh-ui/db-policy-store';
+import { LocalPolicyStore, type KeyValueStorage } from '@/lib/refresh-ui/local-policy-store';
+import { fakeSupabase } from '@/lib/refresh-ui/testing/fake-supabase';
+
+blockNetwork();
+
+function memoryStorage(): KeyValueStorage {
+  const data: Record<string, string> = {};
+  return { getItem: (k) => (k in data ? data[k] : null), setItem: (k, v) => void (data[k] = v) };
+}
+
+/** Runs and steps in one store, login policies in another: two phones sharing the Supabase run store. */
+class DeviceStore implements RefreshStore {
+  constructor(
+    readonly runs: MemoryRefreshStore,
+    private readonly policies: Pick<RefreshStore, 'getLoginPolicy' | 'setLoginPolicy'> = new MemoryRefreshStore(),
+  ) {}
+  createRun: RefreshStore['createRun'] = (r, s) => this.runs.createRun(r, s);
+  updateRun: RefreshStore['updateRun'] = (id, p) => this.runs.updateRun(id, p);
+  updateStep: RefreshStore['updateStep'] = (id, p) => this.runs.updateStep(id, p);
+  getRun: RefreshStore['getRun'] = (id) => this.runs.getRun(id);
+  listSteps: RefreshStore['listSteps'] = (id) => this.runs.listSteps(id);
+  listRuns: RefreshStore['listRuns'] = (d, n) => this.runs.listRuns(d, n);
+  latestRun: RefreshStore['latestRun'] = (d) => this.runs.latestRun(d);
+  getLoginPolicy: RefreshStore['getLoginPolicy'] = (id) => this.policies.getLoginPolicy(id);
+  setLoginPolicy: RefreshStore['setLoginPolicy'] = (p) => this.policies.setLoginPolicy(p);
+}
+
+describe('HDFC attempt limit across devices', () => {
+  it("another phone's session_open step submitted no password, so it does not block this phone", async () => {
+    const runs = new MemoryRefreshStore();
+    const clock = new FakeClock();
+    const login = hdfcLogin('hdfc-1');
+    // Phone A: a bank session was still open, so the login stopped as session_open before any sign-in page.
+    const a = adapterRig({ adapter: hdfcAdapter, host: (c) => hdfcHost(c, { sessionOpen: true }, [login.id]), logins: [login], store: new DeviceStore(runs) as unknown as MemoryRefreshStore, clock });
+    const onA = await a.run();
+    expect(onA.steps[0]).toMatchObject({ status: 'failed', errorCode: 'session_open' });
+    // Phone B: its own empty policies, the same run tables.
+    const b = adapterRig({ adapter: hdfcAdapter, host: (c) => hdfcHost(c, {}, [login.id]), logins: [login], store: new DeviceStore(runs) as unknown as MemoryRefreshStore, clock });
+    hdfcPerson(b.clock, b.host, { typesCredentials: true, tapsSignIn: true, typesOtp: true });
+    const onB = await b.run();
+    expect(onB.steps[0]).toMatchObject({ kind: 'login', status: 'done' });
+    expect(onB.blockedLogins).toEqual([]);
+  });
+
+  it("another phone's refused HDFC login still blocks this phone", async () => {
+    const runs = new MemoryRefreshStore();
+    const clock = new FakeClock();
+    const login = hdfcLogin('hdfc-1', { loginMode: 'autofill' });
+    const a = adapterRig({ adapter: hdfcAdapter, host: (c) => hdfcHost(c, { password: 'WRONG-PASS' }, [login.id]), logins: [login], store: new DeviceStore(runs) as unknown as MemoryRefreshStore, clock });
+    hdfcPerson(a.clock, a.host, { typesCredentials: false, tapsSignIn: true, typesOtp: false });
+    const onA = await a.run();
+    expect(onA.steps[0]).toMatchObject({ status: 'failed', errorCode: 'login_rejected' });
+    const b = adapterRig({ adapter: hdfcAdapter, host: (c) => hdfcHost(c, {}, [login.id]), logins: [login], store: new DeviceStore(runs) as unknown as MemoryRefreshStore, clock });
+    const onB = await b.run();
+    expect(onB.steps[0]).toMatchObject({ status: 'skipped', errorCode: 'login_blocked' });
+    expect(b.host.log.filter((x) => x.op === 'fill')).toEqual([]);
+  });
+});
+
+describe('a clear racing a cap lifted on another device (DbPolicyStore)', () => {
+  it('writes only the attempts record: the lifted cap is not written back', async () => {
+    const LOGIN = 'aaaaaaaa-0000-4000-8000-0000000000a1';
+    const clock = new FakeClock(Date.UTC(2026, 11, 5, 4, 0, 0));
+    const sb = fakeSupabase(() => clock.now());
+    sb.tables.bank_logins.push({ id: LOGIN, bank: 'PNB', login_mode: 'auto' });
+    const policies = new DbPolicyStore(sb.client, new LocalPolicyStore(memoryStorage(), clock), clock);
+    await policies.setLoginPolicy(capAfterSecurityPrompt(LOGIN, clock.now()));
+    clock.advance(COOL_OFF_MS + 1000);
+
+    const runs = new MemoryRefreshStore();
+    const store = new DeviceStore(runs, policies);
+    // Another phone's login step still running, so the clear looks its run up (an await between
+    // the clear's policy read and its write).
+    await runs.createRun(
+      { id: 'b-live', recordDate: '2026-12-05', mode: 'full', parentRunId: null, status: 'running', startedAt: clock.now(), finishedAt: null },
+      [{ id: 'b-step', runId: 'b-live', order: 0, bankLoginId: LOGIN, accountId: null, kind: 'login', status: 'running', errorCode: null, retryOf: null, startedAt: clock.now(), finishedAt: null }],
+    );
+    const row = () => sb.tables.bank_logins.find((r) => r.id === LOGIN)!;
+    const getRun = store.getRun;
+    store.getRun = async (id) => {
+      // Meanwhile: the other phone lifts the cap (its cool-off is over), and Settings here reads it.
+      Object.assign(row(), { login_mode_cap: null, login_cap_reason: null, login_cap_set_at: null, login_cap_blocked_until: null });
+      await policies.getLoginPolicy(LOGIN);
+      return getRun(id);
+    };
+    await clearLoginBlock(store, LOGIN, '2026-12-05', clock.now());
+    expect(row().login_mode_cap).toBeNull();
+    expect((await policies.getLoginPolicy(LOGIN))?.loginAttempts).toMatchObject({ refusedSubmits: 0 });
+  });
+});
