@@ -122,6 +122,31 @@ describe('engine run with two logins of the same bank over the plugin', () => {
     expect(fillsAfter).toBeGreaterThan(0);
   });
 
+  it("does not take a login's own new window for a tab the bank opened", async () => {
+    const { clock, plugin, host } = setup(['login-1', 'login-2']);
+    plugin.newWindowIdsPerSession = true;
+    const sink = new MemoryResultSink();
+    const events: { type: string; description?: string; stepId?: string }[] = [];
+    const engine = new RefreshEngine({
+      host,
+      adapters: [exampleAdapter],
+      store: new MemoryRefreshStore(),
+      sink,
+      prompter: new ScriptedPrompter(clock, [
+        { value: SENTINEL.captcha },
+        { value: SENTINEL.otp },
+        { value: SENTINEL.captcha },
+        { value: SENTINEL.otp },
+      ]),
+      clock,
+    });
+    const logins = [exampleLogin('login-1'), exampleLogin('login-2')];
+    const summary = await settle(clock, engine.run({ recordDate: '2026-12-05', mode: 'full', logins, onEvent: (e) => events.push(e as never) }));
+    expect(summary.status).toBe('done');
+    expect(events.filter((e) => e.type === 'action').map((e) => e.description)).not.toContain('Switch to the new bank tab');
+    expect(plugin.calls.filter((c) => c.method === 'focusWindow')).toEqual([]);
+  });
+
   it('a second login whose session is refused fails alone and types nothing', async () => {
     const { clock, plugin, host } = setup(['login-1', 'login-2']);
     const sink = new MemoryResultSink();

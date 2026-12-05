@@ -121,7 +121,7 @@ public class BankWebViewInstrumentedTest {
     @After
     public void tearDown() throws Exception {
         if (c != null) onMain(() -> c.dispose());
-        scenario.close();
+        if (scenario != null) scenario.close();
     }
 
     /** Waits until the focused window URL contains `suffix` and has finished loading. */
@@ -518,50 +518,52 @@ public class BankWebViewInstrumentedTest {
      */
     @Test
     public void aSecondLoginOfTheSameBankSeesNoneOfTheFirstLoginsSession() throws Exception {
-        assertTrue("this WebView supports separate profiles", androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE));
         // Test hygiene: nothing from an earlier run in the app's shared jar.
         setDefaultCookie(ORIGIN, "bt_sid=; Path=/; Secure; Max-Age=0");
         setDefaultCookie(ORIGIN + "/assets/bankwebview/", "bt_path=; Path=/assets/bankwebview/; Secure; Max-Age=0");
         // The app's own data, which a bank session must never touch.
         setDefaultCookie(appUrl(), "bt_app=keep; Path=/; Secure");
         assertEquals("\"keep\"", appEval("localStorage.setItem('bt-app-probe','keep');return localStorage.getItem('bt-app-probe');"));
+        try {
+            // Login one (setUp opened its session): the bank sets cookies and storage.
+            open("session-set.html?v=login-one");
+            waitForReady("session-set.html");
+            open("session-read.html");
+            String one = waitForReady("session-read.html");
+            assertTrue("login one sees its own cookie", one.contains("bt_sid=login-one"));
+            assertTrue("login one sees its path cookie", one.contains("bt_path=login-one"));
+            assertTrue("login one sees its localStorage", one.contains("localStorage=[login-one]"));
+            assertTrue("login one sees its IndexedDB", one.contains("indexedDB=[bt_db_login-one]"));
 
-        // Login one (setUp opened its session): the bank sets cookies and storage.
-        open("session-set.html?v=login-one");
-        waitForReady("session-set.html");
-        open("session-read.html");
-        String one = waitForReady("session-read.html");
-        assertTrue("login one sees its own cookie", one.contains("bt_sid=login-one"));
-        assertTrue("login one sees its path cookie", one.contains("bt_path=login-one"));
-        assertTrue("login one sees its localStorage", one.contains("localStorage=[login-one]"));
-        assertTrue("login one sees its IndexedDB", one.contains("indexedDB=[bt_db_login-one]"));
+            String[] profileOne = new String[1];
+            onMain(() -> profileOne[0] = c.sessionProfile());
 
-        String[] profileOne = new String[1];
-        onMain(() -> profileOne[0] = c.sessionProfile());
+            // Login two of the same bank: the host opens a new session with the same origins.
+            assertNull(call(r -> c.setScope(Collections.singletonList(ORIGIN), r)).code);
+            String[] profileTwo = new String[1];
+            onMain(() -> profileTwo[0] = c.sessionProfile());
+            assertNotNull(profileTwo[0]);
+            assertFalse("login two has its own profile", profileTwo[0].equals(profileOne[0]));
+            open("session-read.html");
+            String two = waitForReady("session-read.html");
+            assertFalse("login two must not see login one's cookies: " + two, two.contains("login-one"));
+            assertTrue(two.contains("cookies=[]"));
+            assertTrue(two.contains("localStorage=[]"));
+            assertTrue(two.contains("indexedDB=[]"));
 
-        // Login two of the same bank: the host opens a new session with the same origins.
-        assertNull(call(r -> c.setScope(Collections.singletonList(ORIGIN), r)).code);
-        String[] profileTwo = new String[1];
-        onMain(() -> profileTwo[0] = c.sessionProfile());
-        assertNotNull(profileTwo[0]);
-        assertFalse("login two has its own profile", profileTwo[0].equals(profileOne[0]));
-        open("session-read.html");
-        String two = waitForReady("session-read.html");
-        assertFalse("login two must not see login one's cookies: " + two, two.contains("login-one"));
-        assertTrue(two.contains("cookies=[]"));
-        assertTrue(two.contains("localStorage=[]"));
-        assertTrue(two.contains("indexedDB=[]"));
+            // Bank cookies never land in the app's own cookie jar.
+            assertFalse(defaultCookie(ORIGIN).contains("bt_sid"));
 
-        // Bank cookies never land in the app's own cookie jar.
-        assertFalse(defaultCookie(ORIGIN).contains("bt_sid"));
-
-        // Ending the session empties both logins' profiles and leaves the app's own origin alone.
-        onMain(() -> c.close());
-        assertProfilesEmptied(profileOne[0], profileTwo[0]);
-        assertTrue(defaultCookie(appUrl()).contains("bt_app=keep"));
-        assertEquals("\"keep\"", appEval("return localStorage.getItem('bt-app-probe');"));
-        setDefaultCookie(appUrl(), "bt_app=; Path=/; Secure; Max-Age=0");
-        appEval("localStorage.removeItem('bt-app-probe');return 'ok';");
+            // Ending the session empties both logins' profiles and leaves the app's own origin alone.
+            onMain(() -> c.close());
+            assertProfilesEmptied(profileOne[0], profileTwo[0]);
+            assertTrue(defaultCookie(appUrl()).contains("bt_app=keep"));
+            assertEquals("\"keep\"", appEval("return localStorage.getItem('bt-app-probe');"));
+        } finally {
+            // The app's probe data goes whatever happened.
+            setDefaultCookie(appUrl(), "bt_app=; Path=/; Secure; Max-Age=0");
+            appEval("localStorage.removeItem('bt-app-probe');return 'ok';");
+        }
     }
 
     private static boolean hasColourNear(Bitmap b, int rgb) {

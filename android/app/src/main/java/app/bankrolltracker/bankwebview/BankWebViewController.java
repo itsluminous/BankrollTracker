@@ -169,8 +169,9 @@ public final class BankWebViewController {
      * storage is requested (it completes asynchronously, on a profile no
      * window uses), and the new session's profile, which did not exist
      * before, is created, so the first navigation can see nothing of an
-     * earlier login. Fails with ISOLATION_UNAVAILABLE, leaving no bank open,
-     * when this WebView has no profile support.
+     * earlier login. Fails, leaving no bank open, with ISOLATION_UNAVAILABLE
+     * when this WebView has no profile support, or SESSION_FAILED when the
+     * profile could not be created (a later login may succeed).
      */
     public void setScope(List<String> origins, Result r) {
         final OriginPolicy next;
@@ -191,7 +192,7 @@ public final class BankWebViewController {
             sessions.begin();
         } catch (RuntimeException e) {
             endSession();
-            r.fail(Codes.ISOLATION_UNAVAILABLE);
+            r.fail(Codes.SESSION_FAILED);
             return;
         }
         scope = next;

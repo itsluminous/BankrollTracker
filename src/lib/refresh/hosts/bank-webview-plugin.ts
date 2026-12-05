@@ -22,6 +22,7 @@ export type NativeErrorCode =
   | 'BUSY'
   | 'CLOSED'
   | 'ISOLATION_UNAVAILABLE'
+  | 'SESSION_FAILED'
   | 'SMS_UNAVAILABLE'
   | 'SMS_DECLINED'
   | 'SMS_TIMEOUT'
@@ -78,8 +79,9 @@ export interface BankWebViewPlugin {
    * of its cookies and web storage. Each session has its own WebView profile,
    * created new, and the call resolves only once it is ready, so the first
    * navigation sees nothing of an earlier login. The app's own WebView is never touched.
-   * Rejects ISOLATION_UNAVAILABLE, with no bank open, when the phone's
-   * WebView cannot keep sessions apart.
+   * Rejects, with no bank open, ISOLATION_UNAVAILABLE when the phone's
+   * WebView cannot keep sessions apart, or SESSION_FAILED when the new
+   * session could not be created.
    */
   setScope(o: { origins: string[] }): Promise<void>;
   navigate(o: { url: string; guard?: NativeGuard }): Promise<void>;

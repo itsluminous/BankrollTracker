@@ -77,6 +77,23 @@ export class FakeBankWebViewPlugin implements BankWebViewPlugin {
   sessions = 0;
 
   /**
+   * Model native window ids: each session's windows are new WebViews, so
+   * their ids are never the previous session's. FakeHost keeps its own ids;
+   * this prefixes them with the session number at the bridge.
+   */
+  newWindowIdsPerSession = false;
+
+  private wid(id: string): string {
+    return this.newWindowIdsPerSession ? `s${this.sessions}:${id}` : id;
+  }
+
+  private hostWid(id: string): string {
+    if (!this.newWindowIdsPerSession) return id;
+    const p = `s${this.sessions}:`;
+    return id.startsWith(p) ? id.slice(p.length) : `stale:${id}`;
+  }
+
+  /**
    * Like native: every call opens a new login session. The previous login's
    * windows close first, also when the new session is then refused.
    */
@@ -95,7 +112,8 @@ export class FakeBankWebViewPlugin implements BankWebViewPlugin {
 
   async snapshot(): Promise<NativeSnapshot> {
     this.rec('snapshot');
-    const s = await this.wrap(() => this.host.snapshot());
+    const raw = await this.wrap(() => this.host.snapshot());
+    const s = { ...raw, windowId: this.wid(raw.windowId) };
     if (!this.allowed(s.url)) return { ...s, html: '<html><head></head><body></body></html>' };
     return s;
   }
@@ -144,12 +162,13 @@ export class FakeBankWebViewPlugin implements BankWebViewPlugin {
 
   async windows(): Promise<{ windows: NativeWindow[] }> {
     this.rec('windows');
-    return { windows: await this.wrap(() => this.host.windows()) };
+    const wins = await this.wrap(() => this.host.windows());
+    return { windows: wins.map((w) => ({ ...w, id: this.wid(w.id) })) };
   }
 
   async focusWindow(o: { windowId: string }): Promise<void> {
     this.rec('focusWindow', o);
-    await this.wrap(() => this.host.focusWindow(o.windowId)).catch(() => {
+    await this.wrap(() => this.host.focusWindow(this.hostWid(o.windowId))).catch(() => {
       throw new NativeError('NO_WINDOW');
     });
   }
