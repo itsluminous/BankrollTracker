@@ -4,7 +4,7 @@ import { MIN_PASSPHRASE_CODE_POINTS } from '@/lib/vault';
  * Checks for a new vault passphrase, run on the device before the vault sees
  * it. The vault enforces the length rule itself; the rule that the passphrase
  * must differ from the Balance Tracker login password lives here, because
- * only the Settings form sees both (kupraki's choice: compare on the device
+ * only the Settings form sees both (the owner's choice: compare on the device
  * at setup, and on passphrase change). The login password is compared and
  * then dropped: it is never stored, sent or logged.
  */

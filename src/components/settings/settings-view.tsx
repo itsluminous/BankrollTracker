@@ -122,6 +122,17 @@ export function SettingsView() {
   const [deleteError, setDeleteError] = React.useState<SettingsErrorCode | null>(null);
   const unlocked = vault.status === 'unlocked';
 
+  // When the vault locks (by hand, auto-lock or the tab going hidden), close
+  // any dialog that may show a decrypted username or hold a typed secret.
+  // Closing resets the form, which drops those values from state and the DOM.
+  const wasUnlocked = React.useRef(unlocked);
+  React.useEffect(() => {
+    if (wasUnlocked.current && !unlocked) {
+      setDialog((d) => (d && d.kind !== 'delete' ? null : d));
+    }
+    wasUnlocked.current = unlocked;
+  }, [unlocked]);
+
   // Edit needs the username, so unlock first; the dialog then opens prefilled.
   const openEdit = async (item: LoginWithAccounts) => {
     try {

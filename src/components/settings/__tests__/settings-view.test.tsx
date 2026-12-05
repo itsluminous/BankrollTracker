@@ -286,6 +286,64 @@ describe('edit a login', () => {
     ]);
     expect(db.tables.bank_accounts.filter((a) => a.bank_login_id === HDFC_ID).map((a) => a.account_last4)).toEqual(['1234']);
   });
+
+  async function openEditUnlocked(db: FakeSupabase, id: string, username: string) {
+    renderSettings(db);
+    const card = await screen.findByTestId(`login-card-${id}`);
+    await act(async () => vaultApi.unlock(PASS, false));
+    fireEvent.click(within(card).getByRole('button', { name: 'settings.edit' }));
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() =>
+      expect((within(dialog).getByLabelText('settings.form.username') as HTMLInputElement).value).toBe(username),
+    );
+    return dialog;
+  }
+
+  it('closes the edit dialog and drops the username when the vault locks', async () => {
+    const { db } = await seeded();
+    await openEditUnlocked(db, PNB_ID, PNB_USER);
+    fireEvent.change(screen.getByLabelText('settings.form.password'), { target: { value: NEW_PNB_PW } });
+    act(() => vaultApi.lock());
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    const inputs = Array.from(document.querySelectorAll('input')).map((i) => i.value);
+    expect(inputs).not.toContain(PNB_USER);
+    expect(inputs).not.toContain(NEW_PNB_PW);
+    expect(document.body.textContent).not.toContain(PNB_USER);
+  });
+
+  it('a blank username in edit keeps the stored one', async () => {
+    const { db } = await seeded();
+    const before = (await listBankLogins(db.client)).find((l) => l.id === PNB_ID)!;
+    const dialog = await openEditUnlocked(db, PNB_ID, PNB_USER);
+    fireEvent.change(within(dialog).getByLabelText('settings.form.username'), { target: { value: '' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'settings.save' }));
+    await waitFor(() => expect(screen.queryByText('settings.editTitle')).not.toBeInTheDocument());
+    const after = (await listBankLogins(db.client)).find((l) => l.id === PNB_ID)!;
+    expect(after.usernameCt).toEqual(before.usernameCt);
+    expect(db.log.filter((c) => c.op === 'update' && c.table === 'bank_logins')).toHaveLength(0);
+  });
+});
+
+describe('double submit', () => {
+  it('two quick saves of the add form create one login', async () => {
+    const { db } = await seeded();
+    renderSettings(db);
+    await screen.findByTestId(`login-card-${PNB_ID}`);
+    await act(async () => vaultApi.unlock(PASS, true));
+    db.delayMs = 50;
+    fireEvent.click(screen.getByRole('button', { name: 'settings.addLogin' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('settings.form.holder'), { target: { value: 'User2' } });
+    fireEvent.change(within(dialog).getByLabelText('settings.form.username'), { target: { value: 'demo-user-7719' } });
+    fireEvent.change(within(dialog).getByLabelText('settings.form.password'), { target: { value: 'synthetic-pw-2' } });
+    // Bank secrets carry no password-manager hints either.
+    for (const input of Array.from(dialog.querySelectorAll('input'))) expect(input.getAttribute('autocomplete')).toBe('off');
+    const form = dialog.querySelector('form')!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    await waitFor(() => expect(screen.queryByText('settings.addTitle')).not.toBeInTheDocument());
+    expect(db.tables.bank_logins).toHaveLength(3);
+  });
 });
 
 describe('secrecy', () => {

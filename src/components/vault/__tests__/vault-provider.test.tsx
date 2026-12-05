@@ -137,6 +137,33 @@ describe('VaultProvider states', () => {
     r.rerenderUser(null);
     await waitFor(() => expect(status()).toBe('signed_out'));
   });
+
+  it('does not save a key when the user changes while setup derives it', async () => {
+    const db = new FakeSupabase(USER);
+    const r = renderWith(db);
+    await waitFor(() => expect(status()).toBe('absent'));
+    const setupForA = ctx.setup(PASS, PASS, LOGIN_PW, true);
+    r.rerenderUser(OTHER_USER);
+    await act(async () => {
+      await expect(setupForA).rejects.toMatchObject({ code: 'vault_conflict' });
+    });
+    expect(db.tables.vault_keys).toHaveLength(0);
+    expect(ctx.getVault()).toBeNull();
+  });
+
+  it('drops an unlock that finishes after the user changed', async () => {
+    const db = new FakeSupabase(USER);
+    await seedVault(db);
+    const r = renderWith(db);
+    await waitFor(() => expect(status()).toBe('locked'));
+    const unlockForA = ctx.unlock(PASS, true);
+    r.rerenderUser(OTHER_USER);
+    await act(async () => {
+      await expect(unlockForA).rejects.toMatchObject({ code: 'vault_conflict' });
+    });
+    await waitFor(() => expect(status()).toBe('locked'));
+    expect(ctx.getVault()).toBeNull();
+  });
 });
 
 describe('the passphrase must differ from the login password (on the device)', () => {
@@ -248,6 +275,11 @@ describe('requestUnlock', () => {
     await waitFor(() => expect(status()).toBe('absent'));
     fireEvent.click(screen.getByText('need-vault'));
     expect(await screen.findByText('vault.setupTitle')).toBeInTheDocument();
+    // No password-manager hints: a browser must not offer to store the vault
+    // passphrase in place of the login password.
+    const inputs = Array.from(screen.getByRole('dialog').querySelectorAll('input'));
+    expect(inputs.length).toBeGreaterThanOrEqual(3);
+    for (const input of inputs) expect(input.getAttribute('autocomplete')).toBe('off');
   });
 
   it('rejects with cancelled when the dialog is closed', async () => {
@@ -258,6 +290,23 @@ describe('requestUnlock', () => {
     fireEvent.click(screen.getByText('need-vault'));
     fireEvent.click(await screen.findByRole('button', { name: 'settings.cancel' }));
     await waitFor(() => expect(results).toEqual(['err:cancelled']));
+  });
+
+  it('ignores Escape while an unlock is running, so the waiter still gets the vault', async () => {
+    const db = new FakeSupabase(USER);
+    await seedVault(db);
+    const results = renderRequester(db);
+    await waitFor(() => expect(status()).toBe('locked'));
+    fireEvent.click(screen.getByText('need-vault'));
+    const dialog = await screen.findByRole('dialog');
+    let running!: Promise<void>;
+    act(() => {
+      running = ctx.unlock(PASS, true);
+    });
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await act(async () => running);
+    await waitFor(() => expect(results).toEqual([`ok:${USER}`]));
+    expect(status()).toBe('unlocked');
   });
 
   it('resolves at once when already unlocked', async () => {
@@ -308,6 +357,27 @@ describe('auto-lock', () => {
     });
     expect(status()).toBe('locked');
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+  });
+
+  it('locks on return when the idle time passed while timers were frozen', async () => {
+    await unlockedWithFakeTimers(true);
+    // Move the clock without firing timers, as a frozen background page would.
+    jest.setSystemTime(Date.now() + AUTO_LOCK_LONG_MS + 1000);
+    expect(status()).toBe('unlocked');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(status()).toBe('locked');
+  });
+
+  it('a return before the idle time keeps the vault unlocked', async () => {
+    await unlockedWithFakeTimers(true);
+    jest.setSystemTime(Date.now() + AUTO_LOCK_LONG_MS - 60_000);
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(status()).toBe('unlocked');
   });
 
   it('does not lock on a hidden tab when kept unlocked', async () => {
@@ -416,8 +486,17 @@ describe('device unlock seam', () => {
     renderWith(db, { deviceUnlock: mem.device });
     await waitFor(() => expect(status()).toBe('locked'));
     expect(ctx.deviceEnrolled).toBe(true);
-    await expect(ctx.unlockWithDevice(true)).rejects.toMatchObject({ code: 'device_failed' });
+    await act(async () => {
+      await expect(ctx.unlockWithDevice(true)).rejects.toMatchObject({ code: 'device_failed' });
+    });
+    expect(ctx.deviceEnrolled).toBe(false);
     await act(async () => ctx.unlock(NEW_PASS, true));
+    expect(status()).toBe('unlocked');
+    // The passphrase unlock enrolled a fresh blob, so the fingerprint works again.
+    expect(mem.getBlob()).not.toBeNull();
+    expect(mem.getBlob()).not.toBe(staleBlob);
+    act(() => ctx.lock());
+    await act(async () => ctx.unlockWithDevice(true));
     expect(status()).toBe('unlocked');
   });
 
@@ -431,7 +510,9 @@ describe('device unlock seam', () => {
     await act(async () => ctx.unlock(PASS, true));
     act(() => ctx.lock());
     extra.denyNext();
-    await expect(ctx.unlockWithDevice(true)).rejects.toMatchObject({ code: 'device_failed' });
+    await act(async () => {
+      await expect(ctx.unlockWithDevice(true)).rejects.toMatchObject({ code: 'device_failed' });
+    });
   });
 });
 

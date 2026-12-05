@@ -29,7 +29,7 @@ import { MIN_PASSPHRASE_CODE_POINTS } from '@/lib/vault';
 import { settingsErrorKey, toSettingsError, type SettingsErrorCode } from '@/lib/settings/errors';
 import { useVault } from './vault-context';
 
-/** The word kupraki types to confirm a vault reset. */
+/** The word the user types to confirm a vault reset. */
 export const RESET_CONFIRM_WORD = 'reset';
 
 export function ErrorNote({ code }: { code: SettingsErrorCode | null }) {
@@ -49,7 +49,8 @@ interface SecretFieldProps {
   value: string;
   onChange: (v: string) => void;
   hint?: string;
-  autoComplete: 'off' | 'new-password' | 'current-password';
+  /** Always off: password managers must not offer to save a vault passphrase or a bank secret. */
+  autoComplete: 'off';
   autoFocus?: boolean;
 }
 
@@ -237,7 +238,7 @@ function SetupForm({ onClose }: { onClose: () => void }) {
         value={passphrase}
         onChange={setPassphrase}
         hint={t('vault.passphraseHint', { min: MIN_PASSPHRASE_CODE_POINTS })}
-        autoComplete="new-password"
+        autoComplete="off"
         autoFocus
       />
       <SecretField
@@ -245,7 +246,7 @@ function SetupForm({ onClose }: { onClose: () => void }) {
         label={t('vault.confirmLabel')}
         value={confirm}
         onChange={setConfirm}
-        autoComplete="new-password"
+        autoComplete="off"
       />
       <SecretField
         id="vault-setup-login-password"
@@ -253,7 +254,7 @@ function SetupForm({ onClose }: { onClose: () => void }) {
         value={loginPassword}
         onChange={setLoginPassword}
         hint={t('vault.loginPasswordHint')}
-        autoComplete="current-password"
+        autoComplete="off"
       />
       <Alert>
         <KeyRound className="h-4 w-4" />
@@ -348,14 +349,14 @@ function ChangePassphraseForm({ onClose }: { onClose: () => void }) {
         value={next}
         onChange={setNext}
         hint={t('vault.passphraseHint', { min: MIN_PASSPHRASE_CODE_POINTS })}
-        autoComplete="new-password"
+        autoComplete="off"
       />
       <SecretField
         id="vault-change-confirm"
         label={t('vault.confirmLabel')}
         value={confirm}
         onChange={setConfirm}
-        autoComplete="new-password"
+        autoComplete="off"
       />
       <SecretField
         id="vault-change-login-password"
@@ -363,7 +364,7 @@ function ChangePassphraseForm({ onClose }: { onClose: () => void }) {
         value={loginPassword}
         onChange={setLoginPassword}
         hint={t('vault.loginPasswordHint')}
-        autoComplete="current-password"
+        autoComplete="off"
       />
       <DialogFooter className="gap-2 sm:gap-0">
         <Button type="button" variant="outline" onClick={onClose} disabled={busy}>

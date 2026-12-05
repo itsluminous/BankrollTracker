@@ -201,7 +201,7 @@ export function useBankLogins() {
     [requireClient, vault, usernames, load],
   );
 
-  /** kupraki's main case: the bank asked for a new password. Only the password columns change. */
+  /** The main case: the bank asked for a new password. Only the password columns change. */
   const changePassword = React.useCallback(
     async (id: string, password: string) => {
       const c = requireClient();

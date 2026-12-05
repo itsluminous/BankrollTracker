@@ -31,7 +31,10 @@ function loginSchema(t: (k: string) => string, editing: boolean) {
   return z.object({
     bank: z.enum(['HDFC', 'PNB']),
     holderName: z.string().trim().min(1, t('settings.form.holderRequired')).max(200, t('settings.form.tooLong')),
-    username: z.string().min(1, t('settings.form.usernameRequired')).max(MAX_SECRET_CHARS, t('settings.form.tooLong')),
+    // In edit mode a blank username keeps the stored one, like the password.
+    username: editing
+      ? z.string().max(MAX_SECRET_CHARS, t('settings.form.tooLong'))
+      : z.string().min(1, t('settings.form.usernameRequired')).max(MAX_SECRET_CHARS, t('settings.form.tooLong')),
     password: editing
       ? z.string().max(MAX_SECRET_CHARS, t('settings.form.tooLong'))
       : z.string().min(1, t('settings.form.passwordRequired')).max(MAX_SECRET_CHARS, t('settings.form.tooLong')),
@@ -74,7 +77,7 @@ export function LoginDialog({ open, onOpenChange, initial, usernameUnknown, onSu
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<SettingsErrorCode | null>(null);
 
-  // Reset only when the dialog opens or closes, never while kupraki types.
+  // Reset only when the dialog opens or closes, never while the user types.
   const initialRef = React.useRef(initial);
   initialRef.current = initial;
   React.useEffect(() => {
@@ -88,7 +91,7 @@ export function LoginDialog({ open, onOpenChange, initial, usernameUnknown, onSu
   }, [open, form]);
 
   // The stored username is decrypted after the dialog opens; fill it in then,
-  // unless kupraki has already typed one.
+  // unless the user has already typed one.
   const initialUsername = initial?.username ?? '';
   React.useEffect(() => {
     if (open && initialUsername && !form.getFieldState('username').isDirty) {
@@ -96,7 +99,12 @@ export function LoginDialog({ open, onOpenChange, initial, usernameUnknown, onSu
     }
   }, [open, initialUsername, form]);
 
+  // busy is state and lags a render; this ref stops a second Enter press from
+  // starting a second save (and a second login with its own id).
+  const inFlight = React.useRef(false);
   const submit = async (values: FormValues) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -107,6 +115,7 @@ export function LoginDialog({ open, onOpenChange, initial, usernameUnknown, onSu
       if (err.code !== 'cancelled') setError(err.code);
     } finally {
       form.setValue('password', '');
+      inFlight.current = false;
       setBusy(false);
     }
   };
@@ -190,7 +199,7 @@ export function LoginDialog({ open, onOpenChange, initial, usernameUnknown, onSu
                     <Input
                       {...field}
                       type="password"
-                      autoComplete="new-password"
+                      autoComplete="off"
                       autoCapitalize="none"
                       autoCorrect="off"
                       spellCheck={false}
@@ -350,7 +359,7 @@ export function PasswordDialog({ open, onOpenChange, label, onSubmit }: Password
             label={t('settings.form.newPassword')}
             value={password}
             onChange={setPassword}
-            autoComplete="new-password"
+            autoComplete="off"
             autoFocus
           />
           <DialogFooter className="gap-2 sm:gap-0">

@@ -74,6 +74,8 @@ export function VaultProvider({ client, userId, deviceUnlock, children }: VaultP
   const waitersRef = React.useRef<Waiter[]>([]);
   const loadRef = React.useRef<Promise<void>>(Promise.resolve());
   const genRef = React.useRef(0);
+  /** Unlock or setup calls in flight; the prompt cannot be dismissed while > 0. */
+  const busyRef = React.useRef(0);
   const deviceRef = React.useRef(deviceUnlock);
   deviceRef.current = deviceUnlock;
 
@@ -136,18 +138,24 @@ export function VaultProvider({ client, userId, deviceUnlock, children }: VaultP
     }
   }, [client, userId, dropVault, setStatus]);
 
+  const runLoad = React.useCallback((): Promise<void> => {
+    const p = load();
+    loadRef.current = p;
+    return p;
+  }, [load]);
+
   // A new user (or sign-out) locks the vault and reloads its record.
   React.useEffect(() => {
     rejectWaiters('signed_out');
     setPrompt(null);
-    loadRef.current = load();
+    runLoad();
     const gen = genRef;
     return () => {
       // Make any read still in flight for the old user drop its result.
       gen.current++;
       dropVault();
     };
-  }, [load, rejectWaiters, dropVault]);
+  }, [runLoad, rejectWaiters, dropVault]);
 
   const lock = React.useCallback(() => {
     dropVault();
@@ -158,20 +166,36 @@ export function VaultProvider({ client, userId, deviceUnlock, children }: VaultP
   React.useEffect(() => {
     if (status !== 'unlocked') return;
     const ms = keepUnlocked ? AUTO_LOCK_LONG_MS : AUTO_LOCK_SHORT_MS;
+    // Timers can be frozen while the page is in the background (mobile
+    // browsers, the Android WebView, a sleeping laptop), so the timer is only a
+    // fast path: on return to the page the idle time is checked by the clock.
+    let lastActivity = Date.now();
+    const lockIfIdle = () => {
+      if (Date.now() - lastActivity >= ms) lock();
+    };
     let timer = setTimeout(lock, ms);
     const bump = () => {
+      lastActivity = Date.now();
       clearTimeout(timer);
       timer = setTimeout(lock, ms);
     };
     const onVisibility = () => {
-      if (!keepUnlocked && document.visibilityState === 'hidden') lock();
+      if (document.visibilityState === 'hidden') {
+        if (!keepUnlocked) lock();
+      } else {
+        lockIfIdle();
+      }
     };
     for (const ev of ACTIVITY_EVENTS) window.addEventListener(ev, bump, { passive: true });
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', lockIfIdle);
+    window.addEventListener('pageshow', lockIfIdle);
     return () => {
       clearTimeout(timer);
       for (const ev of ACTIVITY_EVENTS) window.removeEventListener(ev, bump);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', lockIfIdle);
+      window.removeEventListener('pageshow', lockIfIdle);
     };
   }, [status, keepUnlocked, lock]);
 
@@ -180,36 +204,52 @@ export function VaultProvider({ client, userId, deviceUnlock, children }: VaultP
     return { client, userId };
   }, [client, userId]);
 
+  /** Throws vault_conflict (after locking `vault`) when the user or record changed meanwhile. */
+  const assertCurrent = React.useCallback((gen: number, vault?: UnlockedVault) => {
+    if (gen !== genRef.current) {
+      vault?.lock();
+      throw new SettingsError('vault_conflict');
+    }
+  }, []);
+
   const unlock = React.useCallback(
     async (passphrase: string, keep: boolean) => {
       const { userId: uid } = requireUser();
+      const gen = genRef.current;
       const record = recordRef.current;
       if (!record) throw new SettingsError('vault_missing');
-      let vault: UnlockedVault;
+      busyRef.current++;
       try {
-        vault = await unlockVault(uid, record, passphrase);
-      } catch (e) {
-        throw toSettingsError(e, 'crypto_failed');
-      }
-      if (recordRef.current !== record) {
-        vault.lock();
-        throw new SettingsError('vault_conflict');
-      }
-      const device = deviceRef.current;
-      if (device && !deviceEnrolled) {
-        // Enrol the fingerprint unlock after the first passphrase unlock.
-        // A failure here is not an unlock failure: the passphrase still works.
+        let vault: UnlockedVault;
         try {
-          const blob = await enrollExtraWrap(uid, record, passphrase, device.extra);
-          await device.saveBlob(uid, blob);
-          setDeviceEnrolled(true);
-        } catch {
-          /* fall back to passphrase-only on this device */
+          vault = await unlockVault(uid, record, passphrase);
+        } catch (e) {
+          throw toSettingsError(e, 'crypto_failed');
         }
+        assertCurrent(gen, vault);
+        if (recordRef.current !== record) {
+          vault.lock();
+          throw new SettingsError('vault_conflict');
+        }
+        const device = deviceRef.current;
+        if (device && !deviceEnrolled) {
+          // Enrol the fingerprint unlock after the first passphrase unlock.
+          // A failure here is not an unlock failure: the passphrase still works.
+          try {
+            const blob = await enrollExtraWrap(uid, record, passphrase, device.extra);
+            await device.saveBlob(uid, blob);
+            setDeviceEnrolled(true);
+          } catch {
+            /* fall back to passphrase-only on this device */
+          }
+        }
+        assertCurrent(gen, vault);
+        acceptVault(vault, keep);
+      } finally {
+        busyRef.current--;
       }
-      acceptVault(vault, keep);
     },
-    [requireUser, acceptVault, deviceEnrolled],
+    [requireUser, acceptVault, assertCurrent, deviceEnrolled],
   );
 
   const unlockWithDevice = React.useCallback(
@@ -219,18 +259,29 @@ export function VaultProvider({ client, userId, deviceUnlock, children }: VaultP
       const device = deviceRef.current;
       if (!record) throw new SettingsError('vault_missing');
       if (!device) throw new SettingsError('device_failed');
+      const gen = genRef.current;
+      busyRef.current++;
+      let vault: UnlockedVault;
       try {
         const blob = await device.loadBlob(uid);
         if (!blob) throw new SettingsError('device_failed');
-        const vault = await unlockWithExtraWrap(uid, record, blob, device.extra);
-        acceptVault(vault, keep);
+        vault = await unlockWithExtraWrap(uid, record, blob, device.extra);
       } catch {
         // A stale blob (after a vault reset) or a declined fingerprint ends
-        // here; the passphrase still works.
+        // here; the passphrase still works, and the next passphrase unlock
+        // enrols a fresh blob in place of the stale one.
+        busyRef.current--;
+        if (gen === genRef.current) setDeviceEnrolled(false);
         throw new SettingsError('device_failed');
       }
+      try {
+        assertCurrent(gen, vault);
+        acceptVault(vault, keep);
+      } finally {
+        busyRef.current--;
+      }
     },
-    [requireUser, acceptVault],
+    [requireUser, acceptVault, assertCurrent],
   );
 
   const setup = React.useCallback(
@@ -239,29 +290,40 @@ export function VaultProvider({ client, userId, deviceUnlock, children }: VaultP
       const problem = checkNewPassphrase(passphrase, confirm, loginPassword);
       if (problem) throw new SettingsError(problem);
       if (recordRef.current) throw new SettingsError('vault_conflict');
-      let created: Awaited<ReturnType<typeof createVault>>;
+      const gen = genRef.current;
+      busyRef.current++;
       try {
-        created = await createVault(uid, passphrase);
-      } catch (e) {
-        throw toSettingsError(e, 'crypto_failed');
+        let created: Awaited<ReturnType<typeof createVault>>;
+        try {
+          created = await createVault(uid, passphrase);
+        } catch (e) {
+          throw toSettingsError(e, 'crypto_failed');
+        }
+        // A different user must never save this user's key under their session.
+        assertCurrent(gen, created.vault);
+        try {
+          const saved = await saveVaultKey(c, {
+            iterations: created.record.iterations,
+            salt: created.record.salt,
+            wrappedDek: created.record.wrappedDek,
+            wrapIv: created.record.wrapIv,
+          });
+          recordRef.current = toRecord(uid, saved);
+        } catch {
+          created.vault.lock();
+          // Another device may have created a vault meanwhile; show what is stored,
+          // and switch an open prompt to unlock if a vault now exists.
+          await runLoad();
+          setPrompt((p) => (p === null ? p : recordRef.current ? 'unlock' : 'setup'));
+          throw new SettingsError('save_failed');
+        }
+        assertCurrent(gen, created.vault);
+        acceptVault(created.vault, keep);
+      } finally {
+        busyRef.current--;
       }
-      try {
-        const saved = await saveVaultKey(c, {
-          iterations: created.record.iterations,
-          salt: created.record.salt,
-          wrappedDek: created.record.wrappedDek,
-          wrapIv: created.record.wrapIv,
-        });
-        recordRef.current = toRecord(uid, saved);
-      } catch {
-        created.vault.lock();
-        // Another device may have created a vault meanwhile; show what is stored.
-        await load();
-        throw new SettingsError('save_failed');
-      }
-      acceptVault(created.vault, keep);
     },
-    [requireUser, acceptVault, load],
+    [requireUser, acceptVault, assertCurrent, runLoad],
   );
 
   const changePassphrase = React.useCallback(
@@ -287,11 +349,11 @@ export function VaultProvider({ client, userId, deviceUnlock, children }: VaultP
         recordRef.current = toRecord(uid, saved);
       } catch (e) {
         const err = toSettingsError(e, 'save_failed');
-        if (err.code === 'vault_conflict') await load();
+        if (err.code === 'vault_conflict') await runLoad();
         throw err;
       }
     },
-    [requireUser, load],
+    [requireUser, runLoad],
   );
 
   const resetVault = React.useCallback(async () => {
@@ -343,6 +405,9 @@ export function VaultProvider({ client, userId, deviceUnlock, children }: VaultP
   }, []);
 
   const closePrompt = React.useCallback(() => {
+    // Escape or a click outside while an unlock runs would cancel waiters that
+    // the unlock is about to satisfy; ignore it until the call settles.
+    if (busyRef.current > 0) return;
     setPrompt(null);
     rejectWaiters('cancelled');
   }, [rejectWaiters]);
@@ -361,7 +426,7 @@ export function VaultProvider({ client, userId, deviceUnlock, children }: VaultP
       setup,
       changePassphrase,
       resetVault,
-      reload: load,
+      reload: runLoad,
       openPrompt,
     }),
     [
@@ -377,7 +442,7 @@ export function VaultProvider({ client, userId, deviceUnlock, children }: VaultP
       setup,
       changePassphrase,
       resetVault,
-      load,
+      runLoad,
       openPrompt,
     ],
   );
