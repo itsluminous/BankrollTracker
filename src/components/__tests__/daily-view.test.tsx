@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import DailyView from '../daily-view';
 import { useToast } from '@/hooks/use-toast';
 
@@ -82,5 +82,34 @@ describe('DailyView', () => {
     render(<DailyView record={mockRecord} onEdit={onEdit} />);
     fireEvent.click(screen.getByText('dailyView.copy'));
     expect(navigator.clipboard.writeText).toHaveBeenCalled();
+  });
+
+  describe('edit dialog and reloads', () => {
+    const openDialog = () => {
+      const pencils = document.querySelectorAll('div[role="button"].shrink-0');
+      fireEvent.click(pencils[0]);
+    };
+
+    it('shows the reloaded account in the open dialog', async () => {
+      const { rerender } = render(<DailyView record={mockRecord} onEdit={onEdit} onAccountUpdate={jest.fn()} onAccountDelete={jest.fn()} />);
+      openDialog();
+      expect(await screen.findByDisplayValue('1000')).toBeInTheDocument();
+      const reloaded = { ...mockRecord, accounts: [{ ...mockRecord.accounts[0], balance: 1234.56 }, mockRecord.accounts[1]] };
+      rerender(<DailyView record={reloaded} onEdit={onEdit} onAccountUpdate={jest.fn()} onAccountDelete={jest.fn()} />);
+      expect(await screen.findByDisplayValue('1234.56')).toBeInTheDocument();
+    });
+
+    it('closes the dialog when its account is no longer on the day', async () => {
+      const { rerender } = render(<DailyView record={mockRecord} onEdit={onEdit} onAccountUpdate={jest.fn()} onAccountDelete={jest.fn()} />);
+      openDialog();
+      expect(await screen.findByDisplayValue('1000')).toBeInTheDocument();
+      const without = { ...mockRecord, accounts: [mockRecord.accounts[1]] };
+      rerender(<DailyView record={without} onEdit={onEdit} onAccountUpdate={jest.fn()} onAccountDelete={jest.fn()} />);
+      await waitFor(() => expect(screen.queryByDisplayValue('1000')).not.toBeInTheDocument());
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      // The dialog was closed, not just hidden: the row coming back does not reopen it.
+      rerender(<DailyView record={mockRecord} onEdit={onEdit} onAccountUpdate={jest.fn()} onAccountDelete={jest.fn()} />);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
   });
 });

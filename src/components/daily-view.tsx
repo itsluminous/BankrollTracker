@@ -5,6 +5,7 @@ import { format, parseISO, isBefore } from "date-fns"
 import { Copy, Banknote, PiggyBank, CalendarClock, Pencil } from "lucide-react"
 
 import type { DailyRecord, Account } from "@/lib/types"
+import type { SaveResult } from "@/hooks/use-bank-data"
 import { formatCurrency, cn } from "@/lib/utils"
 import { useToast } from "@/hooks/use-toast"
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -24,8 +25,8 @@ import { useTranslation } from "react-i18next"
 interface DailyViewProps {
   record: DailyRecord;
   onEdit: () => void;
-  onAccountUpdate?: (accountId: string, updatedAccount: Account) => void;
-  onAccountDelete?: (accountId: string) => void;
+  onAccountUpdate?: (accountId: string, updatedAccount: Account) => Promise<SaveResult | void> | SaveResult | void;
+  onAccountDelete?: (accountId: string) => Promise<SaveResult | void> | SaveResult | void;
 }
 
 export default function DailyView({ record, onEdit, onAccountUpdate, onAccountDelete }: DailyViewProps) {
@@ -40,17 +41,22 @@ export default function DailyView({ record, onEdit, onAccountUpdate, onAccountDe
     setDialogOpen(true);
   };
 
-  const handleAccountSave = (updatedAccount: Account) => {
-    if (onAccountUpdate) {
-      onAccountUpdate(updatedAccount.id, updatedAccount);
-    }
-  };
+  // The stored row as last loaded, so a reload after a save shows in the open dialog.
+  const editingStored = editingAccount ? record.accounts.find((a) => a.id === editingAccount.id) : undefined;
 
-  const handleAccountDelete = (accountId: string) => {
-    if (onAccountDelete) {
-      onAccountDelete(accountId);
+  // If the row left the day (removed here, or on another device), close the
+  // dialog rather than show a row that is no longer stored, which a save
+  // would recreate.
+  React.useEffect(() => {
+    if (dialogOpen && editingAccount && !editingStored) {
+      setDialogOpen(false);
+      setEditingAccount(null);
     }
-  };
+  }, [dialogOpen, editingAccount, editingStored]);
+
+  const handleAccountSave = (updatedAccount: Account) => onAccountUpdate?.(updatedAccount.id, updatedAccount);
+
+  const handleAccountDelete = (accountId: string) => onAccountDelete?.(accountId);
 
   const totalBalance = record.accounts.reduce((acc, curr) => acc + curr.balance, 0);
   const totalFdBalance = record.accounts.reduce((acc, curr) => acc + curr.fds.reduce((fdAcc, fd) => fdAcc + fd.principal, 0), 0);
@@ -198,9 +204,9 @@ export default function DailyView({ record, onEdit, onAccountUpdate, onAccountDe
         })}
       </Accordion>
 
-      {editingAccount && (
+      {editingAccount && editingStored && (
         <AccountEditDialog
-          account={editingAccount}
+          account={editingStored}
           selectedDate={parseISO(record.date)}
           open={dialogOpen}
           onOpenChange={setDialogOpen}

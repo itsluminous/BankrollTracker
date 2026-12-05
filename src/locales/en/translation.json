@@ -59,7 +59,27 @@
     "editAccount": "Edit Account",
     "bankName": "Bank Name",
     "accountDeleted": "Account Deleted",
-    "accountDeletedDesc": "The account has been removed from this record."
+    "accountDeletedDesc": "The account has been removed from this record.",
+    "amountFormat": "Enter rupees with at most two decimals, for example 1234.56",
+    "amountTooLarge": "This amount is too large",
+    "saving": "Saving…",
+    "saveFailed": "Not saved",
+    "saveError": {
+      "signed_out": "You are signed out. Sign in and save again.",
+      "ambiguous_match": "More than one row on this day matches the same account (bank and number). Remove the extra row, then save again. Nothing was saved.",
+      "linked_elsewhere": "This day's row for that bank and number belongs to a different linked bank account. Nothing was saved.",
+      "name_taken": "Another account on this day already has this bank and account number. Nothing was saved.",
+      "duplicate_account": "The same account (bank and number) is listed twice. Remove one and save again. Nothing was saved.",
+      "day_changed": "The day changed while saving. Save again.",
+      "invalid_amount": "An amount is not valid: use rupees with at most two decimals, not negative. Nothing was saved.",
+      "invalid_input": "Some account details are missing or too long. Nothing was saved.",
+      "removal_failed": "The balances were saved, but an old row could not be removed, so an account may show twice. Remove the extra row.",
+      "answer_lost": "The answer to this change did not arrive, so the day was reloaded as it is stored. Check it, then try again if needed.",
+      "reload_failed": "This change may have been saved, but the day could not be reloaded. Reload the page before trying again.",
+      "saved_not_reloaded": "The change was made, but the day could not be reloaded. Reload the page before making more changes.",
+      "unknown": "The day could not be saved. Try again."
+    },
+    "amountRequired": "Enter an amount"
   },
   "dailyView": {
     "totalBalance": "Total Balance",

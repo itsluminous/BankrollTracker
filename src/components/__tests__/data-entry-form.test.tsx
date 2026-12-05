@@ -170,4 +170,101 @@ describe('DataEntryForm', () => {
         expect(screen.getAllByLabelText('dataEntry.maturityDate').length).toBe(1);
     })
   });
+
+  describe('amounts with paise and refused saves', () => {
+    const renderForm = (save = onSave) =>
+      render(<DataEntryForm initialData={initialData} onSave={save} selectedDate={selectedDate} onCancel={onCancel} />);
+
+    it('passes a balance typed with paise on exactly', async () => {
+      renderForm();
+      await waitFor(() => expect(screen.getByText('dataEntry.addAccount')).toBeInTheDocument());
+      fireEvent.change(screen.getByLabelText('dataEntry.accountBalance'), { target: { value: '1234.56' } });
+      fireEvent.click(screen.getByText('dataEntry.saveData'));
+      await waitFor(() => expect(onSave).toHaveBeenCalled());
+      expect(onSave.mock.calls[0][0].accounts[0].balance).toBe(1234.56);
+    });
+
+    it.each([['12.345'], ['-5'], ['']])('refuses %p with a message and does not save', async (typed) => {
+      renderForm();
+      await waitFor(() => expect(screen.getByText('dataEntry.addAccount')).toBeInTheDocument());
+      fireEvent.change(screen.getByLabelText('dataEntry.accountBalance'), { target: { value: typed } });
+      fireEvent.click(screen.getByText('dataEntry.saveData'));
+      await waitFor(() =>
+        expect(screen.getByText(typed === '-5' ? 'dataEntry.balanceMin' : typed === '' ? 'dataEntry.amountRequired' : 'dataEntry.amountFormat')).toBeInTheDocument(),
+      );
+      expect(onSave).not.toHaveBeenCalled();
+    });
+
+    it('lets an overdrawn balance that was already stored be saved untouched', async () => {
+      const overdrawn = { ...initialData, accounts: [{ ...initialData.accounts[0], balance: -500.25 }] };
+      render(<DataEntryForm initialData={overdrawn} onSave={onSave} selectedDate={selectedDate} onCancel={onCancel} />);
+      await waitFor(() => expect(screen.getByText('dataEntry.addAccount')).toBeInTheDocument());
+      fireEvent.click(screen.getByText('dataEntry.saveData'));
+      await waitFor(() => expect(onSave).toHaveBeenCalled());
+      expect(onSave.mock.calls[0][0].accounts[0].balance).toBe(-500.25);
+    });
+
+    it('lets a new day filled from the previous day keep that day\u2019s overdraft', async () => {
+      const previous = { ...initialData, date: '2024-07-27', accounts: [{ ...initialData.accounts[0], balance: -500.25 }] };
+      render(<DataEntryForm initialData={null} onSave={onSave} selectedDate={selectedDate} getLatestRecord={async () => previous} />);
+      await waitFor(() => expect(screen.getByDisplayValue('-500.25')).toBeInTheDocument());
+      fireEvent.click(screen.getByText('dataEntry.saveData'));
+      await waitFor(() => expect(onSave).toHaveBeenCalled());
+      expect(onSave.mock.calls[0][0].accounts[0].balance).toBe(-500.25);
+    });
+
+    it('refuses a negative typed into an account that had no stored overdraft', async () => {
+      const day = { ...initialData, accounts: [
+        { ...initialData.accounts[0], balance: -500.25 },
+        { ...initialData.accounts[0], id: '2', accountNumber: '987', balance: 10 },
+      ] };
+      render(<DataEntryForm initialData={day} onSave={onSave} selectedDate={selectedDate} onCancel={onCancel} />);
+      await waitFor(() => expect(screen.getByText('dataEntry.addAccount')).toBeInTheDocument());
+      fireEvent.change(screen.getAllByLabelText('dataEntry.accountBalance')[1], { target: { value: '-500.25' } });
+      fireEvent.click(screen.getByText('dataEntry.saveData'));
+      await waitFor(() => expect(screen.getByText('dataEntry.balanceMin')).toBeInTheDocument());
+      expect(onSave).not.toHaveBeenCalled();
+    });
+
+    it('keeps the form and what was typed when the save is refused, and says why', async () => {
+      const refused = jest.fn().mockResolvedValue({
+        ok: false,
+        reason: 'ambiguous_match',
+        message: 'More than one row on this day matches the same account (bank and number).',
+      });
+      renderForm(refused);
+      await waitFor(() => expect(screen.getByText('dataEntry.addAccount')).toBeInTheDocument());
+      fireEvent.change(screen.getByLabelText('dataEntry.accountBalance'), { target: { value: '99.99' } });
+      fireEvent.click(screen.getByText('dataEntry.saveData'));
+      const alert = await screen.findByTestId('save-error');
+      expect(alert).toHaveTextContent('More than one row on this day matches the same account');
+      expect(screen.getByDisplayValue('99.99')).toBeInTheDocument();
+      expect(screen.getByText('dataEntry.saveData').closest('button')).not.toBeDisabled();
+    });
+
+    it('shows the reloaded day and keeps the message after a lost answer', async () => {
+      const lost = jest.fn().mockResolvedValue({ ok: false, reason: 'answer_lost', message: "The save's answer did not arrive, so the day was reloaded as it is stored." });
+      const { rerender } = render(<DataEntryForm initialData={initialData} onSave={lost} selectedDate={selectedDate} onCancel={onCancel} />);
+      await waitFor(() => expect(screen.getByText('dataEntry.addAccount')).toBeInTheDocument());
+      fireEvent.change(screen.getByLabelText('dataEntry.accountBalance'), { target: { value: '99.99' } });
+      fireEvent.click(screen.getByText('dataEntry.saveData'));
+      await screen.findByTestId('save-error');
+      const reloaded = { ...initialData, accounts: [{ ...initialData.accounts[0], balance: 1234.56 }] };
+      rerender(<DataEntryForm initialData={reloaded} onSave={lost} selectedDate={selectedDate} onCancel={onCancel} />);
+      await waitFor(() => expect(screen.getByDisplayValue('1234.56')).toBeInTheDocument());
+      expect(screen.getByTestId('save-error')).toHaveTextContent('reloaded as it is stored');
+    });
+
+    it('shows the saving state while the save runs', async () => {
+      let finish: (v: unknown) => void = () => undefined;
+      const slow = jest.fn(() => new Promise((r) => { finish = r; }));
+      renderForm(slow as never);
+      await waitFor(() => expect(screen.getByText('dataEntry.addAccount')).toBeInTheDocument());
+      fireEvent.click(screen.getByText('dataEntry.saveData'));
+      await waitFor(() => expect(screen.getByText('dataEntry.saving').closest('button')).toBeDisabled());
+      finish({ ok: true });
+      await waitFor(() => expect(screen.getByText('dataEntry.saveData')).toBeInTheDocument());
+      expect(screen.queryByTestId('save-error')).not.toBeInTheDocument();
+    });
+  });
 });

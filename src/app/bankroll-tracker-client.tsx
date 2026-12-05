@@ -31,7 +31,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import TrendGraph from "@/components/trend-graph";
 import DailyView from "@/components/daily-view";
 import DataEntryForm from "@/components/data-entry-form";
-import type { DailyRecord } from "@/lib/types";
+import type { Account, DailyRecord } from "@/lib/types";
 import { useTranslation } from "react-i18next";
 import { RefreshButton } from "@/components/refresh/refresh-button";
 import { productionRefreshDeps } from "@/lib/refresh-ui/production-deps";
@@ -55,7 +55,7 @@ export default function BankrollTrackerClient() {
   const searchParams = useSearchParams();
   const isMobile = useIsMobile();
 
-  const { data, loading, dbUnavailable, saveData, getLatestDateWithData } = useBankData();
+  const { data, loading, dbUnavailable, saveData, saveAccount, deleteAccount, getLatestDateWithData } = useBankData();
   // If loading hangs (e.g., paused Supabase project), detect it and show a note
   const watchdogUnavailable = useSupabaseWatchdog(loading);
   const { toast } = useToast();
@@ -140,27 +140,23 @@ export default function BankrollTrackerClient() {
     }
   };
 
-  const handleSave = (newRecord: Omit<DailyRecord, "date">) => {
-    if (date) {
-      saveData(date, newRecord);
-      setIsEditing(false);
-    }
+  // A refused save leaves the form open with its message and what was typed.
+  const handleSave = async (newRecord: Omit<DailyRecord, "date">) => {
+    if (!date) return;
+    const result = await saveData(date, newRecord);
+    if (result.ok) setIsEditing(false);
+    return result;
   };
 
-  const handleAccountUpdate = (accountId: string, updatedAccount: any) => {
-    if (date && record) {
-      const updatedAccounts = record.accounts.map(acc => 
-        acc.id === accountId ? updatedAccount : acc
-      );
-      saveData(date, { accounts: updatedAccounts });
-    }
+  // The dialog saves only its own account, so the day's other rows are not rewritten.
+  const handleAccountUpdate = async (accountId: string, updatedAccount: Account) => {
+    if (!date || !record) return;
+    return saveAccount(date, { ...updatedAccount, id: accountId });
   };
 
-  const handleAccountDelete = (accountId: string) => {
-    if (date && record) {
-      const updatedAccounts = record.accounts.filter(acc => acc.id !== accountId);
-      saveData(date, { accounts: updatedAccounts });
-    }
+  const handleAccountDelete = async (accountId: string) => {
+    if (!date || !record) return;
+    return deleteAccount(date, accountId);
   };
 
   if (dbUnavailable || watchdogUnavailable) {

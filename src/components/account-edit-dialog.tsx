@@ -43,19 +43,23 @@ import {
 } from "./ui/tooltip"
 import { DatePicker } from "./ui/date-picker"
 import { useTranslation } from "react-i18next"
+import { balancesById, keepStoredNegativeOnly, rupeeAmount } from "./amount-schema"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import type { SaveResult } from "@/hooks/use-bank-data"
 
 interface AccountEditDialogProps {
   account: Account
   selectedDate: Date
   open: boolean
   onOpenChange: (open: boolean) => void
-  onSave: (account: Account) => void
-  onDelete: (accountId: string) => void
+  /** Each resolves with the save's outcome; a refused one keeps the dialog open with its message. */
+  onSave: (account: Account) => Promise<SaveResult | void> | SaveResult | void
+  onDelete: (accountId: string) => Promise<SaveResult | void> | SaveResult | void
 }
 
 const fdSchema = (t: any) => z.object({
   id: z.string(),
-  principal: z.coerce.number().min(0, t('dataEntry.principalMin')),
+  principal: rupeeAmount(t, 'dataEntry.principalMin'),
   maturityDate: z.string().refine((val) => {
     try {
       const date = parse(val, "yyyy-MM-dd", new Date());
@@ -68,49 +72,84 @@ const fdSchema = (t: any) => z.object({
   }),
 });
 
-const accountSchema = (t: any) => z.object({
+const accountSchema = (t: any, storedById: ReadonlyMap<string, number> = new Map()) => z.object({
   id: z.string(),
   holderName: z.string().min(1, t('dataEntry.holderNameRequired')),
   bankName: z.string().min(1, t('dataEntry.bankNameRequired')),
   accountNumber: z.string().min(1, t('dataEntry.accountNumberRequired')),
-  balance: z.coerce.number().min(0, t('dataEntry.balanceMin')),
+  balance: rupeeAmount(t, 'dataEntry.balanceMin', { allowNegative: true }),
   fds: z.array(fdSchema(t)),
-});
+}).superRefine(keepStoredNegativeOnly(t, storedById));
 
 export function AccountEditDialog({ account, selectedDate, open, onOpenChange, onSave, onDelete }: AccountEditDialogProps) {
   const { t } = useTranslation()
   const { toast } = useToast()
 
-  const handleDelete = () => {
-    onDelete(account.id)
-    toast({
-      title: t('dataEntry.accountDeleted'),
-      description: t('dataEntry.accountDeletedDesc'),
-      className: "bg-accent text-accent-foreground",
-    })
-    onOpenChange(false)
+  const [saving, setSaving] = React.useState(false)
+  const [saveError, setSaveError] = React.useState<string | null>(null)
+  // Bumped after a lost answer, so the form shows the stored row even when
+  // the reload found it unchanged (the message says the day was reloaded).
+  const [resetToken, setResetToken] = React.useState(0)
+
+  const failedWith = (result: SaveResult | void): boolean => {
+    if (result && !result.ok) {
+      setSaveError(t(`dataEntry.saveError.${result.reason}`, { defaultValue: result.message }))
+      if (result.reason === 'answer_lost') setResetToken((n) => n + 1)
+      return true
+    }
+    return false
+  }
+
+  const handleDelete = async () => {
+    setSaving(true)
+    setSaveError(null)
+    try {
+      if (failedWith(await onDelete(account.id))) return
+      toast({
+        title: t('dataEntry.accountDeleted'),
+        description: t('dataEntry.accountDeletedDesc'),
+        className: "bg-accent text-accent-foreground",
+      })
+      onOpenChange(false)
+    } finally {
+      setSaving(false)
+    }
   }
 
   const form = useForm<z.infer<ReturnType<typeof accountSchema>>>({
-    resolver: zodResolver(accountSchema(t)),
+    resolver: zodResolver(accountSchema(t, balancesById([account]))),
     mode: "onBlur",
     defaultValues: JSON.parse(JSON.stringify(account)),
   })
 
+  // Reset when the dialog opens or the stored row's content changes (a reload
+  // after a save), not merely because a reload built a new, equal object.
+  const accountKey = JSON.stringify(account)
   React.useEffect(() => {
     if (open) {
-      form.reset(JSON.parse(JSON.stringify(account)))
+      form.reset(JSON.parse(accountKey))
     }
-  }, [account, open, form])
+  }, [accountKey, open, form, resetToken])
 
-  const onSubmit = (values: z.infer<ReturnType<typeof accountSchema>>) => {
-    onSave(values)
-    toast({
-      title: t('dataEntry.dataSaved'),
-      description: t('dataEntry.dataSavedDesc', { date: format(selectedDate, "PPP") }),
-      className: "bg-accent text-accent-foreground",
-    })
-    onOpenChange(false)
+  // A new opening starts without the last message; a reload while open keeps it.
+  React.useEffect(() => {
+    if (open) setSaveError(null)
+  }, [open])
+
+  const onSubmit = async (values: z.infer<ReturnType<typeof accountSchema>>) => {
+    setSaving(true)
+    setSaveError(null)
+    try {
+      if (failedWith(await onSave(values))) return
+      toast({
+        title: t('dataEntry.dataSaved'),
+        description: t('dataEntry.dataSavedDesc', { date: format(selectedDate, "PPP") }),
+        className: "bg-accent text-accent-foreground",
+      })
+      onOpenChange(false)
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -124,6 +163,8 @@ export function AccountEditDialog({ account, selectedDate, open, onOpenChange, o
               variant="ghost"
               size="icon"
               onClick={handleDelete}
+              disabled={saving}
+              data-testid="delete-account"
               className="text-destructive hover:text-destructive hover:bg-destructive/10"
             >
               <Trash2 className="h-4 w-4" />
@@ -193,7 +234,7 @@ export function AccountEditDialog({ account, selectedDate, open, onOpenChange, o
                   <FormItem>
                     <FormLabel>{t('dataEntry.accountBalance')}</FormLabel>
                     <FormControl>
-                      <Input type="number" placeholder="0.00" {...field} />
+                      <Input type="number" step="any" inputMode="decimal" placeholder="0.00" {...field} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -205,12 +246,20 @@ export function AccountEditDialog({ account, selectedDate, open, onOpenChange, o
               <FDFormArray form={form} control={form.control} selectedDate={selectedDate} />
             </div>
 
+            {saveError && (
+              <Alert variant="destructive" data-testid="save-error">
+                <AlertTriangle className="h-4 w-4" />
+                <AlertTitle>{t('dataEntry.saveFailed')}</AlertTitle>
+                <AlertDescription>{saveError}</AlertDescription>
+              </Alert>
+            )}
+
             <div className="flex justify-end gap-2 pt-4">
               <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
                 {t('dataEntry.cancel')}
               </Button>
-              <Button type="submit">
-                <Save className="mr-2 h-4 w-4" /> {t('dataEntry.saveData')}
+              <Button type="submit" disabled={saving}>
+                <Save className="mr-2 h-4 w-4" /> {saving ? t('dataEntry.saving') : t('dataEntry.saveData')}
               </Button>
             </div>
           </form>
@@ -256,7 +305,7 @@ function FDFormArray({ form, control, selectedDate }: { form: any; control: any;
                   <FormItem className="flex-grow">
                     <FormLabel>{t('dataEntry.principal')}</FormLabel>
                     <FormControl>
-                      <Input type="number" placeholder={t('dataEntry.principalAmount')} {...field} />
+                      <Input type="number" step="any" inputMode="decimal" placeholder={t('dataEntry.principalAmount')} {...field} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>

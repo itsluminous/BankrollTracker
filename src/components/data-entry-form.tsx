@@ -43,18 +43,24 @@ import {
 } from "./ui/tooltip"
 import { DatePicker } from "./ui/date-picker";
 import { useTranslation } from "react-i18next"
+import { balancesById, keepStoredNegativeOnly, rupeeAmount } from "./amount-schema"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import type { SaveResult } from "@/hooks/use-bank-data"
 import { useBankData } from "@/hooks/use-bank-data";
 
 interface DataEntryFormProps {
   initialData: DailyRecord | null;
-  onSave: (data: Omit<DailyRecord, "date">) => void;
+  /** Resolves with the save's outcome; a refused save keeps the form open with its message. */
+  onSave: (data: Omit<DailyRecord, "date">) => Promise<SaveResult | void> | SaveResult | void;
   selectedDate: Date;
   onCancel?: () => void;
+  /** The previous day's record, to fill a new day. Defaults to useBankData's; the dev preview passes its own. */
+  getLatestRecord?: (beforeDate: Date | undefined) => Promise<DailyRecord | null>;
 }
 
 const fdSchema = (t: any) => z.object({
   id: z.string(),
-  principal: z.coerce.number().min(0, t('dataEntry.principalMin')),
+  principal: rupeeAmount(t, 'dataEntry.principalMin'),
   maturityDate: z.string().refine((val) => {
     try {
       const date = parse(val, "yyyy-MM-dd", new Date());
@@ -67,24 +73,34 @@ const fdSchema = (t: any) => z.object({
   }),
 });
 
-const accountSchema = (t: any) => z.object({
+const accountSchema = (t: any, storedById: ReadonlyMap<string, number>) => z.object({
   id: z.string(),
   holderName: z.string().min(1, t('dataEntry.holderNameRequired')),
   bankName: z.string().min(1, t('dataEntry.bankNameRequired')),
   accountNumber: z.string().min(1, t('dataEntry.accountNumberRequired')),
-  balance: z.coerce.number().min(0, t('dataEntry.balanceMin')),
+  balance: rupeeAmount(t, 'dataEntry.balanceMin', { allowNegative: true }),
   fds: z.array(fdSchema(t)),
+}).superRefine(keepStoredNegativeOnly(t, storedById));
+
+const formSchema = (t: any, storedById: ReadonlyMap<string, number> = new Map()) => z.object({
+  accounts: z.array(accountSchema(t, storedById)),
 });
 
-const formSchema = (t: any) => z.object({
-  accounts: z.array(accountSchema(t)),
-});
 
+export default function DataEntryForm(props: DataEntryFormProps) {
+    return props.getLatestRecord
+        ? <DataEntryFormView {...props} getLatestRecord={props.getLatestRecord} />
+        : <DataEntryFormWithBankData {...props} />;
+}
 
-export default function DataEntryForm({ initialData, onSave, selectedDate, onCancel }: DataEntryFormProps) {
+function DataEntryFormWithBankData(props: DataEntryFormProps) {
+    const { getLatestRecord } = useBankData();
+    return <DataEntryFormView {...props} getLatestRecord={getLatestRecord} />;
+}
+
+function DataEntryFormView({ initialData, onSave, selectedDate, onCancel, getLatestRecord }: DataEntryFormProps & Required<Pick<DataEntryFormProps, 'getLatestRecord'>>) {
     const { t } = useTranslation();
     const { toast } = useToast();
-    const { getLatestRecord } = useBankData();
     const [prefillLoading, setPrefillLoading] = React.useState(true);
     const [latestRecord, setLatestRecord] = React.useState<DailyRecord | null>(null);
 
@@ -102,8 +118,11 @@ export default function DataEntryForm({ initialData, onSave, selectedDate, onCan
         fetchPrefillData();
     }, [selectedDate, initialData, getLatestRecord]);
 
+    const [saving, setSaving] = React.useState(false);
+    const [saveError, setSaveError] = React.useState<string | null>(null);
+
     const form = useForm<z.infer<ReturnType<typeof formSchema>>>({
-        resolver: zodResolver(formSchema(t)),
+        resolver: zodResolver(formSchema(t, balancesById((initialData ?? latestRecord)?.accounts))),
         mode: "onBlur",
         defaultValues: {
             accounts: initialData?.accounts 
@@ -130,13 +149,23 @@ export default function DataEntryForm({ initialData, onSave, selectedDate, onCan
         name: "accounts",
     });
 
-    const onSubmit = (values: z.infer<ReturnType<typeof formSchema>>) => {
-        onSave(values);
-        toast({
-            title: t('dataEntry.dataSaved'),
-            description: t('dataEntry.dataSavedDesc', { date: format(selectedDate, "PPP") }),
-            className: "bg-accent text-accent-foreground",
-        });
+    const onSubmit = async (values: z.infer<ReturnType<typeof formSchema>>) => {
+        setSaving(true);
+        setSaveError(null);
+        try {
+            const result = await onSave(values);
+            if (result && !result.ok) {
+                setSaveError(t(`dataEntry.saveError.${result.reason}`, { defaultValue: result.message }));
+                return;
+            }
+            toast({
+                title: t('dataEntry.dataSaved'),
+                description: t('dataEntry.dataSavedDesc', { date: format(selectedDate, "PPP") }),
+                className: "bg-accent text-accent-foreground",
+            });
+        } finally {
+            setSaving(false);
+        }
     };
 
   if (prefillLoading) {
@@ -212,7 +241,7 @@ export default function DataEntryForm({ initialData, onSave, selectedDate, onCan
                       <FormItem>
                         <FormLabel htmlFor={`accounts.${accountIndex}.balance`}>{t('dataEntry.accountBalance')}</FormLabel>
                         <FormControl>
-                          <Input type="number" placeholder="0.00" {...field} id={`accounts.${accountIndex}.balance`} />
+                          <Input type="number" step="any" inputMode="decimal" placeholder="0.00" {...field} id={`accounts.${accountIndex}.balance`} />
                         </FormControl>
                         <FormMessage />
                       </FormItem>
@@ -226,6 +255,14 @@ export default function DataEntryForm({ initialData, onSave, selectedDate, onCan
           ))}
         </div>
         
+        {saveError && (
+          <Alert variant="destructive" data-testid="save-error">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertTitle>{t('dataEntry.saveFailed')}</AlertTitle>
+            <AlertDescription>{saveError}</AlertDescription>
+          </Alert>
+        )}
+
         <div className="flex justify-between items-center">
             <Button type="button" variant="outline" onClick={() => append({ id: `new_${Date.now()}`, holderName: '', bankName: '', accountNumber: '', balance: 0, fds: [] })}>
                 <PlusCircle className="mr-2 h-4 w-4" /> {t('dataEntry.addAccount')}
@@ -236,8 +273,8 @@ export default function DataEntryForm({ initialData, onSave, selectedDate, onCan
                   {t('dataEntry.cancel')}
                 </Button>
               )}
-              <Button type="submit">
-                  <Save className="mr-2 h-4 w-4" /> {t('dataEntry.saveData')}
+              <Button type="submit" disabled={saving}>
+                  <Save className="mr-2 h-4 w-4" /> {saving ? t('dataEntry.saving') : t('dataEntry.saveData')}
               </Button>
             </div>
         </div>
@@ -283,7 +320,7 @@ function FDFormArray({ accountIndex, form, control, selectedDate }: { accountInd
                     <FormItem className="flex-grow">
                       <FormLabel htmlFor={`accounts.${accountIndex}.fds.${fdIndex}.principal`}>{t('dataEntry.principal')}</FormLabel>
                       <FormControl>
-                        <Input type="number" placeholder={t('dataEntry.principalAmount')} {...field} id={`accounts.${accountIndex}.fds.${fdIndex}.principal`} />
+                        <Input type="number" step="any" inputMode="decimal" placeholder={t('dataEntry.principalAmount')} {...field} id={`accounts.${accountIndex}.fds.${fdIndex}.principal`} />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
