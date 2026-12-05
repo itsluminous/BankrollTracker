@@ -518,3 +518,14 @@ describe('PNB review round 5 (code-review.md)', () => {
     expect(matchesBlocker(open.doc)).toBe(true);
   });
 });
+
+describe('PNB review round 6 (code-review.md)', () => {
+  it('W1: a closed native dialog template inside a content form is not the security prompt', () => {
+    const f = fx('desktop/home.html');
+    const p = parsePage(
+      f.url,
+      f.html.replace('<h2>Welcome to Internet Banking</h2>', '<form id="content"><dialog><p>Reset</p><button id="RESET_NOW">Reset</button></dialog></form>'),
+    );
+    expect(pnbAdapter.classify(p).view).toBe('home');
+  });
+});

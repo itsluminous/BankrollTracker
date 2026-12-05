@@ -89,10 +89,11 @@ const SEL = {
 
 /**
  * Sent with every action; the host refuses to act while one matches, and it checks presence
- * only. So they match the prompt only where isSecurityPrompt does: the password-change form, or
- * the reset/change controls inside a dialog that its own markup does not hide. A "Change
- * Password" menu link, a page-wide form around the menu, or a hidden template does not stop
- * every click. A dialog hidden only by an ancestor or by CSS still matches (live-check item).
+ * only. They are a subset of what isSecurityPrompt finds: the password-change form, or the
+ * reset/change controls inside a dialog that its own markup does not hide (a control in a plain
+ * form is left to isSecurityPrompt at the next read). A "Change Password" menu link, a page-wide
+ * form around the menu, or a hidden template does not stop every click. A dialog hidden only by
+ * an ancestor or by CSS still matches (live-check item).
  */
 const NOT_HIDDEN = [
   ':not([hidden])',
@@ -214,7 +215,9 @@ function isSecurityPrompt(doc: Document): boolean {
     const form = el.closest('form');
     return !!form && !form.querySelector(SEL.menuBar);
   };
-  const showing = (el: Element) => isActionable(el) && (!!el.closest(SEL.dialog) || inOwnForm(el));
+  // A control inside a closed native <dialog> is a template, never a prompt.
+  const showing = (el: Element) =>
+    isActionable(el) && !el.closest('dialog:not([open])') && (!!el.closest(SEL.dialog) || inOwnForm(el));
   if (Array.from(doc.querySelectorAll(SEL.securityButton)).some(showing)) return true;
   return visibleDialogs(doc).some((d) => SECURITY_TEXT.test(text(d)));
 }
