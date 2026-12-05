@@ -1,0 +1,100 @@
+/**
+ * The native BankWebView Capacitor plugin (android/app/src/main/java/app/
+ * bankrolltracker/bankwebview). Only CapacitorRefreshHost talks to it.
+ *
+ * Every rejection carries a fixed `code` (see NativeErrorCode) and a message
+ * equal to the code, never a value, URL or page text.
+ */
+import { registerPlugin } from '@capacitor/core';
+
+export type NativeErrorCode =
+  | 'PAGE_CHANGED'
+  | 'OUT_OF_SCOPE'
+  | 'NOT_FOUND'
+  | 'NOT_ACTIONABLE'
+  | 'BAD_SELECTOR'
+  | 'BAD_ARGUMENT'
+  | 'NO_WINDOW'
+  | 'TOO_LARGE'
+  | 'CAPTURE_FAILED'
+  | 'SCRIPT_ERROR'
+  | 'BUSY'
+  | 'CLOSED'
+  | 'SMS_UNAVAILABLE'
+  | 'SMS_DECLINED'
+  | 'SMS_TIMEOUT'
+  | 'SMS_NO_CODE'
+  | 'SMS_CANCELLED';
+
+export interface NativeGuard {
+  origin: string;
+  loadId: string;
+  navSeq: number;
+  blockers: string[];
+}
+
+export interface NativeSnapshot {
+  windowId: string;
+  loadId: string;
+  navSeq: number;
+  url: string;
+  title: string;
+  html: string;
+}
+
+export interface NativeWindow {
+  id: string;
+  url: string;
+  title: string;
+  loadId: string;
+  navSeq: number;
+  focused: boolean;
+}
+
+/** Native facts about the bank view: which layout the bank is likely to serve. */
+export interface ViewInfo {
+  layout: 'mobile' | 'desktop';
+  mobileUserAgent: boolean;
+  /** CSS px of the bank view. */
+  width: number;
+  height: number;
+  orientation: 'portrait' | 'landscape';
+}
+
+/** A rectangle in CSS px of the app's own WebView. */
+export interface BankViewBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface BankWebViewPlugin {
+  /** The adapter's exact https origins. A different set closes every bank window. */
+  setScope(o: { origins: string[] }): Promise<void>;
+  navigate(o: { url: string; guard?: NativeGuard }): Promise<void>;
+  snapshot(): Promise<NativeSnapshot>;
+  fill(o: { selector: string; value: string; guard: NativeGuard }): Promise<void>;
+  click(o: { selector: string; guard: NativeGuard }): Promise<void>;
+  waitIdle(o: { timeoutMs: number }): Promise<{ ok: boolean }>;
+  waitSelector(o: { selector: string; timeoutMs: number }): Promise<{ ok: boolean }>;
+  captureRect(o: { selector: string }): Promise<{ mime: string; base64: string; width: number; height: number }>;
+  windows(): Promise<{ windows: NativeWindow[] }>;
+  focusWindow(o: { windowId: string }): Promise<void>;
+  closeWindow(o: { windowId: string }): Promise<void>;
+  setVisible(o: { visible: boolean }): Promise<void>;
+  setBounds(o: BankViewBounds | { reset: true }): Promise<void>;
+  viewInfo(): Promise<ViewInfo>;
+  close(): Promise<void>;
+  /** Resolves with the code after the person taps Allow on the SMS consent sheet. */
+  startSmsConsent(): Promise<{ code: string }>;
+  cancelSmsConsent(): Promise<void>;
+}
+
+let plugin: BankWebViewPlugin | null = null;
+
+/** The native plugin, registered on first use. */
+export function getBankWebViewPlugin(): BankWebViewPlugin {
+  plugin ??= registerPlugin<BankWebViewPlugin>('BankWebView');
+  return plugin;
+}

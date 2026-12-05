@@ -1,0 +1,181 @@
+/**
+ * A fake of the native BankWebView plugin for tests. It behaves like the
+ * bridge: it rejects with `{ code, message: code }` objects, and it records
+ * every call with its JSON-serialized arguments, so tests can prove what
+ * crossed the bridge (and what did not). Page behaviour comes from the
+ * engine's FakeHost, so engine runs work end to end.
+ */
+import { PageChangedError, type ActGuard } from '../../host';
+import type { FakeHost } from '../../testing/fake-host';
+import type { BankViewBounds, BankWebViewPlugin, NativeGuard, NativeSnapshot, NativeWindow, ViewInfo } from '../bank-webview-plugin';
+
+export interface RecordedCall {
+  method: keyof BankWebViewPlugin;
+  /** JSON of the arguments exactly as the bridge would carry them. */
+  json: string;
+}
+
+export class NativeError extends Error {
+  constructor(readonly code: string) {
+    super(code);
+  }
+}
+
+function fromNative(g: NativeGuard): ActGuard {
+  return { origin: g.origin, loadId: g.loadId, navSeq: g.navSeq, blockers: g.blockers };
+}
+
+function originOf(url: string): string | null {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+export class FakeBankWebViewPlugin implements BankWebViewPlugin {
+  readonly calls: RecordedCall[] = [];
+  scope: string[] = [];
+  visible = false;
+  bounds: BankViewBounds | { reset: true } | null = null;
+  /** What startSmsConsent does next. */
+  sms: { code: string } | { error: string } | 'hang' = { error: 'SMS_UNAVAILABLE' };
+  smsCancelled = 0;
+  /** Force the next call of a method to reject with a code. */
+  failNext: Partial<Record<keyof BankWebViewPlugin, string>> = {};
+  private smsReject: ((e: unknown) => void) | null = null;
+
+  constructor(private readonly host: FakeHost) {}
+
+  private rec(method: keyof BankWebViewPlugin, args?: unknown): void {
+    this.calls.push({ method, json: JSON.stringify(args ?? null) });
+    const code = this.failNext[method];
+    if (code) {
+      delete this.failNext[method];
+      throw new NativeError(code);
+    }
+  }
+
+  private async wrap<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof NativeError) throw e;
+      if (e instanceof PageChangedError) throw new NativeError('PAGE_CHANGED');
+      // Like the native side: only a code crosses back, never the message.
+      throw new NativeError('SCRIPT_ERROR');
+    }
+  }
+
+  private allowed(url: string): boolean {
+    const o = originOf(url);
+    return o !== null && this.scope.includes(o);
+  }
+
+  async setScope(o: { origins: string[] }): Promise<void> {
+    this.rec('setScope', o);
+    this.scope = [...o.origins];
+  }
+
+  async navigate(o: { url: string; guard?: NativeGuard }): Promise<void> {
+    this.rec('navigate', o);
+    if (!this.allowed(o.url)) throw new NativeError('OUT_OF_SCOPE');
+    await this.wrap(() => this.host.navigate(o.url, o.guard ? fromNative(o.guard) : null));
+  }
+
+  async snapshot(): Promise<NativeSnapshot> {
+    this.rec('snapshot');
+    const s = await this.wrap(() => this.host.snapshot());
+    if (!this.allowed(s.url)) return { ...s, html: '<html><head></head><body></body></html>' };
+    return s;
+  }
+
+  async fill(o: { selector: string; value: string; guard: NativeGuard }): Promise<void> {
+    this.rec('fill', o);
+    if (typeof o.value !== 'string') throw new NativeError('BAD_ARGUMENT');
+    await this.wrap(() => this.host.fill(o.selector, o.value, fromNative(o.guard)));
+  }
+
+  async click(o: { selector: string; guard: NativeGuard }): Promise<void> {
+    this.rec('click', o);
+    await this.wrap(() => this.host.click(o.selector, fromNative(o.guard)));
+  }
+
+  async waitIdle(o: { timeoutMs: number }): Promise<{ ok: boolean }> {
+    this.rec('waitIdle', o);
+    return { ok: await this.wrap(() => this.host.waitFor({ kind: 'idle' }, o.timeoutMs)) };
+  }
+
+  async waitSelector(o: { selector: string; timeoutMs: number }): Promise<{ ok: boolean }> {
+    this.rec('waitSelector', o);
+    return { ok: await this.wrap(() => this.host.waitFor({ kind: 'selector', selector: o.selector }, o.timeoutMs)) };
+  }
+
+  async captureRect(o: { selector: string }): Promise<{ mime: string; base64: string; width: number; height: number }> {
+    this.rec('captureRect', o);
+    const img = await this.wrap(() => this.host.captureRect(o.selector));
+    return { mime: img.mime, base64: img.base64, width: img.width ?? 0, height: img.height ?? 0 };
+  }
+
+  async windows(): Promise<{ windows: NativeWindow[] }> {
+    this.rec('windows');
+    return { windows: await this.wrap(() => this.host.windows()) };
+  }
+
+  async focusWindow(o: { windowId: string }): Promise<void> {
+    this.rec('focusWindow', o);
+    await this.wrap(() => this.host.focusWindow(o.windowId)).catch(() => {
+      throw new NativeError('NO_WINDOW');
+    });
+  }
+
+  async closeWindow(o: { windowId: string }): Promise<void> {
+    this.rec('closeWindow', o);
+  }
+
+  async setVisible(o: { visible: boolean }): Promise<void> {
+    this.rec('setVisible', o);
+    this.visible = o.visible;
+    await this.host.setVisible(o.visible);
+  }
+
+  async setBounds(o: BankViewBounds | { reset: true }): Promise<void> {
+    this.rec('setBounds', o);
+    this.bounds = o;
+  }
+
+  async viewInfo(): Promise<ViewInfo> {
+    this.rec('viewInfo');
+    return { layout: 'mobile', mobileUserAgent: true, width: 411, height: 640, orientation: 'portrait' };
+  }
+
+  async close(): Promise<void> {
+    this.rec('close');
+    this.scope = [];
+  }
+
+  startSmsConsent(): Promise<{ code: string }> {
+    this.rec('startSmsConsent');
+    const next = this.sms;
+    if (next === 'hang') {
+      return new Promise((_, reject) => {
+        this.smsReject = reject;
+      });
+    }
+    if ('error' in next) return Promise.reject(new NativeError(next.error));
+    return Promise.resolve({ code: next.code });
+  }
+
+  async cancelSmsConsent(): Promise<void> {
+    this.rec('cancelSmsConsent');
+    this.smsCancelled++;
+    this.smsReject?.(new NativeError('SMS_CANCELLED'));
+    this.smsReject = null;
+  }
+
+  /** Every recorded call except fill, as one string. */
+  nonFillJson(): string {
+    return this.calls.filter((c) => c.method !== 'fill').map((c) => c.json).join('\n');
+  }
+}
