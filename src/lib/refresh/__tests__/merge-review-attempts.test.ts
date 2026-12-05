@@ -5,7 +5,7 @@
  * Synthetic pages, fake host, in-memory Supabase stand-in; no network.
  */
 import { hdfcAdapter } from '../adapters/hdfc';
-import { clearLoginBlock } from '../attempts';
+import { clearLoginBlock, loginBlocks } from '../attempts';
 import { FakeClock } from '../clock';
 import { capAfterSecurityPrompt, COOL_OFF_MS } from '../policy';
 import { adapterRig } from '../testing/adapter-rig';
@@ -263,6 +263,27 @@ describe('a clear past another phone\'s cut-off login (review round 8)', () => {
     const onA = await again.run({ recordDate: '2026-12-05', mode: 'full' });
     expect(onA.steps[0]).toMatchObject({ status: 'skipped', errorCode: 'login_blocked' });
     expect(again.host.log.filter((x) => x.op === 'fill')).toEqual([]);
+  });
+});
+
+describe('a clear past a cut-off login left waiting for the person (review round 10)', () => {
+  it('a step left needs_user by a run cut off long ago does not keep the block after a clear', async () => {
+    const runs = new MemoryRefreshStore();
+    const clock = new FakeClock();
+    const login = hdfcLogin('hdfc-1', { loginMode: 'autofill' });
+    const aStore = new DeviceStore(runs);
+    const a = adapterRig({ adapter: hdfcAdapter, host: (c) => hdfcHost(c, { password: 'WRONG-PASS' }, [login.id]), logins: [login], store: aStore as unknown as MemoryRefreshStore, clock });
+    hdfcPerson(a.clock, a.host, { typesCredentials: false, tapsSignIn: true, typesOtp: false });
+    expect((await a.run({ recordDate: '2026-12-05' })).steps[0]).toMatchObject({ errorCode: 'login_rejected' });
+    clock.advance(60_000);
+    await runs.createRun(
+      { id: 'w-run', recordDate: '2026-12-05', mode: 'full', parentRunId: null, status: 'running', startedAt: clock.now(), finishedAt: null },
+      [{ id: 'w-step', runId: 'w-run', order: 0, bankLoginId: login.id, accountId: null, kind: 'login', status: 'needs_user', errorCode: null, retryOf: null, startedAt: clock.now(), finishedAt: null }],
+    );
+    clock.advance(2 * 60 * 60 * 1000);
+    await clearLoginBlock(aStore, login.id, '2026-12-05', clock.now());
+    expect((await aStore.getLoginPolicy(login.id))?.loginAttempts?.stepIds).toContain('w-step');
+    expect(await loginBlocks(aStore, [hdfcAdapter], [login], '2026-12-05', 3)).toEqual([]);
   });
 });
 

@@ -259,8 +259,8 @@ export async function clearLoginBlock(
   const recorded = new Set(policy0?.loginAttempts?.stepIds ?? []);
   const prevSettled = policy0?.loginAttempts?.settledStepId ?? null;
   // Settle at the newest step that has ended; a step still running on another device may yet be
-  // refused, and one whose run ended or was cut off (STALE_RUN_MS, the retry offer's rule) is kept
-  // in the record instead (its submits are not counted, a refusal stored later still is). Another
+  // refused, and a started one whose run ended or was cut off (STALE_RUN_MS, the retry offer's rule)
+  // is kept in the record instead (its submits are not counted, a refusal stored later still is). Another
   // device's step under a later date is no settle point (laterDate): its clock may be ahead, so a
   // refusal stored after it could sort below it and be hidden. This device's own accepted login
   // there (its previous settle point) still is.
@@ -280,8 +280,9 @@ export async function clearLoginBlock(
       if (!run || run.status !== 'running' || now - Math.max(run.startedAt, s.startedAt ?? run.startedAt) >= STALE_RUN_MS) {
         // Cut off (or its run ended without it): it submits nothing more, but it may still be stored
         // as refused later. Known to the record rather than the settle point, so that is still read.
-        // A pending step submitted nothing and is not counted anyway; only a running one is kept.
-        if (s.status === 'running') cutOff.add(s.id);
+        // A pending step submitted nothing and is not counted anyway; a running or waiting
+        // (needs_user) one is kept.
+        if (s.status !== 'pending') cutOff.add(s.id);
       }
     }
     above.push(s);
