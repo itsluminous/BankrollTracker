@@ -27,13 +27,14 @@ export type BlockCause = RefusalCode | 'attempts_used';
 const ACCEPTED_CODES: readonly ErrorCode[] = ['otp_timeout', 'otp_wrong'];
 
 /**
- * Accepted login steps from runs stored under a date after the record date (another device's
- * clock or time zone ahead). They are in the history so this device's own settle point is found,
- * but they never settle a count themselves, and clearLoginBlock never settles at another device's.
- * Keyed by the step objects loginStepHistory returns: a caller must pass those objects on (a
- * filter is fine; a copy of a step loses its mark, and the step would then settle again).
+ * Login steps from runs stored under a date after the record date (another device's clock or
+ * time zone ahead). They are in the history, so a refusal there counts and this device's own
+ * settle point is found, but such a step never settles a count by itself (an accepted one in
+ * attemptState), and clearLoginBlock never settles at another device's: a clock that is ahead
+ * could place it above a later refusal and hide it. Keyed by the step objects loginStepHistory
+ * returns: a caller must pass those objects on (a filter is fine; a copy loses its mark).
  */
-const cannotSettle = new WeakSet<RefreshStep>();
+const laterDate = new WeakSet<RefreshStep>();
 
 /** Runs looked at, per chain, when counting a login's earlier submits. */
 export const MAX_HISTORY_RUNS = 20;
@@ -78,7 +79,7 @@ export const basePolicy = (bankLoginId: string): LoginPolicy => ({
  * Login steps of the runs that matter for counting, newest first: the day's
  * latest run and its parent chain, the chain of `parentRunId`, and every
  * other run of the day (listRuns), for the record date, the day after it
- * (whose accepted steps settle nothing, see cannotSettle) and each of the HISTORY_DAYS - 1 days before, sorted once across all
+ * (whose steps settle nothing by themselves, see laterDate) and each of the HISTORY_DAYS - 1 days before, sorted once across all
  * of them. The walk stops at the first accepted step, so each step is placed
  * where it is least able to hide a refusal: an accepted step at its start
  * (the earliest the password can have been accepted), any other step at its
@@ -111,7 +112,7 @@ export async function loginStepHistory(
   // The day after too: another device whose clock or time zone is ahead may already store its runs
   // under the next date. A refusal there must still be seen here. An accepted step of a later date
   // is kept (it may be this device's own settle point) but never settles anything by itself
-  // (cannotSettle): a clock that is ahead could place it above a later refusal.
+  // (laterDate): a clock that is ahead could place it above a later refusal.
   const nextDay = daysBefore(recordDate, -1);
   if (nextDay) await day(nextDay, null);
   for (let n = 1; n < HISTORY_DAYS; n++) {
@@ -122,7 +123,7 @@ export async function loginStepHistory(
   for (const run of runs) {
     for (const s of await store.listSteps(run.id)) {
       if (s.kind !== 'login') continue;
-      if (run.recordDate > recordDate && isAccepted(s)) cannotSettle.add(s);
+      if (run.recordDate > recordDate) laterDate.add(s);
       const at = isAccepted(s)
         ? (s.startedAt ?? s.finishedAt ?? run.startedAt)
         : (s.finishedAt ?? (s.status === 'pending' || s.status === 'skipped' ? (s.startedAt ?? run.startedAt) : Infinity));
@@ -170,7 +171,7 @@ export function attemptState(
     for (const s of history) {
       if (s.bankLoginId !== bankLoginId) continue;
       if (s.id === ledger.settledStepId || ids.has(s.id)) break;
-      if (isAccepted(s) && !cannotSettle.has(s)) {
+      if (isAccepted(s) && !laterDate.has(s)) {
         ledger = { ...emptyLedger(), settledStepId: s.id };
         break;
       }
@@ -184,7 +185,7 @@ export function attemptState(
   for (const s of history) {
     if (s.bankLoginId !== bankLoginId) continue;
     if (s.id === ledger.settledStepId) break;
-    if (isAccepted(s) && !cannotSettle.has(s)) break;
+    if (isAccepted(s) && !laterDate.has(s)) break;
     if (isAccepted(s)) continue;
     if (s.status === 'failed' && isRefusal(s.errorCode)) cause ??= s.errorCode;
     if (known.has(s.id)) continue;
@@ -255,15 +256,18 @@ export async function clearLoginBlock(
   // This device's own steps: the Refresh screens clear only while no run is going, so an own step
   // still marked running is one a crashed run left behind.
   const own = new Set(policy0?.loginAttempts?.stepIds ?? []);
+  const prevSettled = policy0?.loginAttempts?.settledStepId ?? null;
+  if (prevSettled) own.add(prevSettled);
   // Settle at the newest step that has ended, or whose run ended or was cut off (STALE_RUN_MS, the
   // retry offer's rule): a step still running on another device may yet be refused.
   const ended: ReadonlyArray<RefreshStep['status']> = ['done', 'failed', 'skipped'];
   let newest: RefreshStep | undefined;
   for (const s of history) {
     if (s.bankLoginId !== bankLoginId) continue;
-    // Another device's accepted step under a later date is no settle point (cannotSettle): its clock
-    // may be ahead, so a refusal stored after it could sort below it and be hidden.
-    if (cannotSettle.has(s) && !own.has(s.id)) continue;
+    // Another device's step under a later date is no settle point (laterDate): its clock may be
+    // ahead, so a refusal stored after it could sort below it and be hidden. If that step is itself
+    // a refusal, it stays counted: the clear then holds only once the record date reaches its date.
+    if (laterDate.has(s) && !own.has(s.id)) continue;
     if (ended.includes(s.status) || own.has(s.id)) {
       newest = s;
       break;
@@ -274,7 +278,7 @@ export async function clearLoginBlock(
       break;
     }
   }
-  const settledStepId = newest?.id ?? policy0?.loginAttempts?.settledStepId ?? null;
+  const settledStepId = newest?.id ?? prevSettled;
   // Read again right before the write: the reads above awaited, and a policy store that compares a
   // write with its last view (DbPolicyStore) must see this write's caps as the view spread back.
   const policy = (await store.getLoginPolicy(bankLoginId)) ?? basePolicy(bankLoginId);
