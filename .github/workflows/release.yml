@@ -117,8 +117,10 @@ jobs:
           bt="$ANDROID_HOME/build-tools/$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort -V | tail -1)"
           apk=android/app/build/outputs/apk/release/app-release.apk
           aab=android/app/build/outputs/bundle/release/app-release.aab
-          "$bt/apksigner" verify --print-certs "$apk" | grep -E 'Signer #1 certificate (DN|SHA-256 digest)'
-          jarsigner -verify "$aab"
+          "$bt/apksigner" verify --print-certs "$apk" | grep -E 'certificate (DN|SHA-256 digest):'
+          # jarsigner exits 0 for an unsigned file, so require its "verified" line.
+          jar_out=$(jarsigner -verify "$aab")
+          grep -q '^jar verified\.' <<<"$jar_out" || { echo "::error::AAB is not signed"; exit 1; }
           mkdir -p release-out
           cp "$apk" "release-out/bankrolltracker-${VERSION_NAME}.apk"
           cp "$aab" "release-out/bankrolltracker-${VERSION_NAME}.aab"

@@ -16,7 +16,7 @@ secret** (or with `gh secret set NAME`). Names must match exactly.
 | `SIGNING_KEYSTORE_BASE64` | The keystore file (`.jks` or `.p12`), base64-encoded on one line |
 | `SIGNING_KEYSTORE_PASSWORD` | The keystore (store) password |
 | `SIGNING_KEY_ALIAS` | The alias of the signing key inside the keystore |
-| `SIGNING_KEY_PASSWORD` | The key password (for PKCS12 this is usually the store password) |
+| `SIGNING_KEY_PASSWORD` | The key password; for a PKCS12 keystore (`.p12`, or a modern `keytool` default) it is the same as the store password |
 | `NEXT_PUBLIC_SUPABASE_URL` | The Supabase project URL, as in the Vercel settings |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | The Supabase anon (public) key, as in the Vercel settings |
 
