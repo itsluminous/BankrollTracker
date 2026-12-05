@@ -562,6 +562,16 @@ export class RefreshEngine {
     await this.writeAttempts(ctx.run, ctx.login.id);
   }
 
+  /** Takes back a count whose password was never typed (the vault refused it before the host typed). */
+  private async uncountPasswordSubmit(ctx: StepCtx, wasCounted: boolean): Promise<void> {
+    const a = this.attemptsOf(ctx);
+    if (!a) return;
+    a.ledger.refusedSubmits = Math.max(0, a.ledger.refusedSubmits - 1);
+    a.refused = a.ledger.refusedSubmits;
+    ctx.passwordCounted = wasCounted;
+    await this.writeAttempts(ctx.run, ctx.login.id);
+  }
+
   /** The bank took the password this step filled (the next page was the OTP page, or logged in): the count starts again. */
   private async markAccepted(ctx: StepCtx): Promise<void> {
     const a = this.attemptsOf(ctx);
@@ -908,8 +918,17 @@ export class RefreshEngine {
     if (form.captcha && captchaValue !== null) fields.push([form.captcha.input, captchaValue, 'Fill CAPTCHA', 'captcha']);
     for (const [selector, value, label, key] of fields) {
       // Counted before the password is typed: once it is in the page any tap or Enter submits it.
+      const wasCounted = ctx.passwordCounted;
       if (key === 'password') await this.countPasswordSubmit(ctx);
-      const ok = await this.fillOnSamePage(ctx, state, selector, value, label);
+      let ok: boolean;
+      try {
+        ok = await this.fillOnSamePage(ctx, state, selector, value, label);
+      } catch (e) {
+        // The vault could not give the password (locked, or the row unreadable): the host resolves it
+        // before typing anything, so no password reached the page and the count is taken back.
+        if (key === 'password' && e instanceof SecretUnavailableError) await this.uncountPasswordSubmit(ctx, wasCounted);
+        throw e;
+      }
       if (!ok) return; // the page changed under us; the next round looks at it again
     }
     // Marked only once every field of this page is in, as before: a page that changed mid-fill is filled again.

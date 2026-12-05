@@ -91,7 +91,13 @@ function rig(o: { bank: 'PNB' | 'HDFC'; unlock: () => Promise<UnlockedVault>; hd
     createHost: (secrets: SecretResolver) => {
       const recording: SecretResolver = {
         async resolve(ref: SecretRef, signal?: AbortSignal) {
-          const value = await secrets.resolve(ref, signal);
+          resolving++;
+          let value: string;
+          try {
+            value = await secrets.resolve(ref, signal);
+          } finally {
+            resolving--;
+          }
           resolved.push({ bankLoginId: ref.bankLoginId, field: ref.field, value });
           return value;
         },
@@ -127,6 +133,8 @@ const flush = () => new Promise((res) => setTimeout(res, 0));
 
 /** Advances the fake clock until `until()`; waits real time when only WebCrypto is pending. */
 let debugState: () => unknown = () => null;
+/** Resolves still decrypting (real WebCrypto): the fake clock must not jump past them, as a real clock never would. */
+let resolving = 0;
 async function drive(clock: FakeClock, until: () => boolean, onTick?: () => void): Promise<void> {
   let idle = 0;
   for (let i = 0; i < 20_000; i++) {
@@ -137,7 +145,7 @@ async function drive(clock: FakeClock, until: () => boolean, onTick?: () => void
     if (until()) return;
     let advanced = false;
     await act(async () => {
-      advanced = clock.advanceToNext();
+      advanced = resolving === 0 && clock.advanceToNext();
       await flush();
     });
     if (advanced) {
@@ -281,6 +289,23 @@ describe('refresh credentials from the vault (production deps)', () => {
     expect(JSON.stringify(r.resolved)).not.toContain(OTHER.password);
     const stored = r.sb.tables.refresh_steps.find((s) => s.bank_login_id === PNB_A && s.kind === 'login');
     expect(stored?.error_code).toBe('credentials_unreadable');
+  });
+
+  it('an unreadable password counts no submit: later runs still try the login instead of blocking it', async () => {
+    const r = rig({ bank: 'PNB', unlock: freshVault });
+    await seedLogin(r.sb, PNB_A, 'PNB', { username: SENTINEL.username, password: SENTINEL.password }, 'auto', 0);
+    const [rowA] = r.sb.tables.bank_logins;
+    const hex = rowA.password_ct as string;
+    rowA.password_ct = hex.slice(0, -2) + (hex.slice(-2) === '00' ? '01' : '00');
+    // More runs than PNB's refused-submit limit allows: each would count one phantom submit otherwise.
+    for (let run = 0; run < 4; run++) {
+      const { result, unmount } = renderHook(() => useRefreshController(r.deps));
+      await startRun(r, result);
+      expect(phase(result)).toBe('finished');
+      expect(loginStep(result, PNB_A)).toMatchObject({ status: 'failed', errorCode: 'credentials_unreadable' });
+      unmount();
+    }
+    expect(fillsOf(r.hosts).some((f) => f.selector === PNB_SEL.password)).toBe(false);
   });
 
   it('locking the vault mid-run stops every later fill, and the dialog says so', async () => {
