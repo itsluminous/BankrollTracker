@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Lock } from 'lucide-react';
 import type { Clock } from '@/lib/refresh';
 import type { RefreshPlatform } from '@/lib/refresh-ui/deps';
-import { errorTextKey } from '@/lib/refresh-ui/view-state';
+import { securityHalter, stepReasonKey } from '@/lib/refresh-ui/view-state';
 import type { RefreshChoice, RefreshController } from '@/hooks/use-refresh-controller';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -32,6 +32,7 @@ function OfferChoice({ controller, choice, setChoice }: { controller: RefreshCon
   const s = controller.state;
   if (s.phase !== 'ready' || !s.offer) return null;
   const offer = s.offer;
+  const halter = securityHalter(offer.unfinished);
   return (
     <div className="space-y-3">
       <Alert data-testid="offer">
@@ -49,7 +50,7 @@ function OfferChoice({ controller, choice, setChoice }: { controller: RefreshCon
                 <li key={st.id}>
                   {d.label ? `${d.label} · ` : ''}
                   {d.step}
-                  {st.errorCode ? ` (${t(errorTextKey(st.errorCode))})` : ''}
+                  {st.errorCode ? ` (${t(stepReasonKey(st.errorCode, st.bankLoginId, halter))})` : ''}
                 </li>
               );
             })}
@@ -113,7 +114,8 @@ export function RefreshDialog({ open, onOpenChange, controller, platform, clock,
           <DialogDescription>{s.phase === 'web' ? t('refresh.web.description') : t('refresh.intro')}</DialogDescription>
         </DialogHeader>
 
-        {(s.phase === 'idle' || s.phase === 'loading' || (s.phase === 'running' && !s.view)) && <p className="text-sm text-muted-foreground">{t('refresh.loading')}</p>}
+        {(s.phase === 'idle' || s.phase === 'loading') && <p className="text-sm text-muted-foreground">{t('refresh.loading')}</p>}
+        {s.phase === 'running' && !s.view && <p className="text-sm text-muted-foreground" data-testid="starting">{t('refresh.starting')}</p>}
 
         {s.phase === 'load_failed' && (
           <Alert variant="destructive">

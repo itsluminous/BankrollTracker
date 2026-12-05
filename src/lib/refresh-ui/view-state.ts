@@ -21,7 +21,8 @@ export interface PromptView {
   image?: CapturedImage;
 }
 
-export type RowStatus = 'waiting' | 'running' | 'needs_user' | 'done' | 'failed' | 'stopped';
+/** stopped: halted by a security prompt. cancelled: the user pressed Stop; nothing failed. */
+export type RowStatus = 'waiting' | 'running' | 'needs_user' | 'done' | 'failed' | 'stopped' | 'cancelled';
 
 export interface LoginRow {
   bankLoginId: string;
@@ -58,8 +59,9 @@ function rowStatus(steps: readonly StepView[]): RowStatus {
   // The engine halts the whole run on a security prompt and skips every later
   // login with the same code; those logins never ran, so they are stopped too.
   if (steps.length > 0 && steps.every((s) => s.status === 'skipped' && s.errorCode === 'security_prompt')) return 'stopped';
-  // Stop pressed before this login ran: nothing failed, so it is not red.
-  if (steps.length > 0 && steps.every((s) => s.status === 'skipped' && s.errorCode === 'cancelled')) return 'stopped';
+  // Stop pressed: steps that did not get to finish carry 'cancelled'. Nothing failed, so it is not red.
+  const byStop = (s: StepView) => (s.status === 'skipped' || s.status === 'failed') && s.errorCode === 'cancelled';
+  if (steps.some(byStop) && steps.every((s) => s.status === 'done' || byStop(s))) return 'cancelled';
   if (steps.some((s) => s.status === 'needs_user')) return 'needs_user';
   if (steps.some((s) => s.status === 'running')) return 'running';
   if (steps.every((s) => s.status === 'done')) return 'done';
@@ -182,6 +184,16 @@ export function reduceRunView(view: RunView | null, e: RefreshEvent): RunView | 
 export function progress(view: RunView): { finished: number; total: number } {
   const steps = allSteps(view);
   return { finished: steps.filter((s) => s.status === 'done' || s.status === 'failed' || s.status === 'skipped').length, total: steps.length };
+}
+
+/**
+ * The login whose bank showed a security prompt, from stored or live steps:
+ * the one step that failed with security_prompt. Null when there is not
+ * exactly one, so a reason is never pinned on a guess.
+ */
+export function securityHalter(steps: ReadonlyArray<{ bankLoginId: string; status: string; errorCode: ErrorCode | null }>): RunView['securityStop'] {
+  const halted = steps.filter((s) => s.status === 'failed' && s.errorCode === 'security_prompt');
+  return halted.length === 1 ? { bankLoginId: halted[0].bankLoginId, label: '' } : null;
 }
 
 /**

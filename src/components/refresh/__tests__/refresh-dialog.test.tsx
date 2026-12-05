@@ -243,6 +243,40 @@ describe('RefreshDialog', () => {
     expect(deps.hosts).toHaveLength(0);
   });
 
+  it('says the refresh is starting while the vault unlocks, and Stop then starts nothing', async () => {
+    const deps = testDeps();
+    let release: (v: unknown) => void = () => undefined;
+    const vault = deps.getUnlockedVault;
+    deps.getUnlockedVault = () => new Promise((r) => (release = r)).then(() => vault());
+    render(<Harness deps={deps} />);
+    await settleUi();
+    await press(screen.getByRole('button', { name: 'Start' }));
+    expect(screen.getByTestId('starting')).toHaveTextContent('Starting the refresh');
+    await press(screen.getByRole('button', { name: 'Stop refresh' }));
+    await act(async () => {
+      release(null);
+      await new Promise((x) => setTimeout(x, 0));
+    });
+    expect(deps.hosts).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument();
+  });
+
+  it('names the halting login in the offer, and says the others never ran', async () => {
+    const store = new MemoryRefreshStore();
+    const logins = [exampleLogin('login-1'), exampleLogin('login-2', { label: 'Example - Second' })];
+    const first = testDeps({ store, logins, scenario: { captcha: false, otp: false, landing: '/app/welcome' } });
+    const r1 = render(<Harness deps={first} />);
+    await settleUi();
+    await press(screen.getByRole('button', { name: 'Start' }));
+    await pump(first.clock, () => !!screen.queryByTestId('summary'));
+    r1.unmount();
+    render(<Harness deps={testDeps({ store, logins, clock: first.clock })} />);
+    await settleUi();
+    const offer = screen.getByTestId('offer');
+    expect(offer).toHaveTextContent('Example - Ravi · Login (The bank showed its security block. Nothing was clicked.)');
+    expect(offer).toHaveTextContent("Example - Second · Login (Not run: the refresh stopped after another bank's security prompt.)");
+  });
+
   it('ignores a load that finishes after the dialog was closed', async () => {
     const deps = testDeps();
     let release: () => void = () => undefined;
@@ -294,6 +328,18 @@ describe('RefreshDialog', () => {
     await settleUi();
     expect(screen.getByTestId('web-last-run')).toHaveTextContent('still running');
     expect(screen.queryByText('Steps that did not finish:')).toBeNull();
+  });
+
+  it('lists the steps of a phone run left running for over an hour', async () => {
+    const store = new MemoryRefreshStore();
+    await store.createRun(
+      { id: 'phone-run', recordDate: '2026-12-05', mode: 'full', parentRunId: null, status: 'running', startedAt: Date.UTC(2026, 11, 5, 3), finishedAt: null },
+      [{ id: 'phone-step', runId: 'phone-run', order: 0, bankLoginId: 'login-1', accountId: null, kind: 'login', status: 'pending', errorCode: null, retryOf: null, startedAt: null, finishedAt: null }],
+    );
+    const web = testDeps({ store, clock: new FakeClock(Date.UTC(2026, 11, 5, 5)), web: true });
+    render(<Harness deps={web} />);
+    await settleUi();
+    expect(screen.getByText('Steps that did not finish:')).toBeInTheDocument();
   });
 
   it('renders bank-related text as text, never as markup', async () => {

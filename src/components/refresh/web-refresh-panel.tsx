@@ -4,7 +4,7 @@ import { format } from 'date-fns';
 import { useTranslation } from 'react-i18next';
 import { Smartphone } from 'lucide-react';
 import type { LoginTarget, RefreshRun, RefreshStep } from '@/lib/refresh';
-import { errorTextKey } from '@/lib/refresh-ui/view-state';
+import { securityHalter, stepReasonKey } from '@/lib/refresh-ui/view-state';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { describeStoredStep } from './step-text';
@@ -20,6 +20,7 @@ export interface WebRefreshPanelProps {
 /** The Mac web app cannot read banks: say so, show today's last run from the phone, and offer manual entry. */
 export function WebRefreshPanel({ lastRun, unfinished, loadFailed = false, logins, onAddByHand }: WebRefreshPanelProps) {
   const { t } = useTranslation();
+  const halter = securityHalter(unfinished);
   return (
     <div className="space-y-4" data-testid="web-panel">
       <Alert>
@@ -50,7 +51,7 @@ export function WebRefreshPanel({ lastRun, unfinished, loadFailed = false, login
                   <li key={s.id}>
                     {d.label ? `${d.label} · ` : ''}
                     {d.step}
-                    {s.errorCode && <span className="block text-xs text-muted-foreground">{t(errorTextKey(s.errorCode))}</span>}
+                    {s.errorCode && <span className="block text-xs text-muted-foreground">{t(stepReasonKey(s.errorCode, s.bankLoginId, halter))}</span>}
                   </li>
                 );
               })}

@@ -4,10 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   getRetryOffer,
   RefreshEngine,
+  STALE_RUN_MS,
   type LoginTarget,
   type RefreshRun,
   type RefreshStep,
   type SecretResolver,
+  type StepView,
 } from '@/lib/refresh';
 import { recordDateOf, type RefreshDeps } from '@/lib/refresh-ui/deps';
 import { UiPrompter } from '@/lib/refresh-ui/ui-prompter';
@@ -57,6 +59,22 @@ export interface RefreshController {
  * Credentials: the vault resolver from getUnlockedVault() is passed straight
  * to the host for one run and never put in React state.
  */
+function toStoredStep(st: StepView, runId: string): RefreshStep {
+  return {
+    id: st.id,
+    runId,
+    order: st.order,
+    bankLoginId: st.bankLoginId,
+    accountId: st.accountId,
+    kind: st.kind,
+    status: st.status,
+    errorCode: st.errorCode,
+    retryOf: st.retryOf,
+    startedAt: st.startedAt,
+    finishedAt: st.finishedAt,
+  };
+}
+
 export function useRefreshController(deps: RefreshDeps): RefreshController {
   const [state, setState] = useState<ControllerState>({ phase: 'idle' });
   const [logins, setLogins] = useState<LoginTarget[]>([]);
@@ -64,6 +82,8 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
   const prompter = useMemo(() => new UiPrompter(), []);
   const runningRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
+  // Stop pressed while the vault is still unlocking, before there is a run to abort.
+  const cancelStartRef = useRef(false);
   const mountedRef = useRef(true);
   const loginsRef = useRef<LoginTarget[]>([]);
   // Each open() takes a number; reset() and a newer open() make older results stale.
@@ -110,9 +130,10 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
       setLogins(list);
       if (!d.platform) {
         const lastRun = await d.store.latestRun(today);
-        // A run still going on the phone has not failed anything yet.
-        const unfinished =
-          lastRun && lastRun.status !== 'running' ? (await d.store.listSteps(lastRun.id)).filter((s) => s.status !== 'done') : [];
+        // A run still going on the phone has not failed anything yet; one left 'running' past
+        // STALE_RUN_MS was abandoned (the engine's own rule), so its steps did not finish.
+        const going = lastRun?.status === 'running' && d.clock.now() - lastRun.startedAt < STALE_RUN_MS;
+        const unfinished = lastRun && !going ? (await d.store.listSteps(lastRun.id)).filter((s) => s.status !== 'done') : [];
         if (live()) safeSet({ phase: 'web', lastRun, unfinished });
         return;
       }
@@ -141,6 +162,9 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
       const platform = d.platform;
       if (!platform || runningRef.current) return;
       runningRef.current = true;
+      cancelStartRef.current = false;
+      // Show that the run is starting (and offer Stop) while the vault unlocks.
+      safeSet({ phase: 'running', view: null });
       try {
         let vault: SecretResolver | null;
         try {
@@ -153,19 +177,18 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
           vault = null;
           return;
         }
+        if (cancelStartRef.current) {
+          vault = null;
+          safeSet({ phase: 'ready', offer: offerForLocked, locked: false });
+          return;
+        }
         if (!vault) {
-          let offer = offerForLocked;
-          if (offer && offer.unfinished.length === 0) {
-            const steps = await d.store.listSteps(offer.runId).catch(() => [] as RefreshStep[]);
-            offer = { ...offer, unfinished: steps.filter((st) => st.status !== 'done') };
-          }
-          safeSet({ phase: 'ready', offer, locked: true });
+          safeSet({ phase: 'ready', offer: offerForLocked, locked: true });
           return;
         }
         const ac = new AbortController();
         abortRef.current = ac;
         let view: RunView | null = null;
-        safeSet({ phase: 'running', view: null });
         const engine = new RefreshEngine(
           {
             host: platform.createHost(vault),
@@ -224,10 +247,16 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
     if (state.phase !== 'finished' || !state.view.summary) return;
     const s = state.view.summary;
     if (s.retryableStepIds.length === 0) return;
-    await run(s.runId, { runId: s.runId, startedAt: s.startedAt, unfinished: [] });
+    // From the summary in hand, not the store: after a failed save the store may be behind.
+    const retryable = new Set(s.retryableStepIds);
+    const unfinished = s.steps.filter((st) => retryable.has(st.id)).map((st) => toStoredStep(st, s.runId));
+    await run(s.runId, { runId: s.runId, startedAt: s.startedAt, unfinished });
   }, [run, state]);
 
-  const stop = useCallback(() => abortRef.current?.abort(), []);
+  const stop = useCallback(() => {
+    if (abortRef.current) abortRef.current.abort();
+    else if (runningRef.current) cancelStartRef.current = true;
+  }, []);
   const answer = useCallback((stepId: string, value: string) => prompter.answer(stepId, value), [prompter]);
   const skip = useCallback((stepId: string) => prompter.skip(stepId), [prompter]);
   const reset = useCallback(() => {

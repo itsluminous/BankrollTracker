@@ -21,6 +21,7 @@ const ROW_BADGE: Record<RowStatus, string> = {
   done: 'bg-accent text-accent-foreground',
   failed: 'bg-destructive text-destructive-foreground',
   stopped: 'bg-destructive text-destructive-foreground',
+  cancelled: 'border-border bg-muted text-muted-foreground',
 };
 
 function StepIcon({ step }: { step: StepView }) {
@@ -57,7 +58,7 @@ function LoginRowCard({ row, view, clock, smsAutofill, onAnswer, onSkip }: { row
     <li className="space-y-2 rounded-md border bg-card p-3" data-testid={`row-${row.bankLoginId}`}>
       <div className="flex items-center justify-between gap-2">
         <span className="font-medium">{row.label}</span>
-        <Badge className={cn('whitespace-nowrap', ROW_BADGE[row.status])}>{t(`refresh.status.${row.status}`)}</Badge>
+        <Badge className={cn('whitespace-nowrap', ROW_BADGE[row.status])} data-testid="row-badge" data-status={row.status}>{t(`refresh.status.${row.status}`)}</Badge>
       </div>
       <ul className="space-y-1 text-sm">
         {row.steps.map((s) => (

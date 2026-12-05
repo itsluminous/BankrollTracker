@@ -70,12 +70,24 @@ describe('RunPanel', () => {
     expect(screen.getByTestId('bank-page-mode')).toHaveTextContent('Automation is still running');
   });
 
-  it('shows logins skipped by Stop as stopped, not failed', () => {
-    const a = step({ status: 'skipped', errorCode: 'cancelled' });
+  it.each([
+    ['before it ran', 'skipped'],
+    ['partway', 'done'],
+  ] as const)('shows a login stopped by the user %s as stopped with a neutral badge', (_when, loginStatus) => {
+    const a = step({ status: loginStatus, errorCode: loginStatus === 'done' ? null : 'cancelled' });
     const b = step({ id: 's-bal', order: 1, kind: 'balance', accountId: 'a1', accountLast4: '1234', accountKind: 'savings', status: 'skipped', errorCode: 'cancelled' });
     show(viewOf([...started([a, b])]));
-    expect(screen.getByTestId(`row-${LOGIN}`)).toHaveTextContent('Stopped');
-    expect(screen.getByTestId(`row-${LOGIN}`)).not.toHaveTextContent('Failed');
+    const badge = screen.getByTestId('row-badge');
+    expect(badge).toHaveTextContent('Stopped');
+    expect(badge).toHaveAttribute('data-status', 'cancelled');
+    expect(badge.className).not.toMatch(/destructive/);
+  });
+
+  it('keeps the red badge for a security stop', () => {
+    const a = step({ status: 'failed', errorCode: 'security_prompt' });
+    show(viewOf([...started([a])]));
+    expect(screen.getByTestId('row-badge')).toHaveAttribute('data-status', 'stopped');
+    expect(screen.getByTestId('row-badge').className).toMatch(/destructive/);
   });
 
   it('names a step kind it does not know without calling it FDs', () => {

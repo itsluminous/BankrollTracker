@@ -99,7 +99,7 @@
       "full": "Full refresh",
       "fullDetail": "Every login again. Each account keeps today's value until its new read succeeds.",
       "when": "Today {{time}}",
-      "detail_one": "1 step did not finish:",
+      "detail_one": "{{count}} step did not finish:",
       "detail_other": "{{count}} steps did not finish:"
     },
     "step": {
@@ -118,7 +118,8 @@
       "failed": "Failed",
       "skipped": "Skipped",
       "stopped": "Stopped",
-      "waiting": "Waiting"
+      "waiting": "Waiting",
+      "cancelled": "Stopped"
     },
     "progress": "{{finished}} of {{total}} steps",
     "lastAction": "Automation: {{action}}",
@@ -173,7 +174,7 @@
       "retry": "Retry failed only",
       "cancelled": "The refresh was stopped.",
       "storeFailed": "The refresh status could not be saved, so other devices may not show this run.",
-      "fds_one": "1 FD",
+      "fds_one": "{{count}} FD",
       "fds_other": "{{count}} FDs"
     },
     "web": {
@@ -215,6 +216,7 @@
       "security_halted_other": "Not run: the refresh stopped after another bank's security prompt.",
       "fd_owner_ambiguous": "The bank does not say which account its FDs belong to. Add them by hand."
     },
-    "startFailed": "The refresh could not start. Try again."
+    "startFailed": "The refresh could not start. Try again.",
+    "starting": "Starting the refresh..."
   }
 }
