@@ -29,6 +29,10 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.webkit.Profile;
+import androidx.webkit.ProfileStore;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -53,6 +57,14 @@ import java.util.Map;
  *   phone) and onPageStarted (anything that still committed, such as a
  *   redirect), which stops it and shows about:blank.
  * - Values passed to fill are never logged, stored in a field, or returned.
+ * - Each login session (setScope) runs in its own WebView profile
+ *   ({@link BankSessions}): a new login starts with no cookies, web storage,
+ *   cache or service workers from an earlier login (the new profile did not
+ *   exist before). The previous session's profile has its cookies and web
+ *   storage cleared, asynchronously since no window uses it any more, and is
+ *   deleted by the first login of a later run (WebView will not delete a
+ *   profile it loaded in this process). The app's own WebView (the default
+ *   profile, which holds the app's Supabase session) is never touched.
  *
  * Every public method must be called on the main thread.
  */
@@ -108,6 +120,10 @@ public final class BankWebViewController {
     private boolean closed;
     /** Bumped by cancelWaits(); a wait loop stops when its generation is old. */
     private int waitGen;
+    /** Login sessions, one WebView profile each; created on the first setScope. */
+    private BankSessions sessions;
+    /** Bumped when a login session opens or ends; work started in an earlier session stops. */
+    private int sessionGen;
 
     private static final class Win {
         final WindowState state;
@@ -148,7 +164,17 @@ public final class BankWebViewController {
 
     // ---- scope and navigation -------------------------------------------------------
 
-    /** Sets the allowed origins. A different set closes every bank window first. */
+    /**
+     * Opens a new login session for these origins (the host calls this right
+     * before each login's first page). Before this returns, the previous
+     * session's windows are destroyed, the clear of its cookies and web
+     * storage is requested (it completes asynchronously, on a profile no
+     * window uses), and the new session's profile, which did not exist
+     * before, is created, so the first navigation can see nothing of an
+     * earlier login. Fails, leaving no bank open, with ISOLATION_UNAVAILABLE
+     * when this WebView has no profile support, or SESSION_FAILED when the
+     * profile could not be created (a later login may succeed).
+     */
     public void setScope(List<String> origins, Result r) {
         final OriginPolicy next;
         try {
@@ -157,10 +183,23 @@ public final class BankWebViewController {
             r.fail(Codes.BAD_ARGUMENT);
             return;
         }
-        if (!next.sameAs(scope)) {
-            closeAllWindows();
-            scope = next;
+        endSessionWork();
+        closeAllWindows();
+        scope = OriginPolicy.NONE;
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            endSession();
+            r.fail(Codes.ISOLATION_UNAVAILABLE);
+            return;
         }
+        try {
+            if (sessions == null) sessions = new BankSessions(new ProfileSessionStore());
+            sessions.begin();
+        } catch (RuntimeException e) {
+            endSession();
+            r.fail(Codes.SESSION_FAILED);
+            return;
+        }
+        scope = next;
         r.ok(null);
     }
 
@@ -172,6 +211,13 @@ public final class BankWebViewController {
         Win w = focused();
         if (guard == null) {
             if (w == null) w = wins.isEmpty() ? newWindow(null) : wins.get(0);
+            if (w == null) {
+                // No session open, or WebView refused to put the window in its profile: end it, open nothing.
+                endSession();
+                scope = OriginPolicy.NONE;
+                r.fail(Codes.SESSION_FAILED);
+                return;
+            }
             focus(w);
             w.view.loadUrl(url);
             r.ok(null);
@@ -219,10 +265,15 @@ public final class BankWebViewController {
     // ---- reading ----------------------------------------------------------------------
 
     public void snapshot(Result r) {
-        snapshotAttempt(r, 0);
+        snapshotAttempt(r, 0, sessionGen);
     }
 
-    private void snapshotAttempt(Result r, int attempt) {
+    private void snapshotAttempt(Result r, int attempt, int gen) {
+        if (gen != sessionGen) {
+            // A new login session opened (or the session ended) since this read began: its window is gone.
+            r.fail(Codes.NO_WINDOW);
+            return;
+        }
         final Win w = focused();
         if (w == null) {
             r.fail(Codes.NO_WINDOW);
@@ -234,7 +285,7 @@ public final class BankWebViewController {
         if (w.state.pending()) {
             // A navigation is in flight: getUrl() may already name the next page while the old one is
             // scripted. Wait for it (about 3 s), then refuse rather than pair one page's URL with another's HTML.
-            if (attempt < SNAPSHOT_TRIES) main.postDelayed(() -> snapshotAttempt(r, attempt + 1), 150);
+            if (attempt < SNAPSHOT_TRIES) main.postDelayed(() -> snapshotAttempt(r, attempt + 1, gen), 150);
             else r.fail(Codes.PAGE_CHANGED);
             return;
         }
@@ -249,7 +300,7 @@ public final class BankWebViewController {
                 if (!loadId.equals(w.state.loadId()) || navSeq != w.state.navSeq()) {
                     // The document changed while the script ran: the HTML may belong to either; read again.
                     if (attempt < SNAPSHOT_TRIES) {
-                        main.postDelayed(() -> snapshotAttempt(r, attempt + 1), 150);
+                        main.postDelayed(() -> snapshotAttempt(r, attempt + 1, gen), 150);
                     } else {
                         r.fail(Codes.PAGE_CHANGED);
                     }
@@ -557,10 +608,12 @@ public final class BankWebViewController {
         applyBounds();
     }
 
-    /** Closes every bank window and forgets the scope. Cookies stay, as in a browser. */
+    /** Closes every bank window, forgets the scope and ends the login session (clears its cookies and web storage). */
     public void close() {
+        endSessionWork();
         closeAllWindows();
         scope = OriginPolicy.NONE;
+        endSession();
         if (container != null) {
             appWebView.removeOnLayoutChangeListener(relayout);
             ViewGroup parent = (ViewGroup) container.getParent();
@@ -706,11 +759,16 @@ public final class BankWebViewController {
         });
     }
 
+    /** A new bank window in the open session's profile, or null when no session is open or the profile cannot be set. */
     private Win newWindow(String forcedId) {
-        ensureContainer();
-        String id = forcedId != null ? forcedId : "win-" + (++seq);
+        String profile = sessions == null ? null : sessions.current();
+        if (profile == null) return null;
+        String id = forcedId != null ? forcedId : "win-" + (seq + 1);
         WindowState state = new WindowState(id);
-        WebView view = createWebView(state);
+        WebView view = createWebView(state, profile);
+        if (view == null) return null;
+        if (forcedId == null) seq++;
+        ensureContainer();
         Win w = new Win(state, view);
         wins.add(w);
         container.addView(view, new FrameLayout.LayoutParams(
@@ -752,17 +810,97 @@ public final class BankWebViewController {
         if (events != null) events.onEvent("windowClosed", w.state.id);
     }
 
+    /** Stops every wait and snapshot retry of the session that is ending, so none touches the next one. */
+    private void endSessionWork() {
+        sessionGen++;
+        waitGen++;
+    }
+
+    /** Ends the open login session, if any; its windows must already be destroyed. */
+    private void endSession() {
+        if (sessions == null) return;
+        try {
+            sessions.end();
+        } catch (RuntimeException e) {
+            // Clearing is best effort here; the profile is deleted at the next app start.
+        }
+    }
+
+    /** The open session's profile name, or null (tests). */
+    String sessionProfile() {
+        return sessions == null ? null : sessions.current();
+    }
+
+    /** Session profiles in ProfileStore. Only called once MULTI_PROFILE is known to be supported. */
+    private static final class ProfileSessionStore implements BankSessions.Store {
+        @Override
+        public List<String> names() {
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return Collections.emptyList();
+            return ProfileStore.getInstance().getAllProfileNames();
+        }
+
+        /** Never clears or deletes the default profile or any profile this plugin did not create. */
+        private static void requireSession(String name) {
+            if (name == null || !name.startsWith(BankSessions.PREFIX)) throw new IllegalArgumentException("not a session profile");
+        }
+
+        @Override
+        public void create(String name) {
+            requireSession(name);
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) throw new IllegalStateException();
+            Profile p = ProfileStore.getInstance().getOrCreateProfile(name);
+            p.getCookieManager().setAcceptCookie(true);
+        }
+
+        @Override
+        public void clear(String name) {
+            requireSession(name);
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return;
+            Profile p = ProfileStore.getInstance().getProfile(name);
+            if (p == null) return;
+            CookieManager jar = p.getCookieManager();
+            jar.removeAllCookies(removed -> jar.flush());
+            p.getWebStorage().deleteAllData();
+        }
+
+        @Override
+        public boolean delete(String name) {
+            requireSession(name);
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return false;
+            try {
+                // false means it does not exist, which is what we want.
+                ProfileStore.getInstance().deleteProfile(name);
+                return true;
+            } catch (IllegalStateException e) {
+                // Loaded in this process; deleted by the next run's first session.
+                return false;
+            }
+        }
+    }
+
+    /** A bank WebView in the given session profile, or null (and nothing kept) when WebView refuses the profile. */
     @SuppressLint("SetJavaScriptEnabled")
-    private WebView createWebView(WindowState state) {
+    private WebView createWebView(WindowState state, String profile) {
         if (!debuggingLocked) {
             WebView.setWebContentsDebuggingEnabled(false);
             debuggingLocked = true;
         }
         WebView view = new WebView(activity);
+        // The session's own profile, set before anything else touches this WebView.
+        final CookieManager cookies;
+        try {
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) throw new IllegalStateException();
+            WebViewCompat.setProfile(view, profile);
+            cookies = WebViewCompat.getProfile(view).getCookieManager();
+        } catch (RuntimeException e) {
+            view.destroy();
+            return null;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             view.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         }
         // The same settings as the debug probe (BankProbeActivity), so its rung-2 result carries over.
+        // (The probe runs in the default profile; a profile changes storage, not these settings.)
         WebSettings s = view.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -771,8 +909,8 @@ public final class BankWebViewController {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         // User agent left at the WebView default.
-        CookieManager.getInstance().setAcceptCookie(true);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(view, true);
+        cookies.setAcceptCookie(true);
+        cookies.setAcceptThirdPartyCookies(view, true);
         // Downloads are never started; the request that turned into one no longer counts as loading.
         view.setDownloadListener((u, ua, cd, mime, len) -> {
             state.navigationEnded();
@@ -869,6 +1007,7 @@ public final class BankWebViewController {
         public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
             if (wins.size() >= MAX_WINDOWS || scope.isEmpty()) return false;
             Win child = newWindow(null);
+            if (child == null) return false;
             // Reported, not followed: the engine decides when to switch. The focused window stays on top.
             child.view.setVisibility(View.INVISIBLE);
             Win f = focused();

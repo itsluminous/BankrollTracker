@@ -20,6 +20,10 @@ public final class Codes {
     public static final String SCRIPT_ERROR = "SCRIPT_ERROR";
     public static final String BUSY = "BUSY";
     public static final String CLOSED = "CLOSED";
+    /** This WebView cannot give a login session its own cookies and storage (no MULTI_PROFILE), so no bank opens. */
+    public static final String ISOLATION_UNAVAILABLE = "ISOLATION_UNAVAILABLE";
+    /** The new login session's profile could not be created, so no bank opens. */
+    public static final String SESSION_FAILED = "SESSION_FAILED";
     public static final String SMS_UNAVAILABLE = "SMS_UNAVAILABLE";
     public static final String SMS_DECLINED = "SMS_DECLINED";
     public static final String SMS_TIMEOUT = "SMS_TIMEOUT";
