@@ -106,10 +106,12 @@ describe('RefreshEngine: full refresh', () => {
   });
 
   it('gives up after the round cap when navigation goes nowhere', async () => {
+    // A navigation that reloads the same page each round (a click that changes nothing is stopped
+    // sooner, by the no-progress check: engine-fd-details.test.ts, R7).
     const stuck = {
       ...exampleAdapter,
       next: (goal: Parameters<typeof exampleAdapter.next>[0], page: Parameters<typeof exampleAdapter.next>[1], c: Parameters<typeof exampleAdapter.next>[2]) =>
-        goal.kind === 'login' ? exampleAdapter.next(goal, page, c) : { type: 'click' as const, selector: 'a#nav-home', label: 'Home' },
+        goal.kind === 'login' ? exampleAdapter.next(goal, page, c) : { type: 'navigate' as const, url: `${D}/app/home`, label: 'Home' },
     };
     const r = rig({ scenario: { captcha: false, otp: false }, adapter: stuck, options: { maxRoundsPerStep: 5 } });
     const summary = await r.run();
@@ -119,7 +121,7 @@ describe('RefreshEngine: full refresh', () => {
       'balance:5678=failed(layout_changed)',
     ]);
     // Five rounds per step, three read steps.
-    expect(r.host.clicks().filter((c) => c === 'a#nav-home')).toHaveLength(15);
+    expect(r.host.log.filter((a) => a.op === 'navigate' && a.url === `${D}/app/home`)).toHaveLength(15);
   });
 
   it('fails a login whose bank has no adapter', async () => {

@@ -1,4 +1,4 @@
-import type { Action, BankAdapter, Goal, ParsedPage } from './adapter';
+import type { Action, BankAdapter, FdDetailReader, FdRow, Goal, ParsedPage } from './adapter';
 import { abortError, isAbortError, systemClock, type Clock } from './clock';
 import type { NeedsUserKind, RefreshEvent, RefreshEventListener, RunSummary, StepView, AccountResult } from './events';
 import { isActionable } from './dom';
@@ -122,7 +122,8 @@ interface StepCtx {
   login: LoginTarget;
   adapter: BankAdapter;
   mode: LoginMode;
-  credentialsFilled: boolean;
+  /** Credential fields filled in this step; a login over several pages fills each once. */
+  credentialsFilled: Set<'username' | 'password'>;
   /** One deadline per step for a login typed on the bank page. */
   loginDeadline: number | null;
   otp: CodeState;
@@ -372,7 +373,7 @@ export class RefreshEngine {
       login,
       adapter,
       mode,
-      credentialsFilled: false,
+      credentialsFilled: new Set(),
       loginDeadline: null,
       otp: { deadline: null, attempts: 0, lastValue: null },
       captcha: { deadline: null, attempts: 0, lastValue: null },
@@ -474,7 +475,14 @@ export class RefreshEngine {
 
   /** Classify, act once, re-read, until the goal's page is reached. Returns that page. */
   private async drive(ctx: StepCtx, goal: Goal): Promise<ParsedPage> {
+    return (await this.driveRead(ctx, goal)).page;
+  }
+
+  /** As drive, returning the whole read (page, classification and state). */
+  private async driveRead(ctx: StepCtx, goal: Goal): Promise<Read> {
     let recovered = false;
+    // The last click and the page it was made on, so a click that changes nothing is not repeated.
+    let lastClick: { selector: string; state: PageState; waited: boolean } | null = null;
     for (let round = 0; round < this.opts.maxRoundsPerStep; round++) {
       // Let a navigation in flight (the user pressed Enter on the page) finish before judging the page.
       await this.settle(ctx);
@@ -489,12 +497,23 @@ export class RefreshEngine {
       const next = ctx.adapter.next(goal, page, c);
       switch (next.type) {
         case 'click':
+          if (lastClick && lastClick.selector === next.selector && SAME(lastClick.state, r.state)) {
+            // The same click on the same page did nothing (a blocked new tab, a refused or hover-only
+            // target). Give a slow page the bounded response time once, then stop instead of clicking again.
+            if (lastClick.waited) fail('layout_changed');
+            lastClick.waited = true;
+            await this.awaitResponse(ctx, r.state);
+            continue;
+          }
+          lastClick = { selector: next.selector, state: r.state, waited: false };
+          await this.perform(ctx, next, r.state);
+          continue;
         case 'navigate':
         case 'waitFor':
           await this.perform(ctx, next, r.state);
           continue;
         case 'ready':
-          return page;
+          return r;
         case 'blocked': {
           if (next.reason === 'security_prompt') fail('security_prompt');
           if (next.reason === 'locked') fail('locked');
@@ -527,15 +546,19 @@ export class RefreshEngine {
     }
     const form = ctx.adapter.loginForm(page, c);
     if (!form) return fail('layout_changed');
+    const present = (['username', 'password'] as const).filter((k) => typeof form[k] === 'string' && form[k] !== '');
+    if (present.length === 0) return fail('layout_changed');
 
-    // Credentials are filled once per step. Seeing the login page again means the bank refused them,
-    // unless it says the CAPTCHA in the form was wrong. Never re-submitting refused credentials avoids lockouts.
-    if (ctx.credentialsFilled) {
+    // Each credential field is filled once per step. A login page whose fields were all filled already
+    // means the bank refused them, unless it says the CAPTCHA in the form was wrong. Never
+    // re-submitting refused credentials avoids lockouts. A page with a field not yet filled is the
+    // next page of a login spread over pages (PNB: User ID, then password).
+    if (present.every((k) => ctx.credentialsFilled.has(k))) {
       if (!wrongCaptcha || !form.captcha) fail('login_rejected');
       if (ctx.mode === 'autofill') {
         // The user typed that CAPTCHA on the page; count it.
         ctx.captcha.attempts += 1;
-        if (ctx.captcha.attempts >= this.opts.maxCaptchaAttempts) fail('captcha_wrong');
+        if (ctx.captcha.attempts >= this.captchaCap(ctx)) fail('captcha_wrong');
       }
     } else if (wrongCaptcha && !form.captcha) {
       fail('login_rejected');
@@ -550,21 +573,29 @@ export class RefreshEngine {
       state = got.state;
     }
 
-    const fields: Array<[string, string | SecretRef, string]> = [
-      [form.username, secretRef(ctx.login.id, 'username'), 'Fill username'],
-      [form.password, secretRef(ctx.login.id, 'password'), 'Fill password'],
-    ];
+    const fields: Array<[string, string | SecretRef, string]> = present.map((k) => [
+      form[k] as string,
+      secretRef(ctx.login.id, k),
+      k === 'username' ? 'Fill username' : 'Fill password',
+    ]);
     if (form.captcha && captchaValue !== null) fields.push([form.captcha.input, captchaValue, 'Fill CAPTCHA']);
     for (const [selector, value, label] of fields) {
       const ok = await this.fillOnSamePage(ctx, state, selector, value, label);
       if (!ok) return; // the page changed under us; the next round looks at it again
     }
-    ctx.credentialsFilled = true;
+    // Marked only once every field of this page is in, as before: a page that changed mid-fill is filled again.
+    for (const k of present) ctx.credentialsFilled.add(k);
     if (ctx.mode === 'autofill') {
       await this.waitOnPage(ctx, 'login', state, this.loginDeadline(ctx));
       return;
     }
     await this.submitOnce(ctx, state, form.submit, 'Submit login');
+  }
+
+  /** CAPTCHA tries per window: the engine's cap, lowered by the adapter when its bank needs fewer. */
+  private captchaCap(ctx: StepCtx): number {
+    const own = ctx.adapter.maxCaptchaAttempts;
+    return typeof own === 'number' && Number.isInteger(own) && own >= 1 ? Math.min(own, this.opts.maxCaptchaAttempts) : this.opts.maxCaptchaAttempts;
   }
 
   private loginDeadline(ctx: StepCtx): number {
@@ -612,7 +643,7 @@ export class RefreshEngine {
     wrongNotice: boolean,
   ): Promise<{ value: string; state: PageState } | null> {
     const state = kind === 'otp' ? ctx.otp : ctx.captcha;
-    const max = kind === 'otp' ? 1 : this.opts.maxCaptchaAttempts;
+    const max = kind === 'otp' ? 1 : this.captchaCap(ctx);
     if (kind === 'otp' && (wrongNotice || state.attempts > 0)) fail('otp_wrong');
     if (kind === 'captcha' && state.attempts >= max) fail('captcha_wrong');
     const deadline = (state.deadline ??= this.clock.now() + this.opts.userWaitMs);
@@ -877,7 +908,12 @@ export class RefreshEngine {
   private async doRead(ctx: StepCtx, account: AccountTarget): Promise<void> {
     const kind = ctx.step.kind;
     const goal: Goal = kind === 'fds' ? { kind: 'fds', account } : { kind: 'balance', account };
-    const page = await this.drive(ctx, goal);
+    // FDs that name no account go to the one account marked as having FDs; with two marked, never guess.
+    if (kind === 'fds' && ctx.adapter.fdsUnlinked && ctx.login.accounts.filter((a) => a.hasFds).length > 1) {
+      fail('fd_owner_ambiguous');
+    }
+    const r = await this.driveRead(ctx, goal);
+    const page = r.page;
     const progress = this.progress(ctx.run, account.id);
     if (kind === 'balance') {
       const reads = ctx.adapter.extractAccounts(page);
@@ -885,11 +921,64 @@ export class RefreshEngine {
       if (!match) return fail('account_not_found');
       if (typeof match.balance !== 'number' || !Number.isFinite(match.balance)) fail('layout_changed');
       progress.balance = match.balance;
+    } else if (ctx.adapter.fdDetails) {
+      progress.fds = await this.readFdDetails(ctx, goal, account, r);
     } else {
       // Rebuilt from known keys only, so nothing else an adapter returns (such as page text) reaches the sink.
       progress.fds = ctx.adapter.extractFds(page, account).map(cleanFd);
     }
     progress.stepIds.push(ctx.step.id);
+  }
+
+  /**
+   * One detail page per FD: list the rows on the FD list page, then for each
+   * row come back to that page, check the row is still the same, open it,
+   * require an FD detail page, and read its maturity date. Any surprise is
+   * layout_changed: a half-read FD list is never saved.
+   */
+  private async readFdDetails(ctx: StepCtx, goal: Goal, account: AccountTarget, first: Read): Promise<FdRead[]> {
+    const reader = ctx.adapter.fdDetails as FdDetailReader;
+    const rows = reader.list(first.page, account);
+    if (!Array.isArray(rows) || rows.length > MAX_FD_DETAILS) fail('layout_changed');
+    for (const row of rows) {
+      if (typeof row.ref !== 'string' || !FD_REF.test(row.ref) || !validAmount(row.principal)) fail('layout_changed');
+      if (row.last4 !== undefined && (typeof row.last4 !== 'string' || !LAST4.test(row.last4))) fail('layout_changed');
+    }
+    // Two rows with one key would open the same detail page twice.
+    if (new Set(rows.map((x) => x.ref)).size !== rows.length) fail('layout_changed');
+    const sameRow = (x: FdRow | undefined, row: FdRow) =>
+      !!x && sameAmount(x.principal, row.principal) && (x.last4 ?? null) === (row.last4 ?? null);
+    const out: FdRead[] = [];
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const at = i === 0 ? first : await this.driveRead(ctx, goal);
+      // The list must still show this row unchanged under its key (rows can move between visits).
+      const now = reader.list(at.page, account);
+      if (!Array.isArray(now) || !sameRow(now.find((x) => x.ref === row.ref), row)) fail('layout_changed');
+      const open = reader.open(at.page, row.ref);
+      if (!open || open.type !== 'click') return fail('layout_changed');
+      const el = at.page.doc.querySelector(open.selector);
+      if (!el || !isActionable(el)) fail('layout_changed');
+      await this.perform(ctx, open, at.state);
+      let d = await this.read(ctx);
+      if (SAME(d.state, at.state)) {
+        // A detail view loaded by XHR: give it the bounded response time before judging.
+        await this.awaitResponse(ctx, at.state);
+        d = await this.read(ctx);
+      }
+      if (d.c.view === 'security_prompt') fail('security_prompt');
+      if (d.c.notice === 'locked') fail('locked');
+      if (d.c.view === 'login') fail('session_lost');
+      if (d.c.view !== 'fd_detail') fail('layout_changed');
+      // A dialog or prompt on the detail page stops the read before anything is taken from it.
+      const verdict = ctx.adapter.next(goal, d.page, d.c);
+      if (verdict.type === 'blocked') fail(verdict.reason === 'security_prompt' ? 'security_prompt' : verdict.reason === 'locked' ? 'locked' : 'layout_changed');
+      const detail = reader.read(d.page);
+      if (detail.principal !== undefined && !sameAmount(detail.principal, row.principal)) fail('layout_changed');
+      if (row.last4 !== undefined && detail.last4 !== undefined && detail.last4 !== row.last4) fail('layout_changed');
+      out.push(cleanFd({ principal: row.principal, maturityDate: detail.maturityDate }));
+    }
+    return out;
   }
 
   private progress(rs: RunState, accountId: string): AccountProgress {
@@ -1172,6 +1261,19 @@ function safeLabel(label: string): string {
 
 const LAST4 = /^\d{4}$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+/** More FD rows than this on one list page is taken as a page the adapter misread. */
+const MAX_FD_DETAILS = 50;
+/** FD row keys are short and value-free (an index), so they can never carry page text. */
+const FD_REF = /^[A-Za-z0-9_-]{1,16}$/;
+
+function validAmount(n: unknown): n is number {
+  return typeof n === 'number' && Number.isFinite(n) && n >= 0;
+}
+
+/** Amounts in rupees with paise: equal to the paisa. */
+function sameAmount(a: unknown, b: number): boolean {
+  return typeof a === 'number' && Number.isFinite(a) && Math.round(a * 100) === Math.round(b * 100);
+}
 
 function cleanFd(fd: FdRead): FdRead {
   if (typeof fd.principal !== 'number' || !Number.isFinite(fd.principal) || fd.principal < 0) fail('layout_changed');

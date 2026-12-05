@@ -36,9 +36,16 @@ export type Stage =
   /** Stop this step; click nothing. */
   | { type: 'blocked'; reason: 'security_prompt' | 'locked' | 'unknown_page' };
 
+/**
+ * The credential fields on the login page now showing. A bank that spreads
+ * its login over pages (PNB: User ID first, then password) returns only the
+ * fields of the current page; at least one of username and password must be
+ * present. The engine fills each field once per step, so a page whose fields
+ * were already filled is taken as the bank refusing them.
+ */
 export interface LoginForm {
-  username: string;
-  password: string;
+  username?: string;
+  password?: string;
   submit: string;
   /** Some banks put the CAPTCHA inside the login form. */
   captcha?: { input: string; image: string };
@@ -77,6 +84,11 @@ export interface BankAdapter {
   /** Highest login mode the engine may use for this bank (HDFC: user_types). */
   maxLoginMode: LoginMode;
   /**
+   * CAPTCHA tries in one window, when the bank needs fewer than the engine's
+   * default (a bank that may count a wrong CAPTCHA toward locking the login).
+   */
+  maxCaptchaAttempts?: number;
+  /**
    * Selectors that match the bank's security prompt. Sent with every action so
    * the host refuses to act if the prompt appeared after the engine's read.
    */
@@ -103,4 +115,42 @@ export interface BankAdapter {
   extractAccounts(page: ParsedPage): AccountRead[];
   /** FDs on this page that belong to `account` (the adapter applies the bank's linking rules). */
   extractFds(page: ParsedPage, account: AccountTarget): FdRead[];
+  /**
+   * For a bank whose FD list lacks the maturity date (PNB): the engine lists
+   * the FD rows on the page where `next` said ready for the fds goal, opens
+   * each row's detail page, reads it, and comes back via `next`. When set,
+   * `extractFds` is not used.
+   */
+  fdDetails?: FdDetailReader;
+  /**
+   * The bank's FDs name no account. The engine then gives them to the one
+   * account of the login marked as having FDs, and fails the FD step as
+   * `fd_owner_ambiguous` when more than one is marked, rather than guess.
+   */
+  fdsUnlinked?: boolean;
+}
+
+/** One FD row on a list page. `ref` is a short, value-free key for the row (an index), never page text. */
+export interface FdRow {
+  ref: string;
+  principal: number;
+  /** Last 4 digits of the deposit's own number, when the row shows it: tells equal-amount FDs apart. */
+  last4?: string;
+}
+
+export interface FdDetail {
+  /** ISO YYYY-MM-DD, or '' when unreadable. */
+  maturityDate: string;
+  /** The amount the detail page shows, to confirm the right row was opened. */
+  principal?: number;
+  /** Last 4 digits of the deposit's number on the detail page, to confirm the right row was opened. */
+  last4?: string;
+}
+
+export interface FdDetailReader {
+  list(page: ParsedPage, account: AccountTarget): FdRow[];
+  /** The click that opens the row's detail page, or null if the row is not on this page. */
+  open(page: ParsedPage, ref: string): Action | null;
+  /** Reads a page the adapter classified as `fd_detail`. */
+  read(page: ParsedPage): FdDetail;
 }
