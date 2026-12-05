@@ -276,7 +276,10 @@ export class RefreshEngine {
     // devices even if this run is stopped, halted or cut off before it reaches that login.
     const blockedAt = this.clock.now();
     for (const s of steps) {
-      if (!attempts.get(s.bankLoginId)?.blocked) continue;
+      const a = attempts.get(s.bankLoginId);
+      if (!a?.blocked) continue;
+      // This device's own marker: known to its record, so it never reads as another device's block.
+      if (s.kind === 'login') a.ledger.stepIds = [...a.ledger.stepIds, s.id].slice(-MAX_LEDGER_STEPS);
       s.status = 'skipped';
       s.errorCode = s.kind === 'login' ? 'login_blocked' : 'login_failed';
       s.finishedAt = blockedAt;

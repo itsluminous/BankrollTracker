@@ -336,11 +336,45 @@ describe('review round 7 (code-review.md)', () => {
         [{ id: `${id}-login`, runId: id, order: 0, bankLoginId: login, accountId: null, kind: 'login', status, errorCode, retryOf: null, startedAt: at, finishedAt: at + 1 }],
       );
     const t = clock.now();
-    await add('a1', t - 3000, 'done', null, null); // phone A: PNB logged in
+    // Phone A: PNB logged in, HDFC's OTP timed out.
+    await runs.createRun(
+      { id: 'a1', recordDate: '2026-12-05', mode: 'full', parentRunId: null, status: 'partial', startedAt: t - 3000, finishedAt: t - 2999 },
+      [
+        { id: 'a1-login', runId: 'a1', order: 0, bankLoginId: LOGIN, accountId: null, kind: 'login', status: 'done', errorCode: null, retryOf: null, startedAt: t - 3000, finishedAt: t - 2999 },
+        { id: 'a1-hdfc', runId: 'a1', order: 1, bankLoginId: 'hdfc-1', accountId: null, kind: 'login', status: 'failed', errorCode: 'otp_timeout', retryOf: null, startedAt: t - 3000, finishedAt: t - 2999 },
+      ],
+    );
     await add('b1', t - 2000, 'failed', 'login_rejected', null); // phone B, later: PNB refused
     await add('d', t - 1000, 'failed', 'otp_timeout', 'a1', 'hdfc-1'); // phone A: a retry of a1's other bank, now the latest run
     const blocks = await loginBlocks(new DeviceStore(runs), [pnbAdapter], [pnbLogin(LOGIN)], '2026-12-05', 3);
     expect(blocks.map((b) => b.cause)).toEqual(['login_rejected']);
+  });
+});
+
+describe('review round 8 (code-review.md)', () => {
+  it('R8-1: after the user clears on one phone and logs in there, the other phone stops blocking and leaves no marker', async () => {
+    const runs = new MemoryRefreshStore();
+    const clock = new FakeClock();
+    const aStore = new DeviceStore(runs);
+    const bStore = new DeviceStore(runs);
+    // Phone A: PNB refused. Phone B: inherits the block and skips the login.
+    const a = pnbRig({ clock, store: aStore, scenario: { password: 'WRONG-PASS' }, answers: [{ value: SENTINEL.captcha }] });
+    await a.run();
+    clock.advance(60_000);
+    const b = pnbRig({ clock, store: bStore, answers: [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }, { value: SENTINEL.captcha }, { value: SENTINEL.otp }] });
+    const b1 = await b.run({ mode: 'full' });
+    expect(b1.steps[0]).toMatchObject({ errorCode: 'login_blocked' });
+    // Phone A: the user checked, clears, and the login succeeds there.
+    clock.advance(60_000);
+    await clearLoginBlock(aStore, LOGIN, '2026-12-05', clock.now());
+    const a2 = await pnbRig({ clock, store: aStore, answers: [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }] }).run({ mode: 'full' });
+    expect(a2.steps[0]).toMatchObject({ status: 'done' });
+    // Phone B: no block any more; it logs in, so it writes no marker that would block phone A again.
+    clock.advance(60_000);
+    expect(await loginBlocks(bStore, [pnbAdapter], [pnbLogin(LOGIN)], '2026-12-05', 3)).toEqual([]);
+    const b2 = await b.run({ mode: 'full' });
+    expect(b2.steps[0]).toMatchObject({ status: 'done' });
+    expect(await loginBlocks(aStore, [pnbAdapter], [pnbLogin(LOGIN)], '2026-12-05', 3)).toEqual([]);
   });
 });
 

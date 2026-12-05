@@ -39,6 +39,10 @@ function daysBefore(date: string, n: number): string | null {
 
 export const isRefusal = (code: ErrorCode | null): code is RefusalCode => code !== null && (REFUSAL_CODES as readonly string[]).includes(code);
 
+/** The bank accepted the password in this login step (logged in, or the OTP page followed). */
+const isAccepted = (s: RefreshStep): boolean =>
+  s.status === 'done' || (s.status === 'failed' && s.errorCode !== null && ACCEPTED_CODES.includes(s.errorCode));
+
 /** The adapter's attempt-lock limit, or null when the bank declares none. */
 export function attemptLimitOf(adapter: BankAdapter): number | null {
   const n = adapter.loginAttemptLimit;
@@ -131,7 +135,21 @@ export function attemptState(
 ): AttemptState | null {
   const limit = attemptLimitOf(adapter);
   if (limit === null) return null;
-  const ledger = policy?.loginAttempts ? copyLedger(policy.loginAttempts) : emptyLedger();
+  let ledger = policy?.loginAttempts ? copyLedger(policy.loginAttempts) : emptyLedger();
+  // A record whose steps all lie behind a newer accepted login (another device logged in since, for
+  // example after the user cleared the block there) is settled by that login. The fail-closed
+  // record of unreadable storage (MAX_REFUSED_SUBMITS) never is.
+  if (ledger.refusedSubmits < MAX_REFUSED_SUBMITS) {
+    const ids = new Set(ledger.stepIds);
+    for (const s of history) {
+      if (s.bankLoginId !== bankLoginId) continue;
+      if (s.id === ledger.settledStepId || ids.has(s.id)) break;
+      if (isAccepted(s)) {
+        ledger = { ...emptyLedger(), settledStepId: s.id };
+        break;
+      }
+    }
+  }
   const known = new Set(ledger.stepIds);
   let refused = ledger.refusedSubmits;
   let cause: BlockCause | null = ledger.refusedWith;
@@ -140,10 +158,11 @@ export function attemptState(
   for (const s of history) {
     if (s.bankLoginId !== bankLoginId) continue;
     if (s.id === ledger.settledStepId) break;
-    if (s.status === 'done' || (s.status === 'failed' && s.errorCode !== null && ACCEPTED_CODES.includes(s.errorCode))) break;
+    if (isAccepted(s)) break;
     if (s.status === 'failed' && isRefusal(s.errorCode)) cause ??= s.errorCode;
-    if (s.errorCode === 'login_blocked') blockedSeen = true;
     if (known.has(s.id)) continue;
+    // Another device's marker: it was blocked there (this device's own markers are in its record).
+    if (s.errorCode === 'login_blocked') blockedSeen = true;
     // Never started (a run cut off before it), skipped, or no adapter: no password was submitted.
     if (s.status === 'pending' || s.status === 'skipped' || s.errorCode === 'no_adapter') continue;
     refused += stepSubmitMax(adapter, engineCaptchaMax);
