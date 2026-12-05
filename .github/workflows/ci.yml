@@ -3,7 +3,8 @@ name: CI
 # Runs on pushes and pull requests to master. Uses no repository secrets:
 # the web export and the APKs are built with placeholder Supabase values.
 # No step opens a bank site: the Android unit tests are plain JUnit and
-# nothing here runs an emulator, Robolectric or a browser.
+# nothing here runs an emulator, Robolectric or a browser. The debug APK is
+# not uploaded, because it contains the debug-only bank login probe.
 on:
   push:
     branches: [ master ]
@@ -95,13 +96,3 @@ jobs:
             android/app/build/test-results/
           retention-days: 7
           if-no-files-found: ignore
-      # The debug APK contains the bank probe and is signed with a throwaway
-      # debug key, so it is kept only for pushes to master, for a short time.
-      - name: Upload debug APK
-        if: github.event_name == 'push'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: app-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 7
-          if-no-files-found: error

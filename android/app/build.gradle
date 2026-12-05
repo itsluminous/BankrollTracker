@@ -3,7 +3,7 @@ apply plugin: 'com.android.application'
 // Release version and signing come from environment variables so CI can set
 // them without committing anything. See docs/android-release.md.
 //
-// VERSION_NAME / VERSION_CODE: default "1.0" / 1 for local builds.
+// ANDROID_VERSION_NAME / ANDROID_VERSION_CODE: default "1.0" / 1 for local builds.
 // ANDROID_SIGNING_STORE_FILE, ANDROID_SIGNING_STORE_PASSWORD,
 // ANDROID_SIGNING_KEY_ALIAS, ANDROID_SIGNING_KEY_PASSWORD: set all four to
 // sign the release build; set none to build it unsigned. Setting only some of
@@ -14,10 +14,10 @@ def envOrNull = { String name ->
     return (value == null || value.trim().isEmpty()) ? null : value
 }
 
-def appVersionName = envOrNull('VERSION_NAME') ?: '1.0'
-def versionCodeRaw = envOrNull('VERSION_CODE') ?: '1'
+def appVersionName = envOrNull('ANDROID_VERSION_NAME') ?: '1.0'
+def versionCodeRaw = envOrNull('ANDROID_VERSION_CODE') ?: '1'
 if (!(versionCodeRaw ==~ /[0-9]{1,10}/) || versionCodeRaw.toLong() < 1L || versionCodeRaw.toLong() > 2100000000L) {
-    throw new GradleException("VERSION_CODE must be a whole number from 1 to 2100000000")
+    throw new GradleException("ANDROID_VERSION_CODE must be a whole number from 1 to 2100000000")
 }
 def appVersionCode = versionCodeRaw.toInteger()
 

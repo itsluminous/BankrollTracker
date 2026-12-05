@@ -2,23 +2,32 @@
 # Checks that a release APK contains none of the debug-only bank probe
 # (android/app/src/debug), and no real Supabase project values in its web assets.
 #
-# Usage: check-release-gating.sh [--allow-real-supabase] <release.apk> [<debug.apk>]
+# Usage: check-release-gating.sh [--allow-real-supabase] [--aab <release.aab>] <release.apk> [<debug.apk>]
+# --aab also checks the release bundle's dex files for probe classes.
 # The optional debug APK is a positive control: it must contain the probe, so a
 # broken check (wrong package name, empty dex dump) cannot pass silently.
 # CI builds with placeholder Supabase values, so by default any supabase.co URL
 # or JWT-shaped string in the web assets fails the check. The release workflow
 # builds with the real public URL and anon key and passes --allow-real-supabase.
+# Without that flag, if NEXT_PUBLIC_SUPABASE_URL is set (CI sets the placeholder),
+# its host must appear in the assets, proving the placeholder build was checked.
 #
 # Needs ANDROID_HOME with build-tools (dexdump, aapt2) and unzip.
 set -euo pipefail
 
 allow_real_supabase=0
-if [ "${1-}" = "--allow-real-supabase" ]; then
-  allow_real_supabase=1
-  shift
-fi
+release_aab=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --allow-real-supabase) allow_real_supabase=1; shift ;;
+    --aab) release_aab=${2-}; [ -n "$release_aab" ] || { echo "--aab needs a file" >&2; exit 2; }; shift 2 ;;
+    --) shift; break ;;
+    -*) echo "unknown option $1" >&2; exit 2 ;;
+    *) break ;;
+  esac
+done
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
-  echo "usage: $0 [--allow-real-supabase] <release.apk> [<debug.apk>]" >&2
+  echo "usage: $0 [--allow-real-supabase] [--aab <release.aab>] <release.apk> [<debug.apk>]" >&2
   exit 2
 fi
 release_apk=$1
@@ -26,6 +35,10 @@ debug_apk=${2-}
 
 if [ -z "${ANDROID_HOME-}" ]; then
   echo "ANDROID_HOME is not set" >&2
+  exit 2
+fi
+if [ ! -d "$ANDROID_HOME/build-tools" ]; then
+  echo "no build-tools under $ANDROID_HOME/build-tools" >&2
   exit 2
 fi
 build_tools_version=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort -V | tail -1)
@@ -44,30 +57,33 @@ done
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-probe_class_count() {
-  local apk=$1 dir
+# Prints "<total classes> <probe classes>" for the dex files in an APK or AAB.
+# Fails if any dex file cannot be dumped or has no classes, so a dexdump error
+# can never read as "no probe classes".
+dex_counts() {
+  local archive=$1 pattern=$2 dir dex dump n total=0 probe=0 files=0
   dir=$(mktemp -d "$work/dex.XXXXXX")
-  unzip -q -o "$apk" 'classes*.dex' -d "$dir"
-  local total=0 n dex
-  for dex in "$dir"/classes*.dex; do
-    [ -e "$dex" ] || continue
-    n=$("$bt/dexdump" "$dex" | grep -c "Class descriptor  : 'Lapp/bankrolltracker/probe/" || true)
+  unzip -q -o "$archive" "$pattern" -d "$dir"
+  while IFS= read -r dex; do
+    files=$((files + 1))
+    dump="$dex.txt"
+    if ! "$bt/dexdump" "$dex" > "$dump" 2>"$dump.err"; then
+      echo "dexdump failed on $(basename "$dex")" >&2
+      return 1
+    fi
+    n=$(grep -c "Class descriptor  :" "$dump" || true)
+    if [ "$n" -eq 0 ]; then
+      echo "no classes in $(basename "$dex")" >&2
+      return 1
+    fi
     total=$((total + n))
-  done
-  echo "$total"
-}
-
-total_class_count() {
-  local apk=$1 dir
-  dir=$(mktemp -d "$work/dex.XXXXXX")
-  unzip -q -o "$apk" 'classes*.dex' -d "$dir"
-  local total=0 n dex
-  for dex in "$dir"/classes*.dex; do
-    [ -e "$dex" ] || continue
-    n=$("$bt/dexdump" "$dex" | grep -c "Class descriptor  :" || true)
-    total=$((total + n))
-  done
-  echo "$total"
+    probe=$((probe + $(grep -c "Class descriptor  : 'Lapp/bankrolltracker/probe/" "$dump" || true)))
+  done < <(find "$dir" -type f -name '*.dex')
+  if [ "$files" -eq 0 ]; then
+    echo "no dex files matching $pattern in $archive" >&2
+    return 1
+  fi
+  echo "$total $probe"
 }
 
 manifest() {
@@ -85,8 +101,7 @@ echo "build-tools: $build_tools_version"
 echo "=== release: $release_apk ==="
 [ -f "$release_apk" ] || { echo "no such file: $release_apk" >&2; exit 2; }
 rel_manifest=$(manifest "$release_apk")
-rel_classes=$(total_class_count "$release_apk")
-rel_probe=$(probe_class_count "$release_apk")
+read -r rel_classes rel_probe < <(dex_counts "$release_apk" 'classes*.dex') || { echo "could not read dex files in $release_apk" >&2; exit 2; }
 rel_launchers=$(grep -c 'android.intent.category.LAUNCHER' <<<"$rel_manifest" || true)
 rel_nsc=$(grep -c 'networkSecurityConfig' <<<"$rel_manifest" || true)
 rel_debuggable=$(grep -c 'debuggable' <<<"$rel_manifest" || true)
@@ -94,13 +109,14 @@ rel_probe_components=$(grep -c -E 'BankProbe|app\.bankrolltracker\.probe' <<<"$r
 assets_dir=$(mktemp -d "$work/assets.XXXXXX")
 unzip -q -o "$release_apk" 'assets/*' -d "$assets_dir" || true
 # grep exits 1 when nothing matches; that is the passing case, not an error.
-rel_supabase=$({ grep -r -l -I -F 'supabase.co' "$assets_dir" || true; } | wc -l | tr -d ' ')
+# A real project URL is https://<20-char ref>.supabase.co (or .supabase.in).
+rel_supabase=$({ grep -r -l -I -E 'https://[a-z0-9]{20}\.supabase\.(co|in)' "$assets_dir" || true; } | wc -l | tr -d ' ')
 rel_jwt=$({ grep -r -l -I -E 'eyJ[A-Za-z0-9_-]+\.eyJ' "$assets_dir" || true; } | wc -l | tr -d ' ')
 rel_assets=$(find "$assets_dir" -type f | wc -l | tr -d ' ')
 
 echo "classes: $rel_classes, probe classes: $rel_probe, LAUNCHER entries: $rel_launchers"
 echo "networkSecurityConfig: $rel_nsc, debuggable: $rel_debuggable, probe components: $rel_probe_components"
-echo "asset files: $rel_assets, files with supabase.co: $rel_supabase, files with JWT-shaped strings: $rel_jwt"
+echo "asset files: $rel_assets, files with a Supabase project URL: $rel_supabase, files with JWT-shaped strings: $rel_jwt"
 
 [ "$rel_classes" -gt 0 ] || fail "release APK has no classes (dex dump failed?)"
 [ "$rel_probe" -eq 0 ] || fail "release APK contains $rel_probe probe classes"
@@ -110,16 +126,32 @@ echo "asset files: $rel_assets, files with supabase.co: $rel_supabase, files wit
 [ "$rel_probe_components" -eq 0 ] || fail "release manifest names probe components"
 [ "$rel_assets" -gt 0 ] || fail "release APK has no assets (web export missing?)"
 if [ "$allow_real_supabase" -eq 0 ]; then
-  [ "$rel_supabase" -eq 0 ] || fail "release assets contain supabase.co (real project values?)"
+  [ "$rel_supabase" -eq 0 ] || fail "release assets contain a Supabase project URL (real project values?)"
   [ "$rel_jwt" -eq 0 ] || fail "release assets contain a JWT-shaped string"
+  # Positive proof the build used the placeholder: CI sets NEXT_PUBLIC_SUPABASE_URL.
+  if [ -n "${NEXT_PUBLIC_SUPABASE_URL-}" ]; then
+    placeholder_host=${NEXT_PUBLIC_SUPABASE_URL#*://}
+    placeholder_host=${placeholder_host%%/*}
+    rel_placeholder=$({ grep -r -l -I -F "$placeholder_host" "$assets_dir" || true; } | wc -l | tr -d ' ')
+    echo "files with the placeholder host $placeholder_host: $rel_placeholder"
+    [ "$rel_placeholder" -gt 0 ] || fail "release assets do not contain the placeholder Supabase host"
+  fi
 else
   echo "supabase asset checks skipped (--allow-real-supabase)"
+fi
+
+if [ -n "$release_aab" ]; then
+  echo "=== release bundle: $release_aab ==="
+  [ -f "$release_aab" ] || { echo "no such file: $release_aab" >&2; exit 2; }
+  read -r aab_classes aab_probe < <(dex_counts "$release_aab" 'base/dex/*.dex') || { echo "could not read dex files in $release_aab" >&2; exit 2; }
+  echo "classes: $aab_classes, probe classes: $aab_probe"
+  [ "$aab_probe" -eq 0 ] || fail "release bundle contains $aab_probe probe classes"
 fi
 
 if [ -n "$debug_apk" ]; then
   echo "=== positive control (debug): $debug_apk ==="
   [ -f "$debug_apk" ] || { echo "no such file: $debug_apk" >&2; exit 2; }
-  dbg_probe=$(probe_class_count "$debug_apk")
+  read -r _ dbg_probe < <(dex_counts "$debug_apk" 'classes*.dex') || { echo "could not read dex files in $debug_apk" >&2; exit 2; }
   dbg_launchers=$(manifest "$debug_apk" | grep -c 'android.intent.category.LAUNCHER' || true)
   echo "probe classes: $dbg_probe, LAUNCHER entries: $dbg_launchers"
   [ "$dbg_probe" -gt 0 ] || fail "debug APK has no probe classes, so this check cannot see the probe"

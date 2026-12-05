@@ -24,6 +24,9 @@ concurrency:
 jobs:
   android-release:
     runs-on: ubuntu-latest
+    # Deployment rules and reviewers for this environment are set in the
+    # repository settings (docs/android-release.md).
+    environment: android-release
     timeout-minutes: 45
     env:
       NEXT_TELEMETRY_DISABLED: '1'
@@ -108,6 +111,7 @@ jobs:
       - name: Check the release APK has no debug probe
         run: >-
           .github/scripts/check-release-gating.sh --allow-real-supabase
+          --aab android/app/build/outputs/bundle/release/app-release.aab
           android/app/build/outputs/apk/release/app-release.apk
           android/app/build/outputs/apk/debug/app-debug.apk
 
@@ -117,19 +121,24 @@ jobs:
           bt="$ANDROID_HOME/build-tools/$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort -V | tail -1)"
           apk=android/app/build/outputs/apk/release/app-release.apk
           aab=android/app/build/outputs/bundle/release/app-release.aab
-          "$bt/apksigner" verify --print-certs "$apk" | grep -E 'certificate (DN|SHA-256 digest):'
+          certs=$("$bt/apksigner" verify --print-certs "$apk")
+          grep -E 'certificate (DN|SHA-256 digest):' <<<"$certs"
+          if grep -q 'CN=Android Debug' <<<"$certs"; then
+            echo "::error::APK is signed with an Android debug certificate"
+            exit 1
+          fi
           # jarsigner exits 0 for an unsigned file, so require its "verified" line.
           jar_out=$(jarsigner -verify "$aab")
           grep -q '^jar verified\.' <<<"$jar_out" || { echo "::error::AAB is not signed"; exit 1; }
           mkdir -p release-out
-          cp "$apk" "release-out/bankrolltracker-${VERSION_NAME}.apk"
-          cp "$aab" "release-out/bankrolltracker-${VERSION_NAME}.aab"
+          cp "$apk" "release-out/bankrolltracker-${ANDROID_VERSION_NAME}.apk"
+          cp "$aab" "release-out/bankrolltracker-${ANDROID_VERSION_NAME}.aab"
           (cd release-out && sha256sum ./* > SHA256SUMS && cat SHA256SUMS)
 
       - name: Upload release files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bankrolltracker-release-${{ env.VERSION_NAME }}
+          name: bankrolltracker-release-${{ env.ANDROID_VERSION_NAME }}
           path: release-out/
           retention-days: 30
           if-no-files-found: error
