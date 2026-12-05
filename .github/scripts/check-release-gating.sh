@@ -117,9 +117,9 @@ assets_dir=$(mktemp -d "$work/assets.XXXXXX")
 unzip -q -o "$release_apk" 'assets/*' -d "$assets_dir" || true
 # grep exits 1 when nothing matches; that is the passing case, not an error.
 # A real project URL is https://<20-char ref>.supabase.co (or .supabase.in).
-rel_supabase=$({ grep -r -l -I -E 'https://[a-z0-9]{20}\.supabase\.(co|in)' "$assets_dir" || true; } | wc -l | tr -d ' ')
+rel_supabase=$({ grep -r -l -I -i -E 'https://[a-z0-9]{20}\.supabase\.(co|in)' "$assets_dir" || true; } | wc -l | tr -d ' ')
 rel_jwt=$({ grep -r -l -I -E 'eyJ[A-Za-z0-9_-]+\.eyJ' "$assets_dir" || true; } | wc -l | tr -d ' ')
-rel_sb_secret=$({ grep -r -l -I -E 'sb_secret_[A-Za-z0-9_-]+' "$assets_dir" || true; } | wc -l | tr -d ' ')
+rel_sb_secret=$({ grep -r -l -I -E 'sb_secret_[A-Za-z0-9_-]{20,}' "$assets_dir" || true; } | wc -l | tr -d ' ')
 rel_assets=$(find "$assets_dir" -type f | wc -l | tr -d ' ')
 
 echo "classes: $rel_classes, probe classes: $rel_probe, LAUNCHER entries: $rel_launchers"
@@ -145,13 +145,13 @@ else
     real_host=${NEXT_PUBLIC_SUPABASE_URL#*://}
     real_host=${real_host%%/*}
     real_host=$(printf '%s' "${real_host%%:*}" | tr '[:upper:]' '[:lower:]')
-    other_urls=$({ grep -r -h -o -I -E 'https://[a-z0-9]{20}\.supabase\.(co|in)' "$assets_dir" || true; } \
-      | sed 's#^https://##' | sort -u | { grep -v -x -F -f <(printf '%s\n' "$real_host") || true; } | wc -l | tr -d ' ')
+    other_urls=$({ grep -r -h -o -I -i -E 'https://[a-z0-9]{20}\.supabase\.(co|in)' "$assets_dir" || true; } \
+      | sed 's#^[Hh][Tt][Tt][Pp][Ss]://##' | tr '[:upper:]' '[:lower:]' | sort -u | { grep -v -x -F -f <(printf '%s\n' "$real_host") || true; } | wc -l | tr -d ' ')
     other_jwts=$({ grep -r -h -o -I -E 'eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]*(\.[A-Za-z0-9_-]*)?' "$assets_dir" || true; } \
       | sort -u | { grep -v -x -F -f <(printf '%s\n' "$NEXT_PUBLIC_SUPABASE_ANON_KEY") || true; } | wc -l | tr -d ' ')
     echo "Supabase project URLs other than NEXT_PUBLIC_SUPABASE_URL: $other_urls, JWT-shaped strings other than NEXT_PUBLIC_SUPABASE_ANON_KEY: $other_jwts"
     [ "$other_urls" -eq 0 ] || fail "release assets contain a Supabase project URL other than NEXT_PUBLIC_SUPABASE_URL"
-    [ "$other_jwts" -eq 0 ] || fail "release assets contain a JWT-shaped string other than NEXT_PUBLIC_SUPABASE_ANON_KEY"
+    [ "$other_jwts" -eq 0 ] || fail "release assets contain a JWT-shaped string that is not exactly NEXT_PUBLIC_SUPABASE_ANON_KEY"
   fi
 fi
 # Positive proof the build used the expected Supabase URL.

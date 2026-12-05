@@ -33,7 +33,8 @@ any `.env` or `.env.local` file. The script:
 If both variables are already set in the environment and no `--secret-file` is
 given, the script uses them and does not read the file; `--secret-file` takes
 precedence over the environment. In a git worktree, which has no
-`automation/.secret`, pass the main checkout's file:
+`automation/.secret`, pass the main checkout's file (a relative path is taken
+from the directory the command is typed in):
 
 ```bash
 npm run build:android:debug -- --secret-file /path/to/BankrollTracker/automation/.secret

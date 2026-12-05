@@ -46,10 +46,11 @@ while [ "$#" -gt 0 ]; do
       ;;
   esac
 done
-# A relative --secret-file is relative to where the script was started.
+# A relative --secret-file is relative to the directory the command was typed
+# in (npm runs scripts from the repository root but exports INIT_CWD).
 case "$secret_file" in
   ''|/*) ;;
-  *) secret_file=$PWD/$secret_file ;;
+  *) secret_file=${INIT_CWD:-$PWD}/$secret_file ;;
 esac
 cd "$repo_root"
 
