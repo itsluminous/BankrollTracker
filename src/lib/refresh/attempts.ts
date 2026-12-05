@@ -258,14 +258,16 @@ export async function clearLoginBlock(
   // it counted. The record cannot tell them apart, so none of them is a settle point by itself.
   const recorded = new Set(policy0?.loginAttempts?.stepIds ?? []);
   const prevSettled = policy0?.loginAttempts?.settledStepId ?? null;
-  // Settle at the newest step that has ended, or whose run ended or was cut off (STALE_RUN_MS, the
-  // retry offer's rule): a step still running on another device may yet be refused. Another
+  // Settle at the newest step that has ended; a step still running on another device may yet be
+  // refused, and one whose run ended or was cut off (STALE_RUN_MS, the retry offer's rule) is kept
+  // in the record instead (its submits are not counted, a refusal stored later still is). Another
   // device's step under a later date is no settle point (laterDate): its clock may be ahead, so a
   // refusal stored after it could sort below it and be hidden. This device's own accepted login
   // there (its previous settle point) still is.
   const ended: ReadonlyArray<RefreshStep['status']> = ['done', 'failed', 'skipped'];
   let newest: RefreshStep | undefined;
   const above: RefreshStep[] = [];
+  const cutOff = new Set<string>();
   for (const s of history) {
     if (s.bankLoginId !== bankLoginId) continue;
     const settles = !laterDate.has(s) || (s.id === prevSettled && isAccepted(s));
@@ -276,16 +278,17 @@ export async function clearLoginBlock(
     if (settles) {
       const run = await store.getRun(s.runId);
       if (!run || run.status !== 'running' || now - Math.max(run.startedAt, s.startedAt ?? run.startedAt) >= STALE_RUN_MS) {
-        newest = s;
-        break;
+        // Cut off (or its run ended without it): it submits nothing more, but it may still be stored
+        // as refused later. Known to the record rather than the settle point, so that is still read.
+        cutOff.add(s.id);
       }
     }
     above.push(s);
   }
-  // Recorded steps above the settle point stay in the record: their submits are not counted again
-  // (a crashed run of this device's own), and one that ends refused still blocks (attemptState reads
-  // a refusal before it skips a known step).
-  const stepIds = above.filter((s) => recorded.has(s.id)).map((s) => s.id).reverse().slice(-MAX_LEDGER_STEPS);
+  // Recorded and cut-off steps above the settle point stay in the record: their submits are not
+  // counted (a crashed run of this device's own clears at once), and one that ends refused still
+  // blocks (attemptState reads a refusal before it skips a known step).
+  const stepIds = above.filter((s) => recorded.has(s.id) || cutOff.has(s.id)).map((s) => s.id).reverse().slice(-MAX_LEDGER_STEPS);
   const settledStepId = newest?.id ?? prevSettled;
   // Read again right before the write: the reads above awaited, and a policy store that compares a
   // write with its last view (DbPolicyStore) must see this write's caps as the view spread back.

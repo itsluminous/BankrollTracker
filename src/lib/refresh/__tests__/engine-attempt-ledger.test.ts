@@ -346,7 +346,9 @@ describe('review round 5 (code-review.md)', () => {
       [{ id: 'b-stuck', runId: 'b-dead', order: 0, bankLoginId: LOGIN, accountId: null, kind: 'login', status: 'running', errorCode: null, retryOf: null, startedAt: r.clock.now() + 1, finishedAt: null }],
     );
     await clearLoginBlock(store, LOGIN, '2026-12-05', r.clock.now() + 2 * 60 * 60 * 1000);
-    expect((await store.getLoginPolicy(LOGIN))?.loginAttempts?.settledStepId).toBe('b-stuck');
+    // Integration review round 8: the cut-off step is kept known in the record (its submits not
+    // counted, a refusal stored for it later still read) rather than made the settle point.
+    expect((await store.getLoginPolicy(LOGIN))?.loginAttempts?.stepIds).toContain('b-stuck');
     expect(await loginBlocks(store, [pnbAdapter], [pnbLogin(LOGIN)], '2026-12-05', 3)).toEqual([]);
   });
 });

@@ -238,6 +238,34 @@ describe('a clear after this phone counted other phones\' steps (review round 7)
   });
 });
 
+describe('a clear past another phone\'s cut-off login (review round 8)', () => {
+  it('keeps that login known, so a refusal stored for it later still blocks this phone', async () => {
+    const runs = new MemoryRefreshStore();
+    const clock = new FakeClock();
+    const login = hdfcLogin('hdfc-1', { loginMode: 'autofill' });
+    const aStore = new DeviceStore(runs);
+    const a = adapterRig({ adapter: hdfcAdapter, host: (c) => hdfcHost(c, { password: 'WRONG-PASS' }, [login.id]), logins: [login], store: aStore as unknown as MemoryRefreshStore, clock });
+    hdfcPerson(a.clock, a.host, { typesCredentials: false, tapsSignIn: true, typesOtp: false });
+    expect((await a.run({ recordDate: '2026-12-05' })).steps[0]).toMatchObject({ errorCode: 'login_rejected' });
+    // Phone B started a login later and has not stored an outcome for over an hour (suspended).
+    clock.advance(60_000);
+    await runs.createRun(
+      { id: 'b-run', recordDate: '2026-12-05', mode: 'full', parentRunId: null, status: 'running', startedAt: clock.now(), finishedAt: null },
+      [{ id: 'b-step', runId: 'b-run', order: 0, bankLoginId: login.id, accountId: null, kind: 'login', status: 'running', errorCode: null, retryOf: null, startedAt: clock.now(), finishedAt: null }],
+    );
+    clock.advance(2 * 60 * 60 * 1000);
+    await clearLoginBlock(aStore, login.id, '2026-12-05', clock.now());
+    expect((await aStore.getLoginPolicy(login.id))?.loginAttempts?.settledStepId).not.toBe('b-step');
+    // B wakes up and stores HDFC's refusal.
+    await runs.updateStep('b-step', { status: 'failed', errorCode: 'login_rejected', finishedAt: clock.now() });
+    clock.advance(60_000);
+    const again = adapterRig({ adapter: hdfcAdapter, host: (cl) => hdfcHost(cl, {}, [login.id]), logins: [login], store: aStore as unknown as MemoryRefreshStore, clock });
+    const onA = await again.run({ recordDate: '2026-12-05', mode: 'full' });
+    expect(onA.steps[0]).toMatchObject({ status: 'skipped', errorCode: 'login_blocked' });
+    expect(again.host.log.filter((x) => x.op === 'fill')).toEqual([]);
+  });
+});
+
 describe("history across a date boundary, this device's own settle point (review round 4)", () => {
   it('a login this device had accepted under the next date still settles its own earlier refusal', async () => {
     const runs = new MemoryRefreshStore();
