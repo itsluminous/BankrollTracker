@@ -67,8 +67,9 @@ function normal(p: LoginPolicy | null): LoginPolicy | null {
  * Residual: if another read on this shared store (Settings) lands between a
  * caller's read and its spread-back write, after another device lifted the
  * cap, the older prompt cap is written again and the database starts a new
- * 7-day cool-off (fail closed). The engine's own attempts writes have no
- * await between read and write, so they cannot hit this.
+ * 7-day cool-off (fail closed). The engine's own attempts writes, and
+ * clearLoginBlock, read the policy immediately before the write, with no
+ * other await between, so they cannot hit this.
  */
 export class DbPolicyStore implements PolicyStore {
   /** The cap view last returned for each login, so a write can tell whether its cap part changed. */

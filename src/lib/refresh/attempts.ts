@@ -68,7 +68,7 @@ export const basePolicy = (bankLoginId: string): LoginPolicy => ({
 /**
  * Login steps of the runs that matter for counting, newest first: the day's
  * latest run and its parent chain, the chain of `parentRunId`, and every
- * other run of the day (listRuns), for the record date and each of the HISTORY_DAYS - 1 days before, sorted once across all
+ * other run of the day (listRuns), for the record date, the day after it and each of the HISTORY_DAYS - 1 days before, sorted once across all
  * of them. The walk stops at the first accepted step, so each step is placed
  * where it is least able to hide a refusal: an accepted step at its start
  * (the earliest the password can have been accepted), any other step at its
@@ -98,6 +98,10 @@ export async function loginStepHistory(
     for (const r of await store.listRuns(date, MAX_HISTORY_RUNS)) await follow(r);
   };
   await day(recordDate, parentRunId);
+  // The day after too: another device whose clock or time zone is ahead may already store its runs
+  // under the next date (a refusal there must still be seen here).
+  const next = daysBefore(recordDate, -1);
+  if (next) await day(next, null);
   for (let n = 1; n < HISTORY_DAYS; n++) {
     const d = daysBefore(recordDate, n);
     if (d) await day(d, null);
@@ -172,8 +176,10 @@ export function attemptState(
     if (known.has(s.id)) continue;
     // Another device's marker: it was blocked there (this device's own markers are in its record).
     if (s.errorCode === 'login_blocked') blockedSeen = true;
-    // Never started (a run cut off before it), skipped, no adapter, or stopped as session_open (it
-    // fails before any sign-in page is filled or shown to the person): no password was submitted.
+    // Never started (a run cut off before it), skipped, or no adapter: no password was submitted.
+    // Nor session_open: the engine ends a step that way only before it filled any password (the
+    // engine records a step that did as layout_changed instead), and a password the person typed
+    // is never counted in any mode.
     if (s.status === 'pending' || s.status === 'skipped' || s.errorCode === 'no_adapter' || s.errorCode === 'session_open') continue;
     refused += stepSubmitMax(adapter, engineCaptchaMax);
     unknownStepIds.push(s.id);

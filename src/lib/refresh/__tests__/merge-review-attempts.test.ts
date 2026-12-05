@@ -72,6 +72,22 @@ describe('HDFC attempt limit across devices', () => {
   });
 });
 
+describe('history across a date boundary (security review S1)', () => {
+  it("a refusal another phone stored under the next date (its clock or time zone ahead) still blocks this phone", async () => {
+    const runs = new MemoryRefreshStore();
+    const clock = new FakeClock();
+    const login = hdfcLogin('hdfc-1', { loginMode: 'autofill' });
+    const a = adapterRig({ adapter: hdfcAdapter, host: (c) => hdfcHost(c, { password: 'WRONG-PASS' }, [login.id]), logins: [login], store: new DeviceStore(runs) as unknown as MemoryRefreshStore, clock });
+    hdfcPerson(a.clock, a.host, { typesCredentials: false, tapsSignIn: true, typesOtp: false });
+    const onA = await a.run({ recordDate: '2026-12-06' });
+    expect(onA.steps[0]).toMatchObject({ status: 'failed', errorCode: 'login_rejected' });
+    const b = adapterRig({ adapter: hdfcAdapter, host: (c) => hdfcHost(c, {}, [login.id]), logins: [login], store: new DeviceStore(runs) as unknown as MemoryRefreshStore, clock });
+    const onB = await b.run({ recordDate: '2026-12-05' });
+    expect(onB.steps[0]).toMatchObject({ status: 'skipped', errorCode: 'login_blocked' });
+    expect(b.host.log.filter((x) => x.op === 'fill')).toEqual([]);
+  });
+});
+
 describe('a clear racing a cap lifted on another device (DbPolicyStore)', () => {
   it('writes only the attempts record: the lifted cap is not written back', async () => {
     const LOGIN = 'aaaaaaaa-0000-4000-8000-0000000000a1';
