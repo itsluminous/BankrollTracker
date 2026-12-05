@@ -98,6 +98,12 @@ export interface BankWebViewPlugin {
   closeWindow(o: { windowId: string }): Promise<void>;
   setVisible(o: { visible: boolean }): Promise<void>;
   setBounds(o: BankViewBounds | { reset: true }): Promise<void>;
+  /**
+   * Watch-only (false): touches stop at the bank page and it cannot take
+   * focus. true lets the person use it. Script fill and click are unaffected.
+   * Reset to true when the session closes.
+   */
+  setInteractive(o: { interactive: boolean }): Promise<void>;
   viewInfo(): Promise<ViewInfo>;
   /** Closes every bank window and ends the login session (its cookies and web storage are cleared). */
   close(): Promise<void>;

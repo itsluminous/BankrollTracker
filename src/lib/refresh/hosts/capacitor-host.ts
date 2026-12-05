@@ -28,6 +28,8 @@ export interface BankRefreshHost extends RefreshHost {
   viewInfo(): Promise<ViewInfo>;
   /** Places the bank page; null restores the default (bank page above a strip of the app). */
   setBounds(bounds: BankViewBounds | null): Promise<void>;
+  /** Watch-only (false) or the person's to use (true): "Take over" in the Refresh screen. */
+  setInteractive(interactive: boolean): Promise<void>;
   /**
    * Offers the SMS User Consent sheet. Resolves the code when the person
    * taps Allow, or null when SMS autofill is unavailable, declined, timed out
@@ -310,6 +312,10 @@ export class CapacitorRefreshHost implements BankRefreshHost {
 
   async setBounds(bounds: BankViewBounds | null): Promise<void> {
     await this.call(() => this.plugin.setBounds(bounds ?? { reset: true }));
+  }
+
+  async setInteractive(interactive: boolean): Promise<void> {
+    await this.call(() => this.plugin.setInteractive({ interactive }));
   }
 
   async smsCode(signal?: AbortSignal): Promise<string | null> {

@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { listBankAccounts, listBankLogins } from '@/lib/db/bank-refresh-repo';
 import { systemClock, type LoginTarget, type ResultSink } from '@/lib/refresh';
 import type { GetUnlockedVault, RefreshDeps, RefreshPlatform } from './deps';
+import { defaultRefreshPlatform } from './android-platform';
 import { appPolicyStore } from './app-policy-store';
 import type { PolicyStore } from './local-policy-store';
 import { SupabaseRefreshStore } from './supabase-store';
@@ -55,6 +56,10 @@ export const lockedVault: GetUnlockedVault = async () => null;
 
 export function productionRefreshDeps(o: {
   client: SupabaseClient;
+  /**
+   * Omitted: the platform of where the app runs (defaultRefreshPlatform): the
+   * Android one inside the Android app, null in a browser. null forces the web.
+   */
   platform?: RefreshPlatform | null;
   /**
    * The app's vault (VaultContextValue). A run that fills a login asks for it
@@ -68,7 +73,7 @@ export function productionRefreshDeps(o: {
   /** Per-login policies; defaults to the app's shared store (bank_logins caps), which Settings reads too. */
   policies?: PolicyStore;
 }): RefreshDeps {
-  const platform = o.platform ?? null;
+  const platform = o.platform === undefined ? defaultRefreshPlatform() : o.platform;
   return {
     platform,
     store: new SupabaseRefreshStore({

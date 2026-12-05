@@ -39,6 +39,7 @@ export class FakeBankWebViewPlugin implements BankWebViewPlugin {
   scope: string[] = [];
   visible = false;
   bounds: BankViewBounds | { reset: true } | null = null;
+  interactive = true;
   /** What startSmsConsent does next. */
   sms: { code: string } | { error: string } | 'hang' = { error: 'SMS_UNAVAILABLE' };
   smsCancelled = 0;
@@ -186,6 +187,11 @@ export class FakeBankWebViewPlugin implements BankWebViewPlugin {
   async setBounds(o: BankViewBounds | { reset: true }): Promise<void> {
     this.rec('setBounds', o);
     this.bounds = o;
+  }
+
+  async setInteractive(o: { interactive: boolean }): Promise<void> {
+    this.rec('setInteractive', o);
+    this.interactive = o.interactive;
   }
 
   async viewInfo(): Promise<ViewInfo> {

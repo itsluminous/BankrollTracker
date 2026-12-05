@@ -66,7 +66,8 @@ export default function BankrollTrackerClient() {
   const view = searchParams.get("view") === "trend" ? "trend" : "dashboard";
   const isEditing = searchParams.get("editing") === "true";
 
-  // The web app has no bank host, so the Refresh dialog explains that refresh runs in the Android app.
+  // Inside the Android app the Refresh dialog runs a refresh on the native bank page; in a browser,
+  // which has no bank host, it explains that refresh runs in the Android app.
   // A run that fills a saved login asks for the vault through its own unlock prompt.
   const requestUnlock = React.useContext(VaultContext)?.requestUnlock;
   const refreshDeps = React.useMemo(

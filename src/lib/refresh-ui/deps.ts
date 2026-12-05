@@ -36,6 +36,12 @@ export interface RefreshPlatform {
   createHost(secrets: SecretResolver): RefreshHost;
   BankPage: ComponentType<BankPageProps>;
   smsAutofill?: SmsAutofill;
+  /**
+   * Ends the last run's bank login session (closes its windows, clears its
+   * cookies and web storage). Called once the dialog of a finished run is
+   * closed, and when the Refresh button unmounts.
+   */
+  endSession?(): Promise<void>;
 }
 
 /**

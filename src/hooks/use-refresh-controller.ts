@@ -127,6 +127,8 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
     return () => {
       mountedRef.current = false;
       abortRef.current?.abort();
+      // The bank login session of the last run ends with the screen that showed it.
+      depsRef.current.platform?.endSession?.().catch(() => undefined);
     };
   }, []);
 
@@ -317,6 +319,8 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
   const skip = useCallback((stepId: string) => prompter.skip(stepId), [prompter]);
   const reset = useCallback(() => {
     if (runningRef.current) return;
+    // A finished run's bank page stays open (to finish by hand after a security stop) until the dialog closes.
+    depsRef.current.platform?.endSession?.().catch(() => undefined);
     loadSeqRef.current++;
     if (mountedRef.current) {
       setBlocks([]);

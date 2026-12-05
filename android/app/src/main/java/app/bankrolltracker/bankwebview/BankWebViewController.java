@@ -110,11 +110,13 @@ public final class BankWebViewController {
         if (r - l != or - ol || b - t != ob - ot || l != ol || t != ot) applyBounds();
     };
 
-    private FrameLayout container;
+    private TouchGateLayout container;
     private volatile OriginPolicy scope = OriginPolicy.NONE;
     private String focusedId;
     private int seq;
     private boolean visible;
+    /** False while the Refresh screen shows the bank page watch-only: touches stop at the container. */
+    private boolean interactive = true;
     /** Custom bounds in CSS px of the app WebView, or null for the default. */
     private int[] bounds;
     private boolean closed;
@@ -601,6 +603,16 @@ public final class BankWebViewController {
         return visible;
     }
 
+    /** Watch-only (false) or the person's to use (true). Script-driven fill and click are unaffected. */
+    public void setInteractive(boolean on) {
+        interactive = on;
+        if (container != null) container.setInteractive(on);
+    }
+
+    public boolean isInteractive() {
+        return interactive;
+    }
+
     /** Custom bounds in CSS px of the app WebView; null restores the default. */
     public void setBounds(int[] cssRect) {
         bounds = cssRect;
@@ -623,6 +635,7 @@ public final class BankWebViewController {
         visible = false;
         back.setEnabled(false);
         bounds = null;
+        interactive = true;
     }
 
     /** Called when the activity goes away: nothing may run after this. */
@@ -637,7 +650,8 @@ public final class BankWebViewController {
 
     private void ensureContainer() {
         if (container != null) return;
-        container = new FrameLayout(activity);
+        container = new TouchGateLayout(activity);
+        container.setInteractive(interactive);
         container.setBackgroundColor(Color.WHITE);
         container.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
         container.setElevation(8 * activity.getResources().getDisplayMetrics().density);

@@ -219,6 +219,19 @@ public class BankWebViewPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void setInteractive(PluginCall call) {
+        final Boolean on = call.getBoolean("interactive");
+        if (on == null) {
+            call.reject(Codes.BAD_ARGUMENT, Codes.BAD_ARGUMENT);
+            return;
+        }
+        onMain(call, () -> {
+            controller.setInteractive(on);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
     public void setBounds(PluginCall call) {
         final int[] rect;
         if (Boolean.TRUE.equals(call.getBoolean("reset", false))) {

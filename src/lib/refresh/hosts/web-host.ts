@@ -60,6 +60,9 @@ export class UnsupportedRefreshHost implements BankRefreshHost, RefreshHost {
   setBounds(): Promise<void> {
     return refuse();
   }
+  setInteractive(): Promise<void> {
+    return refuse();
+  }
   smsCode(): Promise<string | null> {
     return refuse();
   }
