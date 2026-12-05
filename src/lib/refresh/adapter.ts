@@ -15,7 +15,15 @@ export type Goal =
    * tap its in-between sign-in buttons ("Proceed Here", "Get OTP") only in
    * autofill. An adapter that does not need it ignores it.
    */
-  | { kind: 'login'; mode?: LoginMode }
+  | {
+      kind: 'login';
+      mode?: LoginMode;
+      /**
+       * Selectors the engine already clicked on the document now showing. A click whose effect the
+       * snapshot cannot show (a radio's live checked state) is not asked for again.
+       */
+      tapped?: readonly string[];
+    }
   | { kind: 'balance'; account: AccountTarget }
   | { kind: 'fds'; account: AccountTarget };
 
@@ -142,6 +150,12 @@ export interface BankAdapter {
    * performed; any other action ends the logout.
    */
   logout?(page: ParsedPage, c: Classification): Action | null;
+  /**
+   * In autofill, after the credentials went in, a login page with nothing to fill (a bank's
+   * "continue here" or OTP-method page) waits for the person instead of failing as
+   * layout_changed. Off unless set, so a bank whose login page changed is told at once.
+   */
+  waitsOnLoginSteps?: boolean;
 }
 
 /** One FD row on a list page. `ref` is a short, value-free key for the row (an index), never page text. */

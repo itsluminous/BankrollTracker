@@ -128,6 +128,8 @@ interface StepCtx {
   loginDeadline: number | null;
   otp: CodeState;
   captcha: CodeState;
+  /** Selectors the engine clicked, per document (loadId and navSeq). */
+  tapped: Map<string, Set<string>>;
 }
 
 interface RunState {
@@ -149,6 +151,8 @@ interface PageState {
   view: View;
   notice: PageNotice | undefined;
   origin: string;
+  /** A short hash of the page markup, so a single-page app changing in place is noticed by the click guard. Never stored. */
+  shape: string;
 }
 
 interface Read {
@@ -380,6 +384,11 @@ export class RefreshEngine {
     for (let round = 0; round < MAX_LOGOUT_CLICKS; round++) {
       try {
         await this.settle(ctx);
+        // Only a logged-in page is read: a sign-in or signed-out page the bank sent us to is left unread.
+        const url = await this.focusedUrl(ctx);
+        const st = url && this.isAllowedUrl(adapter, url) ? adapter.urlState(url) : 'unknown';
+        if (st === 'security_prompt') fail('security_prompt');
+        if (st !== 'post_login') return;
         const r = await this.read(ctx);
         if (r.c.view === 'security_prompt') fail('security_prompt');
         const action = adapter.logout(r.page, r.c);
@@ -412,6 +421,7 @@ export class RefreshEngine {
       loginDeadline: null,
       otp: { deadline: null, attempts: 0, lastValue: null },
       captcha: { deadline: null, attempts: 0, lastValue: null },
+      tapped: new Map(),
     };
   }
 
@@ -474,6 +484,10 @@ export class RefreshEngine {
     // A fresh login replaces whatever the window showed, so this one navigation is unguarded.
     await this.host.navigate(adapter.loginUrl, null, ctx.run.signal);
     await this.settle(ctx);
+    // A logged-in page before anyone logged in is a session left open (another login's, perhaps):
+    // reading it could save that person's data under this login. Native URL only; nothing is read.
+    const startUrl = await this.focusedUrl(ctx);
+    if (startUrl && this.isAllowedUrl(adapter, startUrl) && adapter.urlState(startUrl) === 'post_login') fail('session_open');
     if (ctx.mode === 'user_types') {
       // Nothing is injected into the login page: wait on the native URL alone until the bank shows a logged-in page.
       await this.waitForPostLoginUrl(ctx);
@@ -529,10 +543,12 @@ export class RefreshEngine {
       if (c.notice === 'locked') fail('locked');
       if (c.notice === 'bad_credentials') fail('login_rejected');
 
-      const next = ctx.adapter.next(goal, page, c);
+      const tappedHere = ctx.tapped.get(docKey(r.state));
+      const asked: Goal = goal.kind === 'login' ? { ...goal, tapped: tappedHere ? [...tappedHere] : [] } : goal;
+      const next = ctx.adapter.next(asked, page, c);
       switch (next.type) {
         case 'click':
-          if (lastClick && lastClick.selector === next.selector && SAME(lastClick.state, r.state)) {
+          if (lastClick && lastClick.selector === next.selector && SAME(lastClick.state, r.state) && lastClick.state.shape === r.state.shape) {
             // The same click on the same page did nothing (a blocked new tab, a refused or hover-only
             // target). Give a slow page the bounded response time once, then stop instead of clicking again.
             if (lastClick.waited) fail('layout_changed');
@@ -541,6 +557,8 @@ export class RefreshEngine {
             continue;
           }
           lastClick = { selector: next.selector, state: r.state, waited: false };
+          if (!ctx.tapped.has(docKey(r.state))) ctx.tapped.set(docKey(r.state), new Set());
+          (ctx.tapped.get(docKey(r.state)) as Set<string>).add(next.selector);
           await this.perform(ctx, next, r.state);
           continue;
         case 'navigate':
@@ -585,8 +603,9 @@ export class RefreshEngine {
       // Autofill, after the credentials went in: a login page with nothing to fill (a bank's
       // "continue here" or OTP-method page the adapter left to the person) waits for the person,
       // in the same login window, as user_types does.
-      if (ctx.mode === 'autofill' && ctx.credentialsFilled.size > 0) {
-        await this.waitOnPage(ctx, 'login', r.state, this.loginDeadline(ctx));
+      if (ctx.mode === 'autofill' && ctx.credentialsFilled.size > 0 && ctx.adapter.waitsOnLoginSteps === true) {
+        // A page reached late in the login window (after a slow OTP) still gets a short grace.
+        await this.waitOnPage(ctx, 'login', r.state, Math.max(this.loginDeadline(ctx), this.clock.now() + LOGIN_STEP_GRACE_MS));
         return;
       }
       return fail('layout_changed');
@@ -1092,7 +1111,7 @@ export class RefreshEngine {
     return {
       page,
       c,
-      state: { loadId: snap.loadId, navSeq: snap.navSeq, view: c.view, notice: c.notice, origin: originOf(snap.url) as string },
+      state: { loadId: snap.loadId, navSeq: snap.navSeq, view: c.view, notice: c.notice, origin: originOf(snap.url) as string, shape: shapeOf(page.doc) },
     };
   }
 
@@ -1306,6 +1325,18 @@ const LAST4 = /^\d{4}$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 /** Logout is a bank's Logout button and its confirmation. */
 const MAX_LOGOUT_CLICKS = 2;
+/** In autofill, a login page with nothing to fill gets at least this long, even late in the login window. */
+const LOGIN_STEP_GRACE_MS = 60_000;
+
+const docKey = (s: PageState) => `${s.loadId}|${s.navSeq}`;
+
+/** djb2 over the page markup: tells two versions of a document apart, holds no page content. */
+function shapeOf(doc: Document): string {
+  const html = doc.documentElement?.outerHTML ?? '';
+  let h = 5381;
+  for (let i = 0; i < html.length; i++) h = ((h << 5) + h + html.charCodeAt(i)) | 0;
+  return `${html.length}:${(h >>> 0).toString(16)}`;
+}
 /** More FD rows than this on one list page is taken as a page the adapter misread. */
 const MAX_FD_DETAILS = 50;
 /** FD row keys are short and value-free (an index), so they can never carry page text. */

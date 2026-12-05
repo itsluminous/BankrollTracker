@@ -99,6 +99,8 @@ export const ERROR_CODES = [
   'account_not_found',
   /** The bank's FDs name no account, and more than one account of the login is marked as having FDs. */
   'fd_owner_ambiguous',
+  /** The login page showed a logged-in page before anyone logged in: a bank session was still open. */
+  'session_open',
   'login_failed',
   'save_failed',
   'host_error',

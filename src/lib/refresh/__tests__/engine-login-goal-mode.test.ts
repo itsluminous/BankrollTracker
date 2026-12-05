@@ -30,7 +30,7 @@ describe('E1: the login goal carries the login mode', () => {
     const summary = await r.run();
     expect(stepCodes(summary)).toEqual(['login=done', 'balance:1234=done']);
     expect(loginGoals(goals).length).toBeGreaterThan(0);
-    for (const g of loginGoals(goals)) expect(g).toEqual({ kind: 'login', mode: used(r.events) });
+    for (const g of loginGoals(goals)) expect(g).toEqual({ kind: 'login', mode: used(r.events), tapped: expect.any(Array) });
   });
 
   it('read goals are unchanged', async () => {
