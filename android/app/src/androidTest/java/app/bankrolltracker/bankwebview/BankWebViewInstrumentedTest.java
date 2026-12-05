@@ -225,15 +225,20 @@ public class BankWebViewInstrumentedTest {
         // The engine never types into, or submits, a form that posts to another origin.
         assertEquals(Codes.OUT_OF_SCOPE, call(r -> c.fill("#extpost-field", SECRET, g2, r)).code);
         assertEquals(Codes.OUT_OF_SCOPE, call(r -> c.click("#extpost-btn", g2, r)).code);
+        // Also when the selector names something inside the submit button, or the field's label.
+        assertEquals(Codes.OUT_OF_SCOPE, call(r -> c.click("#extpost-span", g2, r)).code);
+        assertEquals(Codes.OUT_OF_SCOPE, call(r -> c.click("#extpost-label", g2, r)).code);
+        // A form whose action is javascript: sends nothing anywhere and stays usable.
+        assertNull(call(r -> c.fill("#js-field", "x", g2, r)).code);
         // A page script that posts there anyway is stopped before the request leaves the phone,
         // and the bank page stays where it was.
+        passedOn.clear();
         assertNull(call(r -> c.click("#script-post", g2, r)).code);
         SystemClock.sleep(2000);
         Map<String, Object> s2 = call(r -> c.snapshot(r)).data;
         assertTrue(String.valueOf(s2.get("url")).startsWith(BASE));
         assertTrue(events.contains("navigationBlocked:win-1"));
         assertFalse("no request to example.com reached the network layer", passedOn.contains("example.com"));
-        assertTrue(passedOn.contains("appassets.androidplatform.net"));
     }
 
     @Test
@@ -288,6 +293,7 @@ public class BankWebViewInstrumentedTest {
         Res img = call(r -> c.captureRect("#captcha", r));
         assertNull(img.code);
         assertEquals("image/png", img.data.get("mime"));
+        assertEquals(Boolean.FALSE, img.data.get("clipped"));
         byte[] png = Base64.decode((String) img.data.get("base64"), Base64.DEFAULT);
         Bitmap bmp = BitmapFactory.decodeByteArray(png, 0, png.length);
         assertNotNull(bmp);

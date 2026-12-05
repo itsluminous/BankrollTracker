@@ -163,7 +163,8 @@ public class BankWebViewCoreTest {
         assertTrue(s.contains("querySelectorAll('script')"));
         // Every field value is dropped (not only password and hidden), plus textarea text and data-* on fields.
         assertTrue(s.contains("querySelectorAll('input,textarea,select')"));
-        assertTrue(s.contains("keep.indexOf(t)<0)el.removeAttribute('value')"));
+        assertTrue(s.contains("keep.indexOf(t)<0&&!shown)el.removeAttribute('value')"));
+        assertTrue("display fields that look like credentials still lose their value", s.contains("pass|otp|pin|cvv|user|login|cust|captcha"));
         assertTrue(s.contains("el.textContent=''"));
         assertTrue(s.contains("indexOf('data-')===0"));
         assertFalse(s.contains("addEventListener"));
@@ -329,6 +330,13 @@ public class BankWebViewCoreTest {
             OtpExtractor.extract("Your OTP is AB12CD. A/c XX 4321"));
         assertNull("two plain numbers, no keyword", OtpExtractor.extract("482915 and 731402"));
         assertEquals("731402", OtpExtractor.extract("Ref 482915. Your one-time password is 731402"));
+        // OTP-first messages with a second number (review round 2): the second number must never win.
+        assertEquals("482915", OtpExtractor.extract("482915 is your OTP for card 4321"));
+        assertEquals("482915", OtpExtractor.extract("482915 is the OTP for A/c no. 50100123"));
+        assertEquals("482915", OtpExtractor.extract("482915 is your OTP. Valid till 10:30 on 05-12-2026. Ref ID 7788"));
+        assertEquals("482915", OtpExtractor.extract("Use OTP 482915 for Rs. 2500 at AMAZON on card ending 4321"));
+        assertEquals("482915", OtpExtractor.extract("OTP for txn of \u20b9 2500 is 482915"));
+        assertNull("both numbers sit next to an OTP keyword", OtpExtractor.extract("OTP 482915 or code 731402"));
         assertNull(OtpExtractor.extract("No code here"));
         assertNull(OtpExtractor.extract("123"));
         assertNull(OtpExtractor.extract("call 1800123456789"));

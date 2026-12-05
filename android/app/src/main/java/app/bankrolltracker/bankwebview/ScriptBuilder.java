@@ -33,9 +33,15 @@ public final class ScriptBuilder {
      * 307 redirect cannot be relied on to stop it). A.a holds the allowed origins.
      */
     private static final String FORM_SCOPE =
-        "function formOk(el){var g=Element.prototype.getAttribute,h=Element.prototype.hasAttribute,f=el.form;if(!f)return true;"
-            + "var a=h.call(el,'formaction')?g.call(el,'formaction'):g.call(f,'action');if(!a)return true;"
-            + "var o;try{o=new URL(a,location.href).origin;}catch(x){return false;}return A.a.indexOf(o)>=0;}";
+        "function frm(x){var P=[HTMLButtonElement,HTMLInputElement,HTMLSelectElement,HTMLTextAreaElement];"
+            + "for(var i=0;i<P.length;i++)if(x instanceof P[i])return Object.getOwnPropertyDescriptor(P[i].prototype,'form').get.call(x);return null;}"
+            + "function okUrl(a){if(!a)return true;var u;try{u=new URL(a,location.href);}catch(x){return false;}"
+            + "if(u.protocol==='javascript:')return true;return A.a.indexOf(u.origin)>=0;}"
+            + "function one(x){if(!x)return true;var g=Element.prototype.getAttribute,h=Element.prototype.hasAttribute,f=frm(x);"
+            + "if(!f)return true;return okUrl(h.call(x,'formaction')?g.call(x,'formaction'):g.call(f,'action'));}"
+            // The target, the button or field it sits in (a span inside a submit button), and a label's control.
+            + "function formOk(el){var lb=el.closest('label');"
+            + "return one(el)&&one(el.closest('button,input'))&&one(lb?lb.control:null);}";
 
     private static final String BLOCKERS =
         "for(var i=0;i<A.b.length;i++){if(document.querySelector(A.b[i]))return {e:'PAGE_CHANGED'};}";
@@ -60,7 +66,12 @@ public final class ScriptBuilder {
                 + "var keep=['button','submit','reset','image','checkbox','radio'];"
                 + "var n=c.querySelectorAll('input,textarea,select');for(var j=0;j<n.length;j++){var el=n[j];"
                 + "var t=(el.getAttribute('type')||'').toLowerCase();"
-                + "if(el.tagName==='TEXTAREA')el.textContent='';else if(el.tagName==='INPUT'&&keep.indexOf(t)<0)el.removeAttribute('value');"
+                // Read-only or disabled display fields (some banks show balances this way) keep their value
+                // unless they look like a credential.
+                + "var nm2=((el.getAttribute('name')||'')+' '+(el.id||'')+' '+(el.getAttribute('autocomplete')||'')).toLowerCase();"
+                + "var shown=(el.hasAttribute('readonly')||el.hasAttribute('disabled'))&&['','text','number'].indexOf(t)>=0"
+                + "&&!/pass|otp|pin|cvv|user|login|cust|captcha|one-time|token|secret/.test(nm2);"
+                + "if(el.tagName==='TEXTAREA')el.textContent='';else if(el.tagName==='INPUT'&&keep.indexOf(t)<0&&!shown)el.removeAttribute('value');"
                 + "for(var q=el.attributes.length-1;q>=0;q--){var nm=el.attributes[q].name;if(nm.indexOf('data-')===0)el.removeAttribute(nm);}}"
                 + "var h='<!DOCTYPE html>'+c.outerHTML;if(h.length>A.m)return {e:'TOO_LARGE'};"
                 + "return {h:h,t:String(document.title||''),d:String(performance.timeOrigin)};";

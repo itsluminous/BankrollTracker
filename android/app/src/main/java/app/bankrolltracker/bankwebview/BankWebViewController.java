@@ -82,6 +82,7 @@ public final class BankWebViewController {
     private static final int MAX_CAPTURE_PIXELS = 4_000_000;
     /** The bank page must be at least this big (dp) on screen before automation types or taps. */
     static final int MIN_VISIBLE_DP = 120;
+    private static final int SNAPSHOT_TRIES = 20;
 
     /** Set once a bank WebView exists in this process; web debugging stays off until the process ends. */
     private static boolean debuggingLocked = false;
@@ -230,9 +231,11 @@ public final class BankWebViewController {
         final String url = urlOf(w);
         final String loadId = w.state.loadId();
         final int navSeq = w.state.navSeq();
-        if (w.state.pending() && attempt < 3) {
-            // A navigation is in flight: getUrl() may already name the next page while the old one is scripted.
-            main.postDelayed(() -> snapshotAttempt(r, attempt + 1), 150);
+        if (w.state.pending()) {
+            // A navigation is in flight: getUrl() may already name the next page while the old one is
+            // scripted. Wait for it (about 3 s), then refuse rather than pair one page's URL with another's HTML.
+            if (attempt < SNAPSHOT_TRIES) main.postDelayed(() -> snapshotAttempt(r, attempt + 1), 150);
+            else r.fail(Codes.PAGE_CHANGED);
             return;
         }
         if (!scope.allows(url)) {
@@ -245,7 +248,7 @@ public final class BankWebViewController {
             public void ok(Map<String, Object> data) {
                 if (!loadId.equals(w.state.loadId()) || navSeq != w.state.navSeq()) {
                     // The document changed while the script ran: the HTML may belong to either; read again.
-                    if (attempt < 3) {
+                    if (attempt < SNAPSHOT_TRIES) {
                         main.postDelayed(() -> snapshotAttempt(r, attempt + 1), 150);
                     } else {
                         r.fail(Codes.PAGE_CHANGED);
@@ -330,7 +333,7 @@ public final class BankWebViewController {
         }
         String script = ScriptBuilder.fill(guard.origin, w.state.docToken(guard.loadId), selector, value, guard.blockers,
             scope.origins());
-        run(w, script, afterAct(w, guard, r));
+        run(w, script, r);
     }
 
     public void click(String selector, WindowState.Guard guard, Result r) {
@@ -343,29 +346,7 @@ public final class BankWebViewController {
             r.fail(Codes.NOT_VISIBLE);
             return;
         }
-        run(w, ScriptBuilder.click(guard.origin, w.state.docToken(guard.loadId), selector, guard.blockers, scope.origins()),
-            afterAct(w, guard, r));
-    }
-
-    /**
-     * A navigation that started between the native check and the script
-     * (the person pressed Enter at that moment) is reported as PAGE_CHANGED,
-     * so the engine re-reads before doing anything else. The script already
-     * refused a different document; this covers the same document leaving.
-     */
-    private Result afterAct(Win w, WindowState.Guard guard, Result r) {
-        return new Result() {
-            @Override
-            public void ok(Map<String, Object> data) {
-                if (w.state.navSeq() != guard.navSeq || !guard.loadId.equals(w.state.loadId())) r.fail(Codes.PAGE_CHANGED);
-                else r.ok(data);
-            }
-
-            @Override
-            public void fail(String code) {
-                r.fail(code);
-            }
-        };
+        run(w, ScriptBuilder.click(guard.origin, w.state.docToken(guard.loadId), selector, guard.blockers, scope.origins()), r);
     }
 
     /** True when the bank windows are shown and big enough on screen for the person to watch. */
@@ -398,7 +379,6 @@ public final class BankWebViewController {
                     return;
                 }
                 Win w = focused();
-                if (w != null) w.state.expireStale(System.currentTimeMillis(), w.view.getProgress() >= 100);
                 if (w == null || !w.state.pending()) {
                     r.ok(okData(true));
                 } else if (System.currentTimeMillis() >= end) {
@@ -509,6 +489,8 @@ public final class BankWebViewController {
         int y = y0;
         int cw = x1 - x0;
         int ch = y1 - y0;
+        boolean clipped = Math.floor(ex) < 0 || Math.floor(ey) < 0
+            || ex + Json.num(d, "w", 0) * scale > viewW + 1 || ey + Json.num(d, "h", 0) * scale > viewH + 1;
         if ((long) cw * ch > MAX_CAPTURE_PIXELS) {
             r.fail(Codes.TOO_LARGE);
             return;
@@ -527,6 +509,8 @@ public final class BankWebViewController {
             m.put("base64", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP));
             m.put("width", cw);
             m.put("height", ch);
+            // The element did not fit in the bank view; the crop holds only the part on screen.
+            m.put("clipped", clipped);
             r.ok(m);
         } catch (RuntimeException | OutOfMemoryError e) {
             r.fail(Codes.CAPTURE_FAILED);
@@ -656,8 +640,11 @@ public final class BankWebViewController {
         container.setLayoutParams(lp);
     }
 
+    /** The focused window, with a request that never produced a document expired first. */
     private Win focused() {
-        return focusedId == null ? null : find(focusedId);
+        Win w = focusedId == null ? null : find(focusedId);
+        if (w != null) w.state.expireStale(System.currentTimeMillis(), w.view.getProgress() >= 100);
+        return w;
     }
 
     private Win find(String id) {
