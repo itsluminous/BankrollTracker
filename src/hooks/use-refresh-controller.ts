@@ -25,7 +25,7 @@ export type ControllerState =
   | { phase: 'idle' }
   | { phase: 'loading' }
   | { phase: 'load_failed' }
-  | { phase: 'web'; lastRun: RefreshRun | null; unfinished: RefreshStep[] }
+  | { phase: 'web'; lastRun: RefreshRun | null; unfinished: RefreshStep[]; loadFailed?: boolean }
   | { phase: 'no_logins' }
   | { phase: 'ready'; offer: OfferInfo | null; locked: boolean }
   | { phase: 'running'; view: RunView | null }
@@ -66,6 +66,8 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
   const abortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
   const loginsRef = useRef<LoginTarget[]>([]);
+  // Each open() takes a number; reset() and a newer open() make older results stale.
+  const loadSeqRef = useRef(0);
   const depsRef = useRef(deps);
   depsRef.current = deps;
 
@@ -97,16 +99,21 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
   const open = useCallback(async () => {
     if (runningRef.current) return;
     const d = depsRef.current;
+    const seq = ++loadSeqRef.current;
+    const live = () => seq === loadSeqRef.current && mountedRef.current;
     safeSet({ phase: 'loading' });
     const today = recordDateOf(d.clock);
     try {
       const list = await d.loadLogins();
+      if (!live()) return;
       loginsRef.current = list;
-      if (mountedRef.current) setLogins(list);
+      setLogins(list);
       if (!d.platform) {
         const lastRun = await d.store.latestRun(today);
-        const unfinished = lastRun ? (await d.store.listSteps(lastRun.id)).filter((s) => s.status !== 'done') : [];
-        safeSet({ phase: 'web', lastRun, unfinished });
+        // A run still going on the phone has not failed anything yet.
+        const unfinished =
+          lastRun && lastRun.status !== 'running' ? (await d.store.listSteps(lastRun.id)).filter((s) => s.status !== 'done') : [];
+        if (live()) safeSet({ phase: 'web', lastRun, unfinished });
         return;
       }
       if (list.length === 0) {
@@ -114,14 +121,17 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
         return;
       }
       const offer = await getRetryOffer(d.store, today, d.clock.now());
-      if (mountedRef.current) setKnownPartial(offer !== null);
+      if (!live()) return;
+      setKnownPartial(offer !== null);
       safeSet({
         phase: 'ready',
         locked: false,
         offer: offer ? { runId: offer.run.id, startedAt: offer.run.startedAt, unfinished: offer.unfinished } : null,
       });
     } catch {
-      safeSet({ phase: 'load_failed' });
+      if (!live()) return;
+      // On the web, manual entry needs none of these reads: keep the panel.
+      safeSet(d.platform ? { phase: 'load_failed' } : { phase: 'web', lastRun: null, unfinished: [], loadFailed: true });
     }
   }, [safeSet]);
 
@@ -138,8 +148,18 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
         } catch {
           vault = null;
         }
+        if (!mountedRef.current) {
+          // Unmounted while the vault was being unlocked: never start a run nobody can see or stop.
+          vault = null;
+          return;
+        }
         if (!vault) {
-          safeSet({ phase: 'ready', offer: offerForLocked, locked: true });
+          let offer = offerForLocked;
+          if (offer && offer.unfinished.length === 0) {
+            const steps = await d.store.listSteps(offer.runId).catch(() => [] as RefreshStep[]);
+            offer = { ...offer, unfinished: steps.filter((st) => st.status !== 'done') };
+          }
+          safeSet({ phase: 'ready', offer, locked: true });
           return;
         }
         const ac = new AbortController();
@@ -211,7 +231,9 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
   const answer = useCallback((stepId: string, value: string) => prompter.answer(stepId, value), [prompter]);
   const skip = useCallback((stepId: string) => prompter.skip(stepId), [prompter]);
   const reset = useCallback(() => {
-    if (!runningRef.current) safeSet({ phase: 'idle' });
+    if (runningRef.current) return;
+    loadSeqRef.current++;
+    safeSet({ phase: 'idle' });
   }, [safeSet]);
 
   const badge: RefreshBadge =

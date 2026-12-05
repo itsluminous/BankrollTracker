@@ -106,6 +106,7 @@ export function CodePrompt({ prompt, bankLabel, clock, onSubmit, onSkip, smsAuto
     setValue('');
     setSubmitting(false);
     sentRef.current = false;
+    setSms((cur) => (cur === 'filled' ? 'waiting' : cur));
   }, [prompt]);
 
   useEffect(() => {
@@ -117,22 +118,24 @@ export function CodePrompt({ prompt, bankLabel, clock, onSubmit, onSkip, smsAuto
         if (ac.signal.aborted || !code) return;
         const digits = code.replace(/\D/g, '').slice(0, 8);
         if (!OTP_RE.test(digits)) return;
-        // Filled, not sent: kupraki checks it and taps Submit, because a wrong OTP fails the step at once.
+        // Filled, not sent: the user checks it and taps Submit, because a wrong OTP fails the step at once.
         setValue(digits);
         setSms('filled');
       },
       () => undefined,
     );
     return () => ac.abort();
-  }, [isOtp, smsAutofill, prompt.stepId]);
+  }, [isOtp, smsAutofill, prompt]);
 
   const submit = () => {
     if (sentRef.current || !complete || expired) return;
     sentRef.current = true;
     setSubmitting(true);
     const v = value.trim();
-    setValue('');
-    if (!onSubmit(prompt.stepId, v)) {
+    if (onSubmit(prompt.stepId, v)) {
+      setValue('');
+    } else {
+      // Not accepted (the prompt is no longer open): keep what was typed.
       sentRef.current = false;
       setSubmitting(false);
     }

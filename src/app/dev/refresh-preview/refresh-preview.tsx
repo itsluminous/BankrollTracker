@@ -43,8 +43,10 @@ button{padding:6px 14px;background:#1e3a5f;color:#fff;border:0;border-radius:4px
 /**
  * The fixture page the fake host shows, in a sandboxed frame: scripts, forms,
  * popups and navigation are all blocked, and links are inert. allow-same-origin
- * is set only so the browser paints and captures the frame; without
- * allow-scripts the fixture HTML still cannot run code.
+ * is set only because an opaque-origin frame (sandbox="") painted blank in the
+ * screenshot captures; without allow-scripts the fixture HTML cannot run code.
+ * Never add allow-scripts here: with allow-same-origin, a frame that can run
+ * script can lift its own sandbox and read this origin's storage.
  */
 function PreviewBankPage({ interactive, origin }: BankPageProps) {
   const { host, pages, version } = useContext(PageCtx);

@@ -6,7 +6,9 @@ export function stepText(t: TFunction, kind: StepKind, accountKind: AccountKind 
   if (kind === 'login') return t('refresh.step.login');
   const k = accountKind ? t(`refresh.step.${accountKind}`) : '';
   if (kind === 'balance') return t('refresh.step.balance', { kind: k, last4: last4 ?? '????' }).trim();
-  return t('refresh.step.fds', { last4: last4 ?? '????' });
+  if (kind === 'fds') return t('refresh.step.fds', { last4: last4 ?? '????' });
+  // A step kind this build does not know (a newer engine): say what it is about, never mislabel it.
+  return t('refresh.step.other', { last4: last4 ?? '????' });
 }
 
 /** Names a stored step (which has only ids) from the current Settings. */

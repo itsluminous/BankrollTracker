@@ -12,12 +12,13 @@ import { describeStoredStep } from './step-text';
 export interface WebRefreshPanelProps {
   lastRun: RefreshRun | null;
   unfinished: RefreshStep[];
+  loadFailed?: boolean;
   logins: LoginTarget[];
   onAddByHand: () => void;
 }
 
 /** The Mac web app cannot read banks: say so, show today's last run from the phone, and offer manual entry. */
-export function WebRefreshPanel({ lastRun, unfinished, logins, onAddByHand }: WebRefreshPanelProps) {
+export function WebRefreshPanel({ lastRun, unfinished, loadFailed = false, logins, onAddByHand }: WebRefreshPanelProps) {
   const { t } = useTranslation();
   return (
     <div className="space-y-4" data-testid="web-panel">
@@ -27,7 +28,9 @@ export function WebRefreshPanel({ lastRun, unfinished, logins, onAddByHand }: We
         <AlertDescription>{t('refresh.web.body')}</AlertDescription>
       </Alert>
       <div className="space-y-2 text-sm">
-        {lastRun ? (
+        {loadFailed ? (
+          <p className="text-destructive dark:text-red-400" data-testid="web-load-failed">{t('refresh.web.loadFailed')}</p>
+        ) : lastRun ? (
           <p data-testid="web-last-run">
             {t('refresh.web.lastRun', {
               when: format(new Date(lastRun.startedAt), 'HH:mm'),

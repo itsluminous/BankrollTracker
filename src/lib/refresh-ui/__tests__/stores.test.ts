@@ -111,6 +111,29 @@ describe('SupabaseRefreshStore', () => {
     expect(sb.tables.refresh_steps).toHaveLength(1);
   });
 
+  it('starts the run when an earlier insert committed but its response was lost', async () => {
+    const { store, sb } = makeStore();
+    const runId = uuid();
+    const run = { id: runId, recordDate: '2026-12-05', mode: 'full' as const, parentRunId: null, status: 'running' as const, startedAt: 1, finishedAt: null };
+    const s = [step({ runId }), step({ runId, order: 1, kind: 'balance', accountId: ACC1 })];
+    sb.loseNextResponse('refresh_runs');
+    await expect(store.createRun(run, s)).rejects.toThrow();
+    sb.loseNextResponse('refresh_steps');
+    await expect(store.createRun(run, s)).rejects.toThrow();
+    await store.createRun(run, s);
+    expect(sb.tables.refresh_runs).toHaveLength(1);
+    expect(sb.tables.refresh_steps).toHaveLength(2);
+  });
+
+  it('still refuses a duplicate key on a row that is not this run\'s', async () => {
+    const { store, sb } = makeStore();
+    const runId = uuid();
+    const run = { id: runId, recordDate: '2026-12-05', mode: 'full' as const, parentRunId: null, status: 'running' as const, startedAt: 1, finishedAt: null };
+    const clash = step({ runId });
+    sb.tables.refresh_steps.push({ id: clash.id, run_id: 'other-run', bank_login_id: LOGIN, kind: 'login', status: 'pending' });
+    await expect(store.createRun(run, [clash])).rejects.toMatchObject({ code: '23505' });
+  });
+
   it('reads an unknown error code from another app version as host_error', () => {
     const [x] = orderSteps(
       [{ id: uuid(), runId: 'r', bankLoginId: LOGIN, bankAccountId: null, kind: 'login', status: 'failed', errorCode: 'future_code', startedAt: null, finishedAt: null }],

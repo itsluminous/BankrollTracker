@@ -52,6 +52,11 @@ function toIso(ms: number | null | undefined): string | null {
   return ms == null ? null : new Date(ms).toISOString();
 }
 
+/** Postgres unique_violation, as Supabase reports it. */
+function isDuplicateKey(e: unknown): boolean {
+  return typeof e === 'object' && e !== null && (e as { code?: unknown }).code === '23505';
+}
+
 /** A code written by another app version that this one does not know reads as host_error. */
 function toErrorCode(code: string | null): ErrorCode | null {
   if (code === null) return null;
@@ -119,21 +124,37 @@ export class SupabaseRefreshStore implements RefreshStore {
     steps.forEach((s) => validateStep(s));
     if (steps.some((s) => s.runId !== run.id)) throw new Error('step belongs to another run');
     if (!this.createdRuns.has(run.id)) {
-      await createRefreshRun(this.o.client, {
-        id: run.id,
-        recordDate: run.recordDate,
-        mode: run.mode,
-        parentRunId: run.parentRunId,
-        device: this.o.device,
-      });
+      try {
+        await createRefreshRun(this.o.client, {
+          id: run.id,
+          recordDate: run.recordDate,
+          mode: run.mode,
+          parentRunId: run.parentRunId,
+          device: this.o.device,
+        });
+      } catch (e) {
+        // An earlier try committed but its response was lost: the row is ours, so carry on.
+        if (!isDuplicateKey(e) || !(await getRefreshRun(this.o.client, run.id))) throw e;
+      }
       this.createdRuns.add(run.id);
     }
-    const missing = [...steps].sort((a, b) => a.order - b.order).filter((s) => !this.createdSteps.has(s.id));
-    if (missing.length) {
-      await insertRefreshSteps(
+    let missing = [...steps].sort((a, b) => a.order - b.order).filter((s) => !this.createdSteps.has(s.id));
+    const insert = (list: RefreshStep[]) =>
+      insertRefreshSteps(
         this.o.client,
-        missing.map((s) => ({ id: s.id, runId: s.runId, bankLoginId: s.bankLoginId, bankAccountId: s.accountId, kind: s.kind, status: s.status })),
+        list.map((s) => ({ id: s.id, runId: s.runId, bankLoginId: s.bankLoginId, bankAccountId: s.accountId, kind: s.kind, status: s.status })),
       );
+    if (missing.length) {
+      try {
+        await insert(missing);
+      } catch (e) {
+        if (!isDuplicateKey(e)) throw e;
+        // Keep the steps this run already has; insert the rest. A clash with any other row still throws.
+        const have = new Set((await listRefreshSteps(this.o.client, run.id)).map((r) => r.id));
+        missing.filter((s) => have.has(s.id)).forEach((s) => this.createdSteps.add(s.id));
+        missing = missing.filter((s) => !have.has(s.id));
+        if (missing.length) await insert(missing);
+      }
       missing.forEach((s) => this.createdSteps.add(s.id));
     }
   }

@@ -13,7 +13,7 @@ export interface PromptView {
   stepId: string;
   bankLoginId: string;
   kind: NeedsUserKind;
-  /** false: kupraki answers on the bank page (for example HDFC's login). */
+  /** false: the user answers on the bank page (for example HDFC's login). */
   inApp: boolean;
   attempt: number;
   maxAttempts: number;
@@ -58,6 +58,8 @@ function rowStatus(steps: readonly StepView[]): RowStatus {
   // The engine halts the whole run on a security prompt and skips every later
   // login with the same code; those logins never ran, so they are stopped too.
   if (steps.length > 0 && steps.every((s) => s.status === 'skipped' && s.errorCode === 'security_prompt')) return 'stopped';
+  // Stop pressed before this login ran: nothing failed, so it is not red.
+  if (steps.length > 0 && steps.every((s) => s.status === 'skipped' && s.errorCode === 'cancelled')) return 'stopped';
   if (steps.some((s) => s.status === 'needs_user')) return 'needs_user';
   if (steps.some((s) => s.status === 'running')) return 'running';
   if (steps.every((s) => s.status === 'done')) return 'done';

@@ -94,19 +94,21 @@
     "stop": "Stop refresh",
     "offer": {
       "title": "Previous refresh partly failed",
-      "detail": "{{count}} steps did not finish:",
       "retry": "Retry failed only",
       "retryDetail": "Runs only the steps that did not finish, with their logins. Accounts already read today stay as they are.",
       "full": "Full refresh",
       "fullDetail": "Every login again. Each account keeps today's value until its new read succeeds.",
-      "when": "Today {{time}}"
+      "when": "Today {{time}}",
+      "detail_one": "1 step did not finish:",
+      "detail_other": "{{count}} steps did not finish:"
     },
     "step": {
       "login": "Login",
       "balance": "{{kind}} ••••{{last4}} balance",
       "fds": "••••{{last4}} FDs",
       "savings": "Savings",
-      "current": "Current"
+      "current": "Current",
+      "other": "Step for ••••{{last4}}"
     },
     "status": {
       "pending": "Waiting",
@@ -123,13 +125,15 @@
     "bankPage": {
       "title": "Bank page",
       "watching": "Watching only. Automation is driving this page.",
-      "takenOver": "You have control of the bank page.",
+      "takenOver": "You can use the bank page too. Automation is still running.",
       "takeOver": "Take over",
       "giveBack": "Watch only",
       "notShown": "The bank page appears here when the refresh starts.",
       "loginHint": "Type your login on the bank page and tap the bank's own Login button. The app fills and clicks nothing until you are logged in.",
       "origin": "Showing {{origin}}",
-      "finished": "Automation has stopped. Take over to use the page yourself."
+      "finished": "Automation has stopped. Take over to use the page yourself.",
+      "yourTurn": "Your turn on the bank page. Automation waits and clicks nothing.",
+      "yours": "Automation has stopped. The bank page is yours."
     },
     "prompt": {
       "otpTitle": "{{bank}} sent an OTP to the registered mobile.",
@@ -148,27 +152,29 @@
       "skip": "Skip",
       "otherPhone": "OTP on another phone? Type it here; the timer keeps running.",
       "onPage": "You can also answer on the bank page.",
-      "enterHint": "Enter does not submit. Tap Submit when the code is complete."
+      "enterHint": "Enter does not submit. Tap Submit when the code is complete.",
+      "onPage_otp": "The OTP goes on the bank page. Type or check it there, then tap the bank's own button.",
+      "onPage_captcha": "The CAPTCHA goes on the bank page. Type or check it there, then tap the bank's own button."
     },
     "security": {
       "title": "{{bank}} showed a security prompt",
-      "body": "{{bank}} showed a security prompt (for HDFC, its \"reset your password\" block), a sign that the bank spotted automation. Nothing was clicked and the refresh stopped. Finish on the bank page by hand, or close and add today's figures by hand. For the next 7 days this login asks you to type it yourself."
+      "body": "{{bank}} showed a security prompt, a sign that the bank spotted automation. Nothing was clicked and the refresh stopped. Finish on the bank page by hand, or close and add today's figures by hand.",
+      "lowered": "For the next 7 days this login asks you to type it yourself."
     },
     "timedOut": "Timed out after 5 minutes. Other accounts were saved.",
     "summary": {
       "title": "Summary",
       "counts": "{{done}} done · {{failed}} failed · {{skipped}} skipped",
       "updated": "Updated",
-      "notUpdated": "Not updated",
       "keptNote": "Accounts not updated keep their earlier value for today.",
       "balance": "Balance read",
-      "fds": "{{count}} FDs",
       "noneUpdated": "No account was updated.",
       "failedSteps": "What failed and why",
       "retry": "Retry failed only",
       "cancelled": "The refresh was stopped.",
       "storeFailed": "The refresh status could not be saved, so other devices may not show this run.",
-      "timedOutNote": "A prompt timed out after 5 minutes; the refresh moved on."
+      "fds_one": "1 FD",
+      "fds_other": "{{count}} FDs"
     },
     "web": {
       "title": "Refresh runs in the Android app",
@@ -184,7 +190,8 @@
         "cancelled": "stopped"
       },
       "close": "Close",
-      "description": "See the last refresh, or add today by hand."
+      "description": "See the last refresh, or add today by hand.",
+      "loadFailed": "The last refresh could not be loaded. You can still add today by hand."
     },
     "error": {
       "otp_timeout": "No OTP was entered within 5 minutes.",

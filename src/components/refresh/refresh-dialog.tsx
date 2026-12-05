@@ -113,7 +113,7 @@ export function RefreshDialog({ open, onOpenChange, controller, platform, clock,
           <DialogDescription>{s.phase === 'web' ? t('refresh.web.description') : t('refresh.intro')}</DialogDescription>
         </DialogHeader>
 
-        {(s.phase === 'idle' || s.phase === 'loading') && <p className="text-sm text-muted-foreground">{t('refresh.loading')}</p>}
+        {(s.phase === 'idle' || s.phase === 'loading' || (s.phase === 'running' && !s.view)) && <p className="text-sm text-muted-foreground">{t('refresh.loading')}</p>}
 
         {s.phase === 'load_failed' && (
           <Alert variant="destructive">
@@ -133,6 +133,7 @@ export function RefreshDialog({ open, onOpenChange, controller, platform, clock,
           <WebRefreshPanel
             lastRun={s.lastRun}
             unfinished={s.unfinished}
+            loadFailed={!!s.loadFailed}
             logins={controller.logins}
             onAddByHand={() => {
               handleOpenChange(false);

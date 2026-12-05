@@ -108,6 +108,20 @@ describe('CodePrompt', () => {
     fireEvent.change(input(), { target: { value: '482913' } });
     fireEvent.click(submitBtn());
     expect(input()).not.toBeDisabled();
+    // Not accepted, so what was typed stays for another tap.
+    expect(input().value).toBe('482913');
+  });
+
+  it('drops the "Filled from SMS" note when the engine asks again on the same step', async () => {
+    const clock = new FakeClock();
+    const sms = { listen: (signal: AbortSignal) => clock.sleep(3000, signal).then(() => '482913') };
+    const p = otp(clock);
+    const { rerender } = render(<CodePrompt prompt={p} bankLabel="Bank A" clock={clock} onSubmit={() => true} onSkip={() => undefined} smsAutofill={sms} />);
+    await advance(clock, 3000);
+    expect(screen.getByTestId('sms-status')).toHaveTextContent('Filled from SMS');
+    rerender(<CodePrompt prompt={{ ...p }} bankLabel="Bank A" clock={clock} onSubmit={() => true} onSkip={() => undefined} smsAutofill={sms} />);
+    expect(input().value).toBe('');
+    expect(screen.getByTestId('sms-status')).not.toHaveTextContent('Filled from SMS');
   });
 
   it('disables entry once the time is up', async () => {
@@ -121,7 +135,7 @@ describe('CodePrompt', () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
-  it('fills from SMS autofill without sending; kupraki taps Submit', async () => {
+  it('fills from SMS autofill without sending; the user taps Submit', async () => {
     const clock = new FakeClock();
     const onSubmit = jest.fn(() => true);
     const sms = { listen: (signal: AbortSignal) => clock.sleep(3000, signal).then(() => '482913') };

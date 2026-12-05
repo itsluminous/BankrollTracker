@@ -15,6 +15,8 @@ export interface FakeSupabase {
   writes: Array<{ table: string; op: 'insert' | 'update'; payload: unknown }>;
   /** Makes the next N operations on a table fail. */
   failNext(table: string, times?: number): void;
+  /** The next write to the table commits but its response is lost (the caller sees an error). */
+  loseNextResponse(table: string): void;
 }
 
 let seq = 0;
@@ -28,6 +30,7 @@ export function fakeSupabase(now: () => number = () => Date.UTC(2026, 11, 5, 4, 
   const tables: Record<string, Row[]> = { refresh_runs: [], refresh_steps: [], bank_logins: [], bank_accounts: [] };
   const writes: FakeSupabase['writes'] = [];
   const failures = new Map<string, number>();
+  const lost = new Set<string>();
 
   const defaults = (table: string, row: Row): Row => {
     const out: Row = { ...row };
@@ -72,6 +75,7 @@ export function fakeSupabase(now: () => number = () => Date.UTC(2026, 11, 5, 4, 
         out = items.map((it) => defaults(table, it));
         rows.push(...out);
         writes.push({ table, op, payload });
+        if (lost.delete(table)) return { data: null, error: new Error(`fake ${table} response lost`) };
       } else {
         out = rows.filter((r) => filters.every(([c, v]) => r[c] === v));
         if (op === 'update') {
@@ -113,6 +117,9 @@ export function fakeSupabase(now: () => number = () => Date.UTC(2026, 11, 5, 4, 
     writes,
     failNext(table, times = 1) {
       failures.set(table, times);
+    },
+    loseNextResponse(table) {
+      lost.add(table);
     },
   };
 }

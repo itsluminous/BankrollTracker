@@ -1,5 +1,6 @@
+import * as React from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { MemoryRefreshStore } from '@/lib/refresh';
+import { FakeClock, MemoryRefreshStore } from '@/lib/refresh';
 import { exampleLogin, SENTINEL } from '@/lib/refresh/testing/scenario';
 import { pump, testDeps, type TestDeps } from '@/lib/refresh-ui/testing/test-deps';
 import { useRefreshController } from '@/hooks/use-refresh-controller';
@@ -37,7 +38,7 @@ async function openAndStart(deps: TestDeps) {
 
 const has = (text: string | RegExp) => () => screen.queryAllByText(text).length > 0;
 
-/** Types into the open prompt and taps Submit, as kupraki would. */
+/** Types into the open prompt and taps Submit, as the user would. */
 function answerPrompt(value: string, label: 'Or type the OTP' | 'CAPTCHA', submit: 'Submit OTP' | 'Submit') {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
   fireEvent.click(screen.getByRole('button', { name: submit }));
@@ -67,20 +68,20 @@ describe('RefreshDialog', () => {
     expect(screen.getByText('Refresh finished')).toBeInTheDocument();
   });
 
-  it('lets kupraki take over the bank page and give it back', async () => {
+  it('lets the user take over the bank page and give it back', async () => {
     const deps = testDeps();
     await openAndStart(deps);
     await pump(deps.clock, () => !!screen.queryByTestId('bank-page'));
     fireEvent.click(screen.getByRole('button', { name: 'Take over' }));
     expect(screen.getByTestId('bank-page')).toHaveAttribute('data-interactive', 'true');
-    expect(screen.getByTestId('bank-page-mode')).toHaveTextContent('You have control');
+    expect(screen.getByTestId('bank-page-mode')).toHaveTextContent('Automation is still running');
     fireEvent.click(screen.getByRole('button', { name: 'Watch only' }));
     expect(screen.getByTestId('bank-page')).toHaveAttribute('data-interactive', 'false');
     await press(screen.getByRole('button', { name: 'Stop refresh' }));
     await pump(deps.clock, () => !!screen.queryByTestId('summary'));
   });
 
-  it('hands the bank page to kupraki while a login waits to be typed', async () => {
+  it('hands the bank page to the user while a login waits to be typed', async () => {
     const deps = testDeps({ logins: [exampleLogin('login-1', { loginMode: 'user_types' })] });
     await openAndStart(deps);
     await pump(deps.clock, () => !!screen.queryByTestId('login-prompt'));
@@ -119,7 +120,7 @@ describe('RefreshDialog', () => {
     expect(screen.getByTestId('row-login-1')).toHaveTextContent('Stopped');
     // The alert says to finish on the bank page by hand, so the page is handed over.
     expect(screen.getByTestId('bank-page')).toHaveAttribute('data-interactive', 'true');
-    expect(screen.getByTestId('bank-page-mode')).toHaveTextContent('You have control');
+    expect(screen.getByTestId('bank-page-mode')).toHaveTextContent('The bank page is yours');
     expect(screen.queryByRole('button', { name: 'Take over' })).toBeNull();
   });
 
@@ -199,6 +200,100 @@ describe('RefreshDialog', () => {
     expect(screen.queryByRole('button', { name: 'Start' })).toBeNull();
     await press(screen.getByRole('button', { name: 'Add today by hand' }));
     expect(onAdd).toHaveBeenCalledTimes(1);
+  });
+
+  it('promises the 7-day cap only for a login the engine lowered', async () => {
+    const deps = testDeps({ scenario: { captcha: false, otp: false, landing: '/app/welcome' } });
+    await openAndStart(deps);
+    await pump(deps.clock, () => !!screen.queryByTestId('summary'));
+    const alert = screen.getByTestId('security-stop');
+    expect(alert).toHaveTextContent('For the next 7 days this login asks you to type it yourself.');
+    expect(alert).not.toHaveTextContent('HDFC');
+  });
+
+  it('lists the unfinished steps when the vault is locked at "Retry failed only" in the summary', async () => {
+    const deps = testDeps({ scenario: { captcha: false } });
+    await openAndStart(deps);
+    await pump(deps.clock, () => !!screen.queryByTestId('summary'));
+    deps.getUnlockedVault = async () => null;
+    await press(within(screen.getByTestId('summary')).getByRole('button', { name: 'Retry failed only' }));
+    await settleUi();
+    expect(screen.getByTestId('vault-locked')).toBeInTheDocument();
+    expect(screen.getByTestId('offer')).toHaveTextContent('4 steps did not finish:');
+    expect(screen.getByTestId('offer')).toHaveTextContent('Example - Ravi · Login (No OTP was entered within 5 minutes.)');
+  });
+
+  it('starts no run when the dialog goes away while the vault is being unlocked', async () => {
+    const deps = testDeps();
+    let release: (v: unknown) => void = () => undefined;
+    const vault = deps.getUnlockedVault;
+    deps.getUnlockedVault = () => new Promise((r) => (release = r)).then(() => vault());
+    const r = render(<Harness deps={deps} />);
+    await settleUi();
+    await press(screen.getByRole('button', { name: 'Start' }));
+    r.unmount();
+    await act(async () => {
+      release(null);
+      await new Promise((x) => setTimeout(x, 0));
+    });
+    await act(async () => {
+      deps.clock.advance(10_000);
+      await new Promise((x) => setTimeout(x, 0));
+    });
+    expect(deps.hosts).toHaveLength(0);
+  });
+
+  it('ignores a load that finishes after the dialog was closed', async () => {
+    const deps = testDeps();
+    let release: () => void = () => undefined;
+    const load = deps.loadLogins;
+    deps.loadLogins = () => new Promise<void>((r) => (release = r)).then(load);
+    function Closable() {
+      const controller = useRefreshController(deps);
+      const [open, setOpen] = React.useState(true);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>reopen</button>
+          <span data-testid="phase">{controller.state.phase}</span>
+          <RefreshDialog open={open} onOpenChange={setOpen} controller={controller} platform={deps.platform} clock={deps.clock} onAddByHand={() => undefined} />
+        </>
+      );
+    }
+    render(<Closable />);
+    await settleUi();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await settleUi();
+    await act(async () => {
+      release();
+      await new Promise((x) => setTimeout(x, 0));
+    });
+    expect(screen.getByTestId('phase')).toHaveTextContent('idle');
+  });
+
+  it('keeps the web panel and "Add today by hand" when the last run cannot be read', async () => {
+    const web = testDeps({ web: true });
+    web.loadLogins = async () => {
+      throw new Error('offline');
+    };
+    render(<Harness deps={web} />);
+    await settleUi();
+    expect(screen.getByText('Refresh runs in the Android app')).toBeInTheDocument();
+    expect(screen.getByTestId('web-load-failed')).toHaveTextContent('could not be loaded');
+    expect(screen.getByRole('button', { name: 'Add today by hand' })).toBeInTheDocument();
+  });
+
+  it('does not list steps of a run still going on the phone as failed', async () => {
+    const store = new MemoryRefreshStore();
+    await store.createRun(
+      { id: 'phone-run', recordDate: '2026-12-05', mode: 'full', parentRunId: null, status: 'running', startedAt: Date.UTC(2026, 11, 5, 4), finishedAt: null },
+      [{ id: 'phone-step', runId: 'phone-run', order: 0, bankLoginId: 'login-1', accountId: null, kind: 'login', status: 'pending', errorCode: null, retryOf: null, startedAt: null, finishedAt: null }],
+    );
+    const clock = new FakeClock(Date.UTC(2026, 11, 5, 4, 5));
+    const web = testDeps({ store, clock, web: true });
+    render(<Harness deps={web} />);
+    await settleUi();
+    expect(screen.getByTestId('web-last-run')).toHaveTextContent('still running');
+    expect(screen.queryByText('Steps that did not finish:')).toBeNull();
   });
 
   it('renders bank-related text as text, never as markup', async () => {

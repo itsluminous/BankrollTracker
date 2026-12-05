@@ -45,7 +45,7 @@ export interface RefreshButtonProps {
 }
 
 /**
- * The header's Refresh icon. Its dot means a refresh needs kupraki (primary)
+ * The header's Refresh icon. Its dot means a refresh needs the user (primary)
  * or the last one partly failed (destructive); it spins while running. The
  * refresh keeps going when the dialog closes, and the icon shows it.
  */

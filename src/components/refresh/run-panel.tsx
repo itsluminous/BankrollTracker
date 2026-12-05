@@ -87,6 +87,12 @@ function LoginRowCard({ row, view, clock, smsAutofill, onAnswer, onSkip }: { row
       {prompt && prompt.inApp && (prompt.kind === 'otp' || prompt.kind === 'captcha') && (
         <CodePrompt prompt={prompt} bankLabel={row.label} clock={clock} onSubmit={onAnswer} onSkip={onSkip} smsAutofill={smsAutofill} />
       )}
+      {prompt && !prompt.inApp && (prompt.kind === 'otp' || prompt.kind === 'captcha') && (
+        <div className="space-y-2 rounded-md border border-primary/40 bg-primary/5 p-3" data-testid="on-page-prompt">
+          <p className="text-sm font-medium">{t(`refresh.prompt.onPage_${prompt.kind}`)}</p>
+          <Countdown deadline={prompt.deadline} clock={clock} />
+        </div>
+      )}
       {prompt && prompt.kind === 'login' && (
         <div className="space-y-2 rounded-md border border-primary/40 bg-primary/5 p-3" data-testid="login-prompt">
           <p className="text-sm font-medium">{t('refresh.prompt.loginTitle')}</p>
@@ -99,26 +105,38 @@ function LoginRowCard({ row, view, clock, smsAutofill, onAnswer, onSkip }: { row
 }
 
 /**
- * The visible bank page. Watch-only by default so kupraki can observe what
- * automation does; "Take over" hands the page to kupraki. While a bank waits
- * for kupraki to type the login (user_types, as HDFC does), the page is
+ * The visible bank page. Watch-only by default so the user can observe what
+ * automation does; "Take over" hands the page to the user. While a bank waits
+ * for the user to type the login (user_types, as HDFC does), the page is
  * interactive on its own, and so is it after a security stop, where the
- * dialog tells kupraki to finish on the bank page by hand. Once the run is
+ * dialog tells the user to finish on the bank page by hand. Once the run is
  * over, the page no longer claims automation is driving it.
  */
 function BankPageArea({ view, BankPage }: { view: RunView; BankPage: ComponentType<BankPageProps> }) {
   const { t } = useTranslation();
   const [takenOver, setTakenOver] = useState(false);
-  const loginNeeded = view.prompt?.kind === 'login';
+  // The engine waits for the user on the page itself: the login (user_types),
+  // or an OTP/CAPTCHA that is not asked in the app.
+  const yourTurn = !!view.prompt && (view.prompt.kind === 'login' || !view.prompt.inApp);
   const securityHandOver = !!view.securityStop;
   const automationStopped = !!view.summary || securityHandOver;
-  const interactive = takenOver || loginNeeded || securityHandOver;
+  const interactive = takenOver || yourTurn || securityHandOver;
+  // "Take over" only lets touches through; it does not pause automation, and the text says so.
+  const modeText = securityHandOver || (automationStopped && takenOver)
+    ? t('refresh.bankPage.yours')
+    : yourTurn
+      ? t('refresh.bankPage.yourTurn')
+      : takenOver
+        ? t('refresh.bankPage.takenOver')
+        : automationStopped
+          ? t('refresh.bankPage.finished')
+          : t('refresh.bankPage.watching');
   useEffect(() => setTakenOver(false), [view.runId]);
   return (
     <section className="space-y-2" aria-label={t('refresh.bankPage.title')} data-testid="bank-page-area">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-medium">{t('refresh.bankPage.title')}</h3>
-        {!loginNeeded && !securityHandOver && (
+        {!yourTurn && !securityHandOver && (
           <Button type="button" size="sm" variant={takenOver ? 'secondary' : 'outline'} onClick={() => setTakenOver((v) => !v)} aria-pressed={takenOver}>
             {takenOver ? <Eye className="mr-1 h-4 w-4" aria-hidden /> : <Hand className="mr-1 h-4 w-4" aria-hidden />}
             {takenOver ? t('refresh.bankPage.giveBack') : t('refresh.bankPage.takeOver')}
@@ -126,7 +144,7 @@ function BankPageArea({ view, BankPage }: { view: RunView; BankPage: ComponentTy
         )}
       </div>
       <p className="text-xs text-muted-foreground" data-testid="bank-page-mode">
-        {interactive ? t('refresh.bankPage.takenOver') : automationStopped ? t('refresh.bankPage.finished') : t('refresh.bankPage.watching')}
+        {modeText}
         {view.bankPage.origin ? ` ${t('refresh.bankPage.origin', { origin: view.bankPage.origin })}` : ''}
       </p>
       <div
@@ -224,7 +242,10 @@ export function RunPanel(props: RunPanelProps) {
         <Alert variant="destructive" data-testid="security-stop" className="dark:text-red-400 [&>svg]:dark:text-red-400">
           <ShieldAlert className="h-4 w-4" aria-hidden />
           <AlertTitle>{t('refresh.security.title', { bank: view.securityStop.label })}</AlertTitle>
-          <AlertDescription>{t('refresh.security.body', { bank: view.securityStop.label })}</AlertDescription>
+          <AlertDescription>
+            {t('refresh.security.body', { bank: view.securityStop.label })}
+            {view.lowered.includes(view.securityStop.bankLoginId) ? ` ${t('refresh.security.lowered')}` : ''}
+          </AlertDescription>
         </Alert>
       )}
       <div className={cn('grid gap-4', BankPage && 'md:grid-cols-2')}>

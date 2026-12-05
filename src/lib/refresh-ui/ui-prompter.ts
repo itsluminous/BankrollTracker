@@ -22,8 +22,8 @@ interface Pending {
 
 /**
  * The engine's UserPrompter for the dialog. One request is open at a time;
- * the dialog answers it with what kupraki typed (or SMS autofill filled in and
- * kupraki confirmed). The answer is handed straight to the engine and not
+ * the dialog answers it with what the user typed (or SMS autofill filled in and
+ * the user confirmed). The answer is handed straight to the engine and not
  * kept here: nothing in this class stores, logs or returns it afterwards.
  */
 export class UiPrompter implements UserPrompter {

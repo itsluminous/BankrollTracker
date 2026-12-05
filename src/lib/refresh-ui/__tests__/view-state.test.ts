@@ -2,6 +2,9 @@ import { ERROR_CODES, type RefreshEvent } from '@/lib/refresh';
 import { rig } from '@/lib/refresh/testing/rig';
 import { exampleLogin, SENTINEL } from '@/lib/refresh/testing/scenario';
 import en from '../../../locales/en/translation.json';
+import hiJson from '../../../locales/hi/translation.json';
+
+const enJson = en;
 import { errorTextKey, progress, reduceRunView, stepReasonKey, type RunView } from '../view-state';
 
 const replay = (events: RefreshEvent[]) => events.reduce<RunView | null>(reduceRunView, null);
@@ -96,6 +99,18 @@ describe('reduceRunView over real engine runs', () => {
       { type: 'bank_page', at: 1, runId: 'b', visible: true, origin: 'https://x.example' },
     ]);
     expect(view?.bankPage.visible).toBe(false);
+  });
+});
+
+describe('locale keys', () => {
+  const keys = (o: unknown, prefix = ''): string[] =>
+    Object.entries(o as Record<string, unknown>).flatMap(([k, v]) =>
+      v !== null && typeof v === 'object' ? keys(v, `${prefix}${k}.`) : [`${prefix}${k}`],
+    );
+  it('has the same refresh.* keys in en and hi', () => {
+    const en = keys((enJson as { refresh: unknown }).refresh).sort();
+    const hi = keys((hiJson as { refresh: unknown }).refresh).sort();
+    expect(hi).toEqual(en);
   });
 });
 
