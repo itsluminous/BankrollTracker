@@ -25,7 +25,9 @@ describe('paise migration: shape', () => {
 
   it('stops unless Postgres 15+, the first migration applied and this one not, then locks', () => {
     expect(stmts[1]).toMatch(/^do \$\$ begin if current_setting\('server_version_num'\)::integer < 150000/);
-    expect(stmts[1]).toContain("to_regclass('public.backup_20261205_accounts') is null");
+    // The first migration's tables and function, not its backups (which may be dropped once no longer needed).
+    expect(stmts[1]).toContain("to_regprocedure('public.upsert_daily_snapshot(date,jsonb)') is null");
+    expect(stmts[1]).not.toContain('backup_20261205_');
     expect(stmts[1]).toContain("'paise migration is already applied. Nothing was changed.'");
     expect(stmts[2]).toBe("set local lock_timeout = '10s'");
     expect(stmts[3]).toBe('lock table public.accounts,public.fixed_deposits,public.bank_logins,public.refresh_steps in access exclusive mode');
@@ -82,6 +84,8 @@ describe('paise migration: shape', () => {
     const cap = fn('enforce_bank_login_cap');
     expect(cap).toContain("errcode = 'BR001'");
     expect(cap).toContain("now() + interval '30 days'");
+    // A lowered cap's cool-off is floored on the database clock.
+    expect(cap).toContain("if v_new_rank < v_old_rank then new.login_cap_blocked_until := greatest(new.login_cap_blocked_until,now() + interval '7 days'); end if;");
     expect(stmts).toContain(
       'create trigger bank_logins_cap_rules before insert or update of login_mode_cap,login_cap_blocked_until on public.bank_logins for each row execute function public.enforce_bank_login_cap()',
     );

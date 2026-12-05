@@ -483,9 +483,20 @@ begin
   end if;
   raise notice 'PASS cap: inside the cool-off, lifting, raising and shortening are refused (BR001); lengthening and login_mode edits are not';
 
-  -- A cap with an autofill limit can still be lowered inside its cool-off.
-  update public.bank_logins set login_mode_cap = 'autofill', login_cap_blocked_until = now() + interval '7 days'
+  -- A lowered cap gets at least 7 days on the database clock, whatever the client sent.
+  update public.bank_logins set login_mode_cap = 'autofill', login_cap_blocked_until = now() - interval '1 day'
   where id = 'aaaa1111-0000-4000-8000-0000000000a2';
+  if (select login_cap_blocked_until from public.bank_logins where id = 'aaaa1111-0000-4000-8000-0000000000a2') <> now() + interval '7 days' then
+    raise exception 'FAIL cap: a lowered cap kept a cool-off that had already ended';
+  end if;
+  insert into public.bank_logins (id, bank, holder_name, username_ct, username_iv, password_ct, password_iv, login_mode_cap)
+  values ('aaaa1111-0000-4000-8000-0000000000a3', 'PNB', 'Synthetic A',
+          decode(repeat('41', 17), 'hex'), decode(repeat('42', 12), 'hex'), decode(repeat('43', 17), 'hex'), decode(repeat('44', 12), 'hex'), 'user_types');
+  if (select login_cap_blocked_until from public.bank_logins where id = 'aaaa1111-0000-4000-8000-0000000000a3') <> now() + interval '7 days' then
+    raise exception 'FAIL cap: a login inserted with a cap got no cool-off';
+  end if;
+  raise notice 'PASS cap: a lowered or inserted cap gets a cool-off of at least 7 days on the database clock';
+  -- A cap with an autofill limit can still be lowered inside its cool-off.
   update public.bank_logins set login_mode_cap = 'user_types' where id = 'aaaa1111-0000-4000-8000-0000000000a2';
   if (select login_mode_cap from public.bank_logins where id = 'aaaa1111-0000-4000-8000-0000000000a2') <> 'user_types' then
     raise exception 'FAIL cap: a lower cap inside the cool-off did not apply';
@@ -565,10 +576,9 @@ begin
   where id = 'aaaa1111-0000-4000-8000-0000000000a2';
   get diagnostics v_n = row_count;
   if v_n <> 0 then raise exception 'FAIL rls: B capped A''s login'; end if;
-  update public.bank_logins set login_mode_cap = 'user_types', login_cap_blocked_until = null where id = 'bbbb1111-0000-4000-8000-0000000000b1';
-  update public.bank_logins set login_mode_cap = null where id = 'bbbb1111-0000-4000-8000-0000000000b1';
+  update public.bank_logins set login_mode_cap = null, login_cap_blocked_until = null where id = 'bbbb1111-0000-4000-8000-0000000000b1';
   get diagnostics v_n = row_count;
-  if v_n <> 1 then raise exception 'FAIL rls: B could not lift B''s own cap that has no cool-off'; end if;
+  if v_n <> 1 then raise exception 'FAIL rls: B could not write B''s own uncapped login'; end if;
   if exists (select 1 from public.refresh_steps where user_id <> 'bbbbbbbb-0000-4000-8000-000000000002')
      or exists (select 1 from public.accounts where user_id <> 'bbbbbbbb-0000-4000-8000-000000000002') then
     raise exception 'FAIL rls: B can read A''s steps or accounts';

@@ -34,7 +34,11 @@
 -- the two can never disagree. A writer that sets both must set them
 -- consistently or the row is refused. Rupees are exact whenever the paise are
 -- whole rupees; otherwise the rupee column shows the rounded value, which is
--- the most the old column can hold.
+-- the most the old column can hold. Until the web app writes paise, its save
+-- of a day (delete the day's rows, insert them again in whole rupees) replaces
+-- that day's paise with whole rupees, and, as since the first migration, drops
+-- the rows' bank_account_id, source and refreshed_at. Apply this migration
+-- before deploying any build that reads the new columns.
 --
 -- Retiring the rupee columns later (a separate migration, after every client
 -- reads and writes paise): drop the two sync triggers and their functions, the
@@ -61,7 +65,8 @@ begin
     raise exception 'paise migration needs Postgres 15 or later. Nothing was changed.';
   end if;
   if to_regclass('public.bank_logins') is null or to_regclass('public.refresh_steps') is null
-     or to_regclass('public.backup_20261205_accounts') is null then
+     or to_regclass('public.refresh_runs') is null or to_regclass('public.bank_accounts') is null
+     or to_regprocedure('public.upsert_daily_snapshot(date,jsonb)') is null then
     raise exception 'paise migration needs 20261205000000_bank_refresh applied first. Nothing was changed.';
   end if;
   if to_regclass('public.backup_paise_20261205_accounts') is not null
@@ -266,11 +271,14 @@ alter table public.bank_logins add constraint bank_logins_login_cap_reason_check
 alter table public.bank_logins add constraint bank_logins_login_cap_reason_set_at_check
   check ((login_cap_reason is null) = (login_cap_set_at is null));
 
--- Lowering a cap or lengthening its cool-off is always allowed. Raising the
--- cap (a higher mode, or none), or ending the cool-off early, is refused with
--- SQLSTATE BR001 while login_cap_blocked_until is in the future, whoever
--- asks: the engine's raise rule, enforced where every client meets it. A new
--- cool-off may reach at most 30 days ahead. Runs as the caller.
+-- Lowering a cap or lengthening its cool-off is always allowed. A lowered cap
+-- (a lower mode than before, on insert or update) gets a cool-off ending at
+-- least 7 days from the database's own clock, the engine's cool-off, so a
+-- client clock that runs behind cannot store one that has already ended.
+-- Raising the cap (a higher mode, or none), or ending the cool-off early, is
+-- refused with SQLSTATE BR001 while login_cap_blocked_until is in the future,
+-- whoever asks: the engine's raise rule, enforced where every client meets it.
+-- A new cool-off may reach at most 30 days ahead. Runs as the caller.
 create or replace function public.enforce_bank_login_cap()
 returns trigger
 language plpgsql
@@ -281,6 +289,15 @@ declare
   v_old_rank integer;
   v_new_rank integer;
 begin
+  v_new_rank := case new.login_mode_cap when 'user_types' then 0 when 'autofill' then 1 when 'auto' then 2 else 3 end;
+  if tg_op = 'INSERT' then
+    v_old_rank := 3;
+  else
+    v_old_rank := case old.login_mode_cap when 'user_types' then 0 when 'autofill' then 1 when 'auto' then 2 else 3 end;
+  end if;
+  if v_new_rank < v_old_rank then
+    new.login_cap_blocked_until := greatest(new.login_cap_blocked_until, now() + interval '7 days');
+  end if;
   if new.login_cap_blocked_until > now() + interval '30 days'
      and (tg_op = 'INSERT' or new.login_cap_blocked_until is distinct from old.login_cap_blocked_until) then
     raise exception 'a login cap cool-off can reach at most 30 days ahead' using errcode = '22023';
@@ -288,8 +305,6 @@ begin
   if tg_op = 'INSERT' then
     return new;
   end if;
-  v_old_rank := case old.login_mode_cap when 'user_types' then 0 when 'autofill' then 1 when 'auto' then 2 else 3 end;
-  v_new_rank := case new.login_mode_cap when 'user_types' then 0 when 'autofill' then 1 when 'auto' then 2 else 3 end;
   if old.login_cap_blocked_until > now()
      and (v_new_rank > v_old_rank
           or new.login_cap_blocked_until is null
