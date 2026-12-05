@@ -1,0 +1,289 @@
+/**
+ * PNB adapter on its SYNTHETIC saved pages (__fixtures__/pnb). These pages are
+ * built from automation/recordings/PNB.py; passing here does not show the
+ * adapter works on the real PNB site (see the task's DECISIONS.md).
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+import type { Goal } from '../adapter';
+import { parseAmount, parseDate, pnbAdapter } from '../adapters/pnb';
+import { describeAdapterFixtures, loadFixtureSet, parsePage, type LoadedFixture } from '../testing/fixture-harness';
+import { blockNetwork } from '../testing/network-guard';
+import type { AccountTarget } from '../types';
+
+blockNetwork();
+
+const DIR = path.join(__dirname, '..', '__fixtures__', 'pnb');
+const set = loadFixtureSet(DIR);
+const fx = (file: string): LoadedFixture => {
+  const f = set.fixtures.find((x) => x.file === file);
+  if (!f) throw new Error(`no fixture ${file}`);
+  return f;
+};
+const parsed = (file: string) => {
+  const f = fx(file);
+  const page = parsePage(f.url, f.html, f.title);
+  return { page, c: pnbAdapter.classify(page) };
+};
+const account: AccountTarget = { id: 'a', kind: 'savings', last4: '1234', hasFds: true };
+const LOGIN: Goal = { kind: 'login' };
+const BALANCE: Goal = { kind: 'balance', account };
+const FDS: Goal = { kind: 'fds', account };
+
+describeAdapterFixtures(pnbAdapter, DIR);
+
+describe('PNB fixtures are synthetic and carry no real data', () => {
+  const files = set.fixtures.map((f) => f.file);
+
+  it('every page starts with the SYNTHETIC header and the manifest says so', () => {
+    for (const f of set.fixtures) expect(f.html.startsWith('<!-- SYNTHETIC:')).toBe(true);
+    const manifest = JSON.parse(fs.readFileSync(path.join(DIR, 'expected.json'), 'utf8')) as { _synthetic?: string };
+    expect(manifest._synthetic).toMatch(/SYNTHETIC/);
+  });
+
+  it('no page, the adapter or its tests hold a run of 5 or more digits other than the synthetic amounts (no account numbers)', () => {
+    const SYNTHETIC_AMOUNTS = /\b(123456|50000|100000)\b/g;
+    const sources = [
+      ...files.map((f) => fs.readFileSync(path.join(DIR, f), 'utf8')),
+      fs.readFileSync(path.join(DIR, 'expected.json'), 'utf8'),
+      fs.readFileSync(path.join(__dirname, '..', 'adapters', 'pnb.ts'), 'utf8'),
+      ...fs.readdirSync(__dirname).filter((f) => f.startsWith('pnb-')).map((f) => fs.readFileSync(path.join(__dirname, f), 'utf8')),
+    ];
+    for (const s of sources) expect(s.replace(/base64,[A-Za-z0-9+/=]+/g, '').replace(SYNTHETIC_AMOUNTS, '')).not.toMatch(/\d{5,}/);
+  });
+
+  it('account numbers on the pages are masked to their last four digits', () => {
+    const numbers = set.fixtures.flatMap((f) => Array.from(f.html.matchAll(/menuPullDownHead">([^ <]+)/g), (m) => m[1]));
+    expect(numbers.length).toBeGreaterThan(0);
+    for (const n of numbers) expect(n).toMatch(/^X{8}\d{4}$/);
+  });
+
+  it('no page carries a script', () => {
+    for (const f of set.fixtures) expect(f.html).not.toMatch(/<script/i);
+  });
+});
+
+describe('PNB parsing', () => {
+  it('reads amounts with paise, Cr. and Dr.', () => {
+    expect(parseAmount('1,23,456.78 Cr.')).toBe(123456.78);
+    expect(parseAmount('2,500.00 Dr.')).toBe(-2500);
+    expect(parseAmount('50,000.00')).toBe(50000);
+    expect(parseAmount('\u20b9 1,000.50 Cr')).toBe(1000.5);
+    expect(parseAmount('-75.25')).toBe(-75.25);
+    expect(parseAmount('')).toBeNaN();
+    expect(parseAmount('n/a')).toBeNaN();
+    expect(parseAmount('Balance 1,000 available')).toBeNaN();
+  });
+
+  it('reads the date formats PNB.py accepted, and refuses impossible dates', () => {
+    expect(parseDate('18/03/2026')).toBe('2026-03-18');
+    expect(parseDate('18-03-2026')).toBe('2026-03-18');
+    expect(parseDate('18 Mar 2026')).toBe('2026-03-18');
+    expect(parseDate('1-Dec-2027')).toBe('2027-12-01');
+    expect(parseDate('31/02/2027')).toBe('');
+    expect(parseDate('2027-03-18')).toBe('');
+    expect(parseDate('')).toBe('');
+  });
+});
+
+describe('PNB urlState (native URL only, used before login)', () => {
+  it('tells the pages before and after login apart, and knows no other site', () => {
+    expect(pnbAdapter.urlState('https://ibanking.pnb.bank.in/')).toBe('pre_login');
+    expect(pnbAdapter.urlState('https://ibanking.pnb.bank.in/corp/AuthenticationController?x=1')).toBe('pre_login');
+    expect(pnbAdapter.urlState('https://ibanking.pnb.bank.in/corp/Finacle?x=1')).toBe('post_login');
+    expect(pnbAdapter.urlState('https://ibanking.pnb.bank.in/other')).toBe('unknown');
+    expect(pnbAdapter.urlState('https://evil.example/corp/Finacle')).toBe('unknown');
+    expect(pnbAdapter.urlState('not a url')).toBe('unknown');
+  });
+
+  it('allows only the PNB origin', () => {
+    expect(pnbAdapter.origins).toEqual(['https://ibanking.pnb.bank.in']);
+    expect(pnbAdapter.recoverUrl('desktop')).toBeNull();
+    expect(pnbAdapter.recoverUrl('mobile')).toBeNull();
+  });
+});
+
+describe('PNB forms', () => {
+  it('User ID page: username only, submitted with Continue', () => {
+    for (const file of ['desktop/login-userid.html', 'mobile/login-userid.html']) {
+      const { page, c } = parsed(file);
+      expect(pnbAdapter.loginForm(page, c)).toEqual({ username: '[id="AuthenticationFG.USER_PRINCIPAL"]', submit: '[id="STU_VALIDATE_CREDENTIALS"]' });
+    }
+  });
+
+  it('password page: password plus the CAPTCHA in the form, submitted with Log In', () => {
+    for (const file of ['desktop/login-password.html', 'mobile/login-password.html', 'desktop/login-wrong-captcha.html']) {
+      const { page, c } = parsed(file);
+      expect(pnbAdapter.loginForm(page, c)).toEqual({
+        password: '[id="AuthenticationFG.ACCESS_CODE"]',
+        submit: '[id="VALIDATE_CREDENTIALS1"]',
+        captcha: { input: '[id="AuthenticationFG.ENTERED_CAPTCHA_CODE"]', image: '[id="IMAGECAPTCHA"]' },
+      });
+    }
+  });
+
+  it('the landing page and logged-in pages have no login form', () => {
+    expect(pnbAdapter.loginForm(parsed('desktop/landing.html').page, parsed('desktop/landing.html').c)).toBeNull();
+    expect(pnbAdapter.loginForm(parsed('desktop/home.html').page, parsed('desktop/home.html').c)).toBeNull();
+  });
+
+  it('OTP page form, and no separate CAPTCHA page', () => {
+    const { page, c } = parsed('desktop/otp.html');
+    expect(pnbAdapter.otpForm(page, c)).toEqual({ input: '[id="AuthenticationFG.OTP_VALUE"]', submit: '[id="OTP_SUBMIT"]' });
+    expect(pnbAdapter.otpForm(parsed('desktop/home.html').page, parsed('desktop/home.html').c)).toBeNull();
+    expect(pnbAdapter.captchaForm(page, c)).toBeNull();
+  });
+
+  it('the OTP input is marked for SMS autofill', () => {
+    expect(fx('mobile/otp.html').html).toMatch(/autocomplete="one-time-code"/);
+  });
+});
+
+describe('PNB next', () => {
+  const next = (file: string, goal: Goal) => {
+    const { page, c } = parsed(file);
+    return pnbAdapter.next(goal, page, c);
+  };
+
+  it('landing page: opens Retail Internet Banking for a login, and means the session is gone otherwise', () => {
+    expect(next('desktop/landing.html', LOGIN)).toEqual({ type: 'click', selector: 'a#retailLogin', label: 'Retail Internet Banking' });
+    expect(next('mobile/landing.html', LOGIN)).toMatchObject({ type: 'click', selector: 'a#retailLogin' });
+    expect(next('desktop/landing.html', BALANCE)).toEqual({ type: 'needs_user', kind: 'login' });
+  });
+
+  it('login pages need the user (credentials and CAPTCHA), OTP page needs the OTP', () => {
+    for (const f of ['desktop/login-userid.html', 'desktop/login-password.html', 'mobile/login-password.html']) {
+      expect(next(f, LOGIN)).toEqual({ type: 'needs_user', kind: 'login' });
+      expect(next(f, BALANCE)).toEqual({ type: 'needs_user', kind: 'login' });
+    }
+    expect(next('desktop/otp.html', LOGIN)).toEqual({ type: 'needs_user', kind: 'otp' });
+    expect(next('mobile/otp.html', LOGIN)).toEqual({ type: 'needs_user', kind: 'otp' });
+  });
+
+  it('a locked account and the security prompt stop', () => {
+    expect(next('desktop/login-locked.html', LOGIN)).toEqual({ type: 'blocked', reason: 'locked' });
+    for (const f of ['desktop/security-prompt.html', 'mobile/security-prompt.html']) {
+      for (const g of [LOGIN, BALANCE, FDS]) expect(next(f, g)).toEqual({ type: 'blocked', reason: 'security_prompt' });
+    }
+  });
+
+  it('logged-in pages are ready for a login goal', () => {
+    for (const f of ['desktop/home.html', 'desktop/home-popup.html', 'desktop/summary.html', 'desktop/fd-1.html']) {
+      expect(next(f, LOGIN)).toEqual({ type: 'ready' });
+    }
+  });
+
+  it('home: dismisses only the known informational popup, with its OK', () => {
+    expect(next('desktop/home-popup.html', BALANCE)).toEqual({ type: 'click', selector: '[id="POPUP_OK"]', label: 'OK' });
+    expect(next('mobile/home-popup.html', FDS)).toEqual({ type: 'click', selector: '[id="POPUP_OK"]', label: 'OK' });
+    expect(next('desktop/home-other-dialog.html', BALANCE)).toEqual({ type: 'blocked', reason: 'unknown_page' });
+  });
+
+  it('home: opens the menu first when the Account Summary item is not showing (no hover)', () => {
+    expect(next('desktop/home.html', BALANCE)).toEqual({ type: 'click', selector: '[id="Manage_Accounts"] > a', label: 'Manage Accounts' });
+    expect(next('mobile/home.html', BALANCE)).toEqual({ type: 'click', selector: '[id="mobileMenuToggle"]', label: 'Menu' });
+    for (const f of ['desktop/home-menu.html', 'mobile/home-menu.html']) {
+      expect(next(f, FDS)).toEqual({ type: 'click', selector: '[id="Account-Details_Account-Summary"]', label: 'Account Summary' });
+    }
+  });
+
+  it('the summary is ready for balances and FDs; an FD detail page goes Back', () => {
+    for (const f of ['desktop/summary.html', 'mobile/summary.html', 'desktop/summary-no-fds.html']) {
+      expect(next(f, BALANCE)).toEqual({ type: 'ready' });
+      expect(next(f, FDS)).toEqual({ type: 'ready' });
+    }
+    for (const f of ['desktop/fd-1.html', 'mobile/fd-2.html']) {
+      expect(next(f, BALANCE)).toEqual({ type: 'click', selector: '[id="BACK"]', label: 'Back' });
+      expect(next(f, FDS)).toEqual({ type: 'click', selector: '[id="BACK"]', label: 'Back' });
+    }
+  });
+
+  it('a summary page without its table, and an unknown page, stop', () => {
+    expect(next('desktop/summary-no-table.html', BALANCE)).toEqual({ type: 'blocked', reason: 'unknown_page' });
+    expect(next('desktop/unknown.html', BALANCE)).toEqual({ type: 'blocked', reason: 'unknown_page' });
+    expect(next('mobile/unknown.html', LOGIN)).toEqual({ type: 'blocked', reason: 'unknown_page' });
+  });
+
+  it('a home page whose menu is gone stops instead of guessing', () => {
+    const page = parsePage('https://ibanking.pnb.bank.in/corp/Finacle?x', '<html><body><ul id="menuBar"></ul></body></html>');
+    expect(pnbAdapter.next(BALANCE, page, pnbAdapter.classify(page))).toEqual({ type: 'blocked', reason: 'unknown_page' });
+  });
+
+  it('every action label passes the engine label rule and every selector is static', () => {
+    const LABEL = /^[A-Za-z0-9 .,'()&/-]{1,40}$/;
+    for (const f of set.fixtures) {
+      for (const g of [LOGIN, BALANCE, FDS]) {
+        const { page, c } = parsed(f.file);
+        const a = pnbAdapter.next(g, page, c);
+        if (a.type === 'click' || a.type === 'navigate') expect(a.label).toMatch(LABEL);
+      }
+    }
+  });
+});
+
+describe('PNB extraction', () => {
+  it('reads savings and current accounts, keeps paise, skips Term Deposit rows', () => {
+    const { page } = parsed('desktop/summary.html');
+    expect(pnbAdapter.extractAccounts(page)).toEqual([
+      { last4: '1234', kind: 'savings', balance: 123456.78 },
+      { last4: '5678', kind: 'current', balance: -2500 },
+      { last4: '4321', kind: 'savings', balance: 7500.5 },
+    ]);
+  });
+
+  it('lists Term Deposits with their row keys and principals, on both layouts', () => {
+    expect(pnbAdapter.fdDetails!.list(parsed('desktop/summary.html').page, account)).toEqual([
+      { ref: '1', principal: 50000 },
+      { ref: '3', principal: 100000 },
+    ]);
+    expect(pnbAdapter.fdDetails!.list(parsed('mobile/summary.html').page, account)).toEqual([
+      { ref: '2', principal: 50000 },
+      { ref: '3', principal: 100000 },
+    ]);
+    expect(pnbAdapter.fdDetails!.list(parsed('desktop/summary-no-fds.html').page, account)).toEqual([]);
+  });
+
+  it('opens a Term Deposit by its row key, and nothing for a key not on the page', () => {
+    const { page } = parsed('desktop/summary.html');
+    expect(pnbAdapter.fdDetails!.open(page, '3')).toEqual({ type: 'click', selector: '[id="HREF_AccountSummaryFG.ACCOUNT_NAME_ARRAY[3]"]', label: 'Open deposit' });
+    expect(pnbAdapter.fdDetails!.open(page, '9')).toBeNull();
+    expect(pnbAdapter.fdDetails!.open(page, '1"] , *[id="x')).toBeNull();
+  });
+
+  it('reads the maturity date and principal on a detail page, both layouts and date styles', () => {
+    expect(pnbAdapter.fdDetails!.read(parsed('desktop/fd-1.html').page)).toEqual({ maturityDate: '2027-03-15', principal: 50000 });
+    expect(pnbAdapter.fdDetails!.read(parsed('desktop/fd-3.html').page)).toEqual({ maturityDate: '2027-12-01', principal: 100000 });
+    expect(pnbAdapter.fdDetails!.read(parsed('mobile/fd-2.html').page)).toEqual({ maturityDate: '2027-03-15', principal: 50000 });
+    expect(pnbAdapter.fdDetails!.read(parsed('mobile/fd-3.html').page)).toEqual({ maturityDate: '2027-12-01', principal: 100000 });
+  });
+
+  it('missing elements read as unreadable, so the engine fails the step as layout_changed', () => {
+    expect(pnbAdapter.fdDetails!.read(parsed('desktop/fd-no-maturity.html').page).maturityDate).toBe('');
+    expect(pnbAdapter.extractAccounts(parsed('desktop/summary-no-table.html').page)).toEqual([]);
+    const noBalance = parsePage(
+      'https://ibanking.pnb.bank.in/corp/Finacle?x',
+      fx('desktop/summary.html').html.replace(/<a id="HREF_AccountSummaryFG\.BALANCE_ARRAY\[0\]">[^<]*<\/a>/, ''),
+    );
+    expect(pnbAdapter.extractAccounts(noBalance)[0]).toEqual({ last4: '1234', kind: 'savings', balance: NaN });
+    const noLink = parsePage(
+      'https://ibanking.pnb.bank.in/corp/Finacle?x',
+      fx('desktop/summary.html').html.replace(/<a id="HREF_AccountSummaryFG\.ACCOUNT_NAME_ARRAY\[1\]">[^<]*<\/a>/, ''),
+    );
+    expect(pnbAdapter.fdDetails!.list(noLink, account)[0]).toEqual({ ref: '', principal: 50000 });
+  });
+
+  it('never returns more than the last four digits of an account', () => {
+    const full = parsePage(
+      'https://ibanking.pnb.bank.in/corp/Finacle?x',
+      fx('desktop/summary-no-fds.html').html.replace('XXXXXXXX1234', '1111-2222-9876'),
+    );
+    const reads = pnbAdapter.extractAccounts(full);
+    expect(reads[0].last4).toBe('9876');
+    expect(Object.keys(reads[0]).sort()).toEqual(['balance', 'kind', 'last4']);
+  });
+
+  it('reads no FDs through the one-page path', () => {
+    expect(pnbAdapter.extractFds(parsed('desktop/summary.html').page, account)).toEqual([]);
+    expect(pnbAdapter.fdsUnlinked).toBe(true);
+  });
+});

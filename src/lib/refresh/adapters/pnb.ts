@@ -1,0 +1,328 @@
+/**
+ * PNB (Punjab National Bank) retail internet banking.
+ *
+ * Everything PNB-specific lives in this file: when PNB changes a page, the
+ * fix belongs here and in __fixtures__/pnb. The flow follows
+ * automation/recordings/PNB.py:
+ *
+ *   landing page --"Retail Internet Banking" (opens a new tab)--> User ID page
+ *   --> password page with the CAPTCHA in the form --> [OTP page] --> home,
+ *   sometimes with an informational "OK" popup --> Manage Accounts menu
+ *   --> Account Summary (savings, current and Term Deposit rows)
+ *   --> one detail page per Term Deposit for its maturity date --> Back.
+ *
+ * The selectors come from PNB.py. Everything PNB.py does not show is a guess
+ * that the fixtures share (they are SYNTHETIC, not saved PNB pages): the OTP
+ * page, the mobile layout, error and info messages, the security prompt, page
+ * URLs, the User ID "Continue" button, and the ids marked "guess" below. Each
+ * guess is on the live-check list in the task's DECISIONS.md.
+ *
+ * Rules kept here, not in the engine:
+ * - Only the known informational popup is dismissed (its OK button). Any
+ *   other dialog stops the read; nothing else on it is clicked.
+ * - The engine has no hover: the Account Summary item is clicked when it is
+ *   showing, else the "Manage Accounts" menu (or the mobile menu button) is
+ *   clicked first to open it.
+ * - FD rows name no linked account (fdsUnlinked): the engine gives them to the
+ *   one account marked as having FDs and refuses to guess between two.
+ * - Amounts keep paise. "Dr." is a negative balance.
+ * - A missing element yields null / NaN / '' so the engine fails the step as
+ *   layout_changed; nothing is guessed. Selectors are data: the engine passes
+ *   them to the host as arguments, never inside script source.
+ */
+import type { Action, BankAdapter, CaptchaForm, CodeForm, FdDetail, FdRow, Goal, LoginForm, ParsedPage, Stage, UrlState } from '../adapter';
+import { isActionable } from '../dom';
+import type { AccountKind, AccountRead, Classification, Layout, PageNotice, View } from '../types';
+
+const ORIGIN = 'https://ibanking.pnb.bank.in';
+
+/** Path parts of the pages before and after login (guess: Finacle-style controllers). */
+const PRE_LOGIN_PATHS = [/^\/$/, /^\/corp\/AuthenticationController/i];
+const POST_LOGIN_PATHS = [/^\/corp\/Finacle/i];
+
+/** Selectors. One place to change when PNB changes its markup. */
+const SEL = {
+  // Landing page: the link opens the login page in a new tab (8804cd7).
+  retailLink: 'a#retailLogin', // guess: PNB.py finds it by its text, "Retail Internet Banking"
+  // Login pages (labels "User ID :*" and "Password:*" in PNB.py).
+  userId: '[id="AuthenticationFG.USER_PRINCIPAL"]', // guess
+  userIdSubmit: '[id="STU_VALIDATE_CREDENTIALS"]', // guess: PNB.py presses Enter
+  password: '[id="AuthenticationFG.ACCESS_CODE"]', // guess
+  captchaInput: '[id="AuthenticationFG.ENTERED_CAPTCHA_CODE"]', // from PNB.py
+  captchaImage: '[id="IMAGECAPTCHA"]', // guess
+  loginSubmit: '[id="VALIDATE_CREDENTIALS1"]', // guess: PNB.py clicks the text "Log In"
+  // OTP page (not in PNB.py at all).
+  otpInput: '[id="AuthenticationFG.OTP_VALUE"]',
+  otpSubmit: '[id="OTP_SUBMIT"]',
+  // Messages the bank shows on a page (guess).
+  errorMessage: '.errorMessage, .redbg',
+  infoMessage: '.infoMessage',
+  // Logged-in pages.
+  menuBar: '[id="menuBar"], [id="Manage_Accounts"]',
+  manageAccounts: '[id="Manage_Accounts"] > a', // from PNB.py (hovered there)
+  mobileMenu: '[id="mobileMenuToggle"]', // guess
+  accountSummaryItem: '[id="Account-Details_Account-Summary"]', // from PNB.py
+  dialog: '[role="dialog"]',
+  popupOk: '[id="POPUP_OK"]', // guess: PNB.py clicks the button named "OK"
+  // Account Summary (from PNB.py).
+  summaryList: '[id="SummaryList"]',
+  summaryRows: '[id="SummaryList"] .listwhiterow, [id="SummaryList"] .listgreyrow',
+  rowNumber: '.menuPullDownHead',
+  // Prefixes stop before "[i]": jsdom's selector engine mishandles a quoted prefix that ends in "[".
+  rowDisplayName: '[id^="HREF_AccountSummaryFG.ACCOUNT_DISPLAY_NAME_ARRAY"]',
+  rowType: '[id^="AccountSummaryFG.ACCOUNT_TYPE_ARRAY"]',
+  rowName: '[id^="HREF_AccountSummaryFG.ACCOUNT_NAME_ARRAY"]',
+  rowBalance: '[id^="HREF_AccountSummaryFG.BALANCE_ARRAY"]',
+  // Term Deposit detail page.
+  fdDetail: '[id="TDDetails"], [id="HREF_maturityDateOutput"]', // container is a guess; the date id is from PNB.py
+  fdMaturity: '[id="HREF_maturityDateOutput"]', // from PNB.py
+  fdPrincipal: '[id="HREF_principalAmountOutput"]', // guess
+  back: '[id="BACK"]', // from PNB.py
+  // Security prompt: a forced password change or reset. Nothing on it is clicked.
+  securityForm: 'form#changePassword',
+  securityButton: '[id="RESET_NOW"], [id="CHANGE_PASSWORD"]',
+} as const;
+
+/** The popup PNB.py dismissed with OK. Only a popup whose text matches this is ever dismissed. */
+const INFO_POPUP_TEXT = /(do not|never) share your (otp|password)|will never ask/i;
+const SECURITY_TEXT = /(reset|change) your password|unusual activity/i;
+const MOBILE_MARKER = 'body.mobile'; // guess: how PNB marks its phone layout
+
+function text(el: Element | null | undefined): string {
+  return (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
+}
+
+function shown(doc: Document, selector: string): Element | null {
+  const el = doc.querySelector(selector);
+  return el && isActionable(el) ? el : null;
+}
+
+/** "1,23,456.78 Cr." to 123456.78; "2,500.00 Dr." to -2500; NaN when there are no digits. Keeps paise. */
+export function parseAmount(raw: string): number {
+  const s = raw.replace(/\s+/g, ' ').trim();
+  const m = /(-)?\s*(?:rs\.?|inr|\u20b9)?\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*(cr\.?|dr\.?)?$/i.exec(s);
+  if (!m) return NaN;
+  const n = Number(m[2].replace(/,/g, ''));
+  if (!Number.isFinite(n)) return NaN;
+  const negative = m[1] === '-' || /^dr/i.test(m[3] ?? '');
+  return negative ? -n : n;
+}
+
+const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+
+/** "18/03/2026", "18-03-2026", "18 Mar 2026" or "18-Mar-2026" to "2026-03-18"; "" when unreadable. */
+export function parseDate(raw: string): string {
+  const s = raw.trim();
+  let day: number;
+  let month: number;
+  let year: number;
+  let m = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(s);
+  if (m) {
+    [day, month, year] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  } else {
+    m = /^(\d{1,2})[ -]([A-Za-z]{3})[ -](\d{4})$/.exec(s);
+    if (!m || !MONTHS[m[2].toLowerCase()]) return '';
+    [day, month, year] = [Number(m[1]), MONTHS[m[2].toLowerCase()], Number(m[3])];
+  }
+  const d = new Date(Date.UTC(year, month - 1, day));
+  if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month - 1 || d.getUTCDate() !== day) return '';
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function last4(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  return digits.length >= 4 ? digits.slice(-4) : '';
+}
+
+function kindOf(raw: string): AccountKind | null {
+  if (/savings/i.test(raw)) return 'savings';
+  if (/current/i.test(raw)) return 'current';
+  return null;
+}
+
+const isTermDeposit = (typeText: string) => /term deposit|fixed deposit/i.test(typeText);
+
+/** The row's index in PNB's ...ARRAY[i] ids, from the link that opens it. */
+function rowIndex(row: Element): string {
+  const id = row.querySelector(SEL.rowName)?.getAttribute('id') ?? '';
+  return /\[(\d{1,4})\]$/.exec(id)?.[1] ?? '';
+}
+
+function accountNumberText(row: Element): string {
+  const head = text(row.querySelector(SEL.rowNumber));
+  if (head) return head.split(' ')[0];
+  return text(row.querySelector(SEL.rowDisplayName));
+}
+
+function layoutOf(doc: Document): Layout {
+  return doc.querySelector(MOBILE_MARKER) ? 'mobile' : 'desktop';
+}
+
+function isSecurityPrompt(doc: Document): boolean {
+  if (doc.querySelector(SEL.securityForm) || doc.querySelector(SEL.securityButton)) return true;
+  return Array.from(doc.querySelectorAll(SEL.dialog)).some((d) => SECURITY_TEXT.test(text(d)));
+}
+
+function classifyView(doc: Document): View {
+  // The security prompt comes first: it can sit on top of any page.
+  if (isSecurityPrompt(doc)) return 'security_prompt';
+  if (doc.querySelector(SEL.password) || doc.querySelector(SEL.userId) || doc.querySelector(SEL.retailLink)) return 'login';
+  if (doc.querySelector(SEL.otpInput)) return 'otp';
+  if (doc.querySelector(SEL.fdDetail)) return 'fd_detail';
+  if (doc.querySelector(SEL.summaryList)) return 'accounts';
+  // The Account Summary page without its table: PNB changed it. Stop rather than wander the menu.
+  if (Array.from(doc.querySelectorAll('h1, h2')).some((h) => /account summary/i.test(text(h)))) return 'unknown';
+  if (doc.querySelector(SEL.menuBar)) return 'home';
+  return 'unknown';
+}
+
+function noticeOf(doc: Document): PageNotice | undefined {
+  const err = Array.from(doc.querySelectorAll(SEL.errorMessage)).map(text).join(' ');
+  if (/locked|disabled|blocked/i.test(err)) return 'locked';
+  if (/otp/i.test(err)) return 'wrong_otp';
+  if (/captcha/i.test(err)) return 'wrong_captcha';
+  if (/user ?id|password/i.test(err)) return 'bad_credentials';
+  const info = Array.from(doc.querySelectorAll(SEL.infoMessage)).map(text).join(' ');
+  if (/resent|re-sent|sent again/i.test(info)) return 'code_resent';
+  return undefined;
+}
+
+/** Where to click next on a logged-in page to reach the Account Summary. */
+function towardSummary(doc: Document): Action | Stage {
+  const dialogs = Array.from(doc.querySelectorAll(SEL.dialog)).filter((d) => isActionable(d));
+  if (dialogs.length > 0) {
+    // Only the known informational popup is dismissed, and only with its own OK button.
+    const ok = dialogs.length === 1 && INFO_POPUP_TEXT.test(text(dialogs[0])) ? dialogs[0].querySelector(SEL.popupOk) : null;
+    if (ok && isActionable(ok)) return { type: 'click', selector: SEL.popupOk, label: 'OK' };
+    return { type: 'blocked', reason: 'unknown_page' };
+  }
+  if (shown(doc, SEL.accountSummaryItem)) return { type: 'click', selector: SEL.accountSummaryItem, label: 'Account Summary' };
+  if (shown(doc, SEL.mobileMenu)) return { type: 'click', selector: SEL.mobileMenu, label: 'Menu' };
+  if (shown(doc, SEL.manageAccounts)) return { type: 'click', selector: SEL.manageAccounts, label: 'Manage Accounts' };
+  return { type: 'blocked', reason: 'unknown_page' };
+}
+
+export const pnbAdapter: BankAdapter = {
+  bank: 'PNB',
+  displayName: 'PNB',
+  origins: [ORIGIN],
+  loginUrl: `${ORIGIN}/`,
+  layouts: ['desktop', 'mobile'],
+  // No separate CAPTCHA page (it is in the password form); one summary page serves balances and FDs.
+  views: ['login', 'otp', 'home', 'accounts', 'fd_detail', 'security_prompt', 'unknown'],
+  maxLoginMode: 'auto',
+  blockers: [SEL.securityForm, SEL.securityButton],
+  fdsUnlinked: true,
+
+  classify(page: ParsedPage): Classification {
+    const notice = noticeOf(page.doc);
+    return { view: classifyView(page.doc), layout: layoutOf(page.doc), ...(notice ? { notice } : {}) };
+  },
+
+  urlState(url: string): UrlState {
+    let u: URL;
+    try {
+      u = new URL(url);
+    } catch {
+      return 'unknown';
+    }
+    if (u.origin !== ORIGIN) return 'unknown';
+    if (POST_LOGIN_PATHS.some((p) => p.test(u.pathname))) return 'post_login';
+    if (PRE_LOGIN_PATHS.some((p) => p.test(u.pathname))) return 'pre_login';
+    return 'unknown';
+  },
+
+  next(goal: Goal, page: ParsedPage, c: Classification): Action | Stage {
+    const doc = page.doc;
+    if (c.view === 'security_prompt') return { type: 'blocked', reason: 'security_prompt' };
+    if (c.notice === 'locked') return { type: 'blocked', reason: 'locked' };
+    switch (c.view) {
+      case 'unknown':
+        return { type: 'blocked', reason: 'unknown_page' };
+      case 'otp':
+        return { type: 'needs_user', kind: 'otp' };
+      case 'login': {
+        const onLanding = !doc.querySelector(SEL.userId) && !doc.querySelector(SEL.password);
+        if (onLanding && goal.kind === 'login') {
+          return shown(doc, SEL.retailLink)
+            ? { type: 'click', selector: SEL.retailLink, label: 'Retail Internet Banking' }
+            : { type: 'blocked', reason: 'unknown_page' };
+        }
+        return { type: 'needs_user', kind: 'login' };
+      }
+    }
+    if (goal.kind === 'login') return { type: 'ready' };
+    switch (c.view) {
+      case 'accounts':
+        return { type: 'ready' };
+      case 'fd_detail':
+        return shown(doc, SEL.back) ? { type: 'click', selector: SEL.back, label: 'Back' } : { type: 'blocked', reason: 'unknown_page' };
+      default:
+        return towardSummary(doc);
+    }
+  },
+
+  // PNB's logged-in URLs carry session state and are not known: never navigate to a guessed one.
+  recoverUrl(): string | null {
+    return null;
+  },
+
+  loginForm(page: ParsedPage, c: Classification): LoginForm | null {
+    if (c.view !== 'login') return null;
+    const doc = page.doc;
+    if (doc.querySelector(SEL.password)) {
+      const form: LoginForm = { password: SEL.password, submit: SEL.loginSubmit };
+      if (doc.querySelector(SEL.captchaInput)) form.captcha = { input: SEL.captchaInput, image: SEL.captchaImage };
+      return form;
+    }
+    const uid = doc.querySelector(SEL.userId);
+    if (uid && !uid.hasAttribute('readonly')) return { username: SEL.userId, submit: SEL.userIdSubmit };
+    return null;
+  },
+
+  otpForm(_page: ParsedPage, c: Classification): CodeForm | null {
+    return c.view === 'otp' ? { input: SEL.otpInput, submit: SEL.otpSubmit } : null;
+  },
+
+  // PNB asks for the CAPTCHA inside the password form, not on a page of its own.
+  captchaForm(): CaptchaForm | null {
+    return null;
+  },
+
+  extractAccounts(page: ParsedPage): AccountRead[] {
+    const out: AccountRead[] = [];
+    for (const row of Array.from(page.doc.querySelectorAll(SEL.summaryRows))) {
+      const typeText = text(row.querySelector(SEL.rowType));
+      if (isTermDeposit(typeText)) continue;
+      const l4 = last4(accountNumberText(row));
+      if (l4.length !== 4) continue;
+      out.push({ last4: l4, kind: kindOf(typeText), balance: parseAmount(text(row.querySelector(SEL.rowBalance))) });
+    }
+    return out;
+  },
+
+  // Not used: PNB's FD rows have no maturity date, so FDs are read through fdDetails.
+  extractFds() {
+    return [];
+  },
+
+  fdDetails: {
+    list(page: ParsedPage): FdRow[] {
+      return Array.from(page.doc.querySelectorAll(SEL.summaryRows))
+        .filter((row) => isTermDeposit(text(row.querySelector(SEL.rowType))))
+        .map((row) => ({ ref: rowIndex(row), principal: parseAmount(text(row.querySelector(SEL.rowBalance))) }));
+    },
+    open(page: ParsedPage, ref: string): Action | null {
+      if (!/^\d{1,4}$/.test(ref)) return null;
+      const selector = `[id="HREF_AccountSummaryFG.ACCOUNT_NAME_ARRAY[${ref}]"]`;
+      return shown(page.doc, selector) ? { type: 'click', selector, label: 'Open deposit' } : null;
+    },
+    read(page: ParsedPage): FdDetail {
+      const principalText = text(page.doc.querySelector(SEL.fdPrincipal));
+      return {
+        maturityDate: parseDate(text(page.doc.querySelector(SEL.fdMaturity))),
+        ...(principalText ? { principal: parseAmount(principalText) } : {}),
+      };
+    },
+  },
+};
