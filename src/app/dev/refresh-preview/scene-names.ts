@@ -11,5 +11,7 @@ export const SCENES = [
   'offer',
   'summary',
   'web',
+  'blocked-offer',
+  'blocked-summary',
 ] as const;
 export type Scene = (typeof SCENES)[number];

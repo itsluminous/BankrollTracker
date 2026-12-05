@@ -19,7 +19,7 @@ import { RefreshIconButton } from '@/components/refresh/refresh-button';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import type { Scene } from './scene-names';
-import { PREVIEW_CODES, previewHost, previewLogins, seedPartialRun, tick, type PreviewScenario } from './scenes';
+import { PREVIEW_CODES, PREVIEW_LOCKING_BANK, previewHost, previewLogins, seedPartialRun, tick, type PreviewScenario } from './scenes';
 
 
 interface PageView {
@@ -69,17 +69,20 @@ function PreviewBankPage({ interactive, origin }: BankPageProps) {
 const stubVault: SecretResolver = { resolve: async () => '' };
 
 function makeDeps(scene: Scene, clock: FakeClock, store: MemoryRefreshStore, pages: Record<string, FakePage>, onHost: (h: FakeHost) => void): RefreshDeps {
-  const logins = previewLogins();
+  const locking = scene === 'blocked-offer' || scene === 'blocked-summary';
+  const logins = previewLogins(locking);
   if (scene === 'login') logins[0] = { ...logins[0], loginMode: 'user_types' };
   const sc: PreviewScenario =
     scene === 'security'
       ? { captcha: false, otp: false, landing: '/app/welcome' }
       : scene === 'timeout' || scene === 'progress'
         ? { captcha: false }
-        : {};
+        : locking
+          ? { wrongPasswordFor: ['login-pnb'] }
+          : {};
   const platform: RefreshPlatform = {
     device: 'Preview',
-    adapters: [exampleAdapter],
+    adapters: [exampleAdapter, PREVIEW_LOCKING_BANK],
     createHost: () => {
       const h = previewHost(clock, pages, logins, sc);
       onHost(h);
@@ -135,6 +138,10 @@ async function drive(scene: Scene, clock: FakeClock, ctl: () => RefreshControlle
   // The open dialog loads logins and the retry offer itself.
   await until(() => c().state.phase !== 'loading' && c().state.phase !== 'idle');
   if (scene === 'idle' || scene === 'offer' || scene === 'web') return;
+  if (scene === 'blocked-offer') {
+    document.querySelector('[data-testid^="block-"]')?.scrollIntoView({ block: 'center' });
+    return;
+  }
   void c().start(c().state.phase === 'ready' && (c().state as { offer: unknown }).offer ? 'retry' : 'full');
 
   const rows = () => viewOf(c())?.rows ?? [];
@@ -165,6 +172,12 @@ async function drive(scene: Scene, clock: FakeClock, ctl: () => RefreshControlle
     case 'security':
     case 'summary':
       await until(() => c().state.phase === 'finished', answer(['login-pnb'], ['otp', 'captcha']));
+      return;
+    case 'blocked-summary':
+      await until(() => c().state.phase === 'finished', answer(['login-hdfc'], ['otp', 'captcha']));
+      rerender();
+      await new Promise((r) => setTimeout(r, 50));
+      document.querySelector('[data-testid^="block-"]')?.scrollIntoView({ block: 'center' });
   }
 }
 
@@ -174,7 +187,7 @@ export function RefreshPreview({ pages, scene, theme }: { pages: Record<string, 
   const store = useMemo(() => new MemoryRefreshStore(), []);
   const [host, setHost] = useState<FakeHost | null>(null);
   const [version, setVersion] = useState(0);
-  const [seeded, setSeeded] = useState(scene !== 'offer' && scene !== 'web');
+  const [seeded, setSeeded] = useState(scene !== 'offer' && scene !== 'web' && scene !== 'blocked-offer');
   const deps = useMemo(() => makeDeps(scene, clock, store, pages, setHost), [scene, clock, store, pages]);
   const controller = useRefreshController(deps);
   const ctlRef = useRef(controller);
@@ -189,11 +202,11 @@ export function RefreshPreview({ pages, scene, theme }: { pages: Record<string, 
   useEffect(() => {
     if (seeded) return;
     let live = true;
-    seedPartialRun(clock, store, pages).then(() => live && setSeeded(true));
+    seedPartialRun(clock, store, pages, scene === 'blocked-offer').then(() => live && setSeeded(true));
     return () => {
       live = false;
     };
-  }, [seeded, clock, store, pages]);
+  }, [seeded, scene, clock, store, pages]);
 
   useEffect(() => {
     if (!seeded) return;
