@@ -297,7 +297,7 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
       if (runningRef.current) return false;
       const d = depsRef.current;
       try {
-        await clearLoginBlock(d.store, bankLoginId, recordDateOf(d.clock));
+        await clearLoginBlock(d.store, bankLoginId, recordDateOf(d.clock), d.clock.now());
       } catch {
         return false;
       }

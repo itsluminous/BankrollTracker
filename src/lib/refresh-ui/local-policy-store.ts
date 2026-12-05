@@ -50,7 +50,8 @@ export class LocalPolicyStore implements PolicyStore {
     validatePolicy(policy);
     if (!this.storage) {
       // No storage at all: remembered for this session (a cap still applies), and the caller is told.
-      this.memory.set(policy.bankLoginId, { ...policy });
+      // The password-submit record stays fail-closed: nothing kept only in memory may loosen it.
+      this.memory.set(policy.bankLoginId, { ...policy, loginAttempts: this.closed(policy.bankLoginId).loginAttempts });
       throw new Error('Device storage is unavailable');
     }
     const read = this.readAll();

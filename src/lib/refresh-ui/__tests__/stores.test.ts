@@ -192,7 +192,8 @@ describe('LocalPolicyStore', () => {
     const store = new LocalPolicyStore(null);
     expect((await store.getLoginPolicy(LOGIN))?.modeCap).toBe('user_types');
     await expect(store.setLoginPolicy(policy)).rejects.toThrow('unavailable');
-    expect(await store.getLoginPolicy(LOGIN)).toEqual(policy);
+    // The cap is remembered; the password-submit record stays fail-closed (pnb-block-retry).
+    expect(await store.getLoginPolicy(LOGIN)).toEqual({ ...policy, loginAttempts: expect.objectContaining({ refusedSubmits: 1000 }) });
   });
 
   it('records the engine cap after a security prompt', async () => {

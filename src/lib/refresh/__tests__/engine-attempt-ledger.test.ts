@@ -308,8 +308,21 @@ describe('review round 5 (code-review.md)', () => {
       { id: 'b-live', recordDate: '2026-12-05', mode: 'full', parentRunId: null, status: 'running', startedAt: r.clock.now() + 1, finishedAt: null },
       [{ id: 'b-step', runId: 'b-live', order: 0, bankLoginId: LOGIN, accountId: null, kind: 'login', status: 'running', errorCode: null, retryOf: null, startedAt: r.clock.now() + 1, finishedAt: null }],
     );
-    await clearLoginBlock(store, LOGIN, '2026-12-05');
+    await clearLoginBlock(store, LOGIN, '2026-12-05', r.clock.now());
     expect((await store.getLoginPolicy(LOGIN))?.loginAttempts?.settledStepId).toBe(refused.steps[0].id);
+  });
+
+  it('R6-1: a step left running by a run cut off long ago does not keep the block forever', async () => {
+    const store = new MemoryRefreshStore();
+    const r = pnbRig({ store, scenario: { password: 'WRONG-PASS' }, answers: [{ value: SENTINEL.captcha }] });
+    await r.run();
+    await store.createRun(
+      { id: 'b-dead', recordDate: '2026-12-05', mode: 'full', parentRunId: null, status: 'running', startedAt: r.clock.now() + 1, finishedAt: null },
+      [{ id: 'b-stuck', runId: 'b-dead', order: 0, bankLoginId: LOGIN, accountId: null, kind: 'login', status: 'running', errorCode: null, retryOf: null, startedAt: r.clock.now() + 1, finishedAt: null }],
+    );
+    await clearLoginBlock(store, LOGIN, '2026-12-05', r.clock.now() + 2 * 60 * 60 * 1000);
+    expect((await store.getLoginPolicy(LOGIN))?.loginAttempts?.settledStepId).toBe('b-stuck');
+    expect(await loginBlocks(store, [pnbAdapter], [pnbLogin(LOGIN)], '2026-12-05', 3)).toEqual([]);
   });
 });
 

@@ -1,4 +1,5 @@
 import type { BankAdapter } from './adapter';
+import { STALE_RUN_MS } from './plan';
 import { MAX_LEDGER_STEPS, MAX_REFUSED_SUBMITS, type LoginAttempts, type LoginPolicy, type RefreshRun, type RefreshStep, type RefreshStore } from './storage';
 import type { ErrorCode, LoginTarget } from './types';
 
@@ -61,11 +62,12 @@ export const basePolicy = (bankLoginId: string): LoginPolicy => ({
 });
 
 /**
- * Login steps of the runs that matter for counting, newest run first: the
- * chain from the day's latest run back through its parents, then the chain of
- * `parentRunId` if it is not on that one, then the same for each of the
- * HISTORY_DAYS - 1 days before. Within a day runs are linked by parentRunId,
- * not by clock, so a device with a wrong clock cannot reorder them.
+ * Login steps of the runs that matter for counting: the chain from the day's
+ * latest run back through its parents, then the chain of `parentRunId` if it
+ * is not on that one, then (when the store can list a day's runs) every other
+ * run of the day newest first with its chain, then the same for each of the
+ * HISTORY_DAYS - 1 days before. A chain is ordered by parentRunId, not by
+ * clock; runs on different chains are ordered by their stored start times.
  */
 export async function loginStepHistory(
   store: Pick<RefreshStore, 'latestRun' | 'getRun' | 'listSteps' | 'listRuns'>,
@@ -193,11 +195,25 @@ export async function clearLoginBlock(
   store: Pick<RefreshStore, 'latestRun' | 'getRun' | 'listSteps' | 'listRuns' | 'getLoginPolicy' | 'setLoginPolicy'>,
   bankLoginId: string,
   recordDate: string,
+  now: number = Date.now(),
 ): Promise<void> {
   const history = await loginStepHistory(store, recordDate);
-  // Settle at the newest step that has ended: one still running on another device may yet be refused.
+  // Settle at the newest step that has ended, or whose run ended or was cut off (STALE_RUN_MS, the
+  // retry offer's rule): a step still running on another device may yet be refused.
   const ended: ReadonlyArray<RefreshStep['status']> = ['done', 'failed', 'skipped'];
-  const newest = history.find((s) => s.bankLoginId === bankLoginId && ended.includes(s.status));
+  let newest: RefreshStep | undefined;
+  for (const s of history) {
+    if (s.bankLoginId !== bankLoginId) continue;
+    if (ended.includes(s.status)) {
+      newest = s;
+      break;
+    }
+    const run = await store.getRun(s.runId);
+    if (!run || run.status !== 'running' || now - run.startedAt >= STALE_RUN_MS) {
+      newest = s;
+      break;
+    }
+  }
   const policy = (await store.getLoginPolicy(bankLoginId)) ?? basePolicy(bankLoginId);
   const settledStepId = newest?.id ?? policy.loginAttempts?.settledStepId ?? null;
   await store.setLoginPolicy({ ...policy, loginAttempts: { ...emptyLedger(), settledStepId } });
