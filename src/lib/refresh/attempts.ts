@@ -29,7 +29,9 @@ const ACCEPTED_CODES: readonly ErrorCode[] = ['otp_timeout', 'otp_wrong'];
 /**
  * Accepted login steps from runs stored under a date after the record date (another device's
  * clock or time zone ahead). They are in the history so this device's own settle point is found,
- * but they never settle a count themselves. Keyed by the step objects loginStepHistory returns.
+ * but they never settle a count themselves, and clearLoginBlock never settles at another device's.
+ * Keyed by the step objects loginStepHistory returns: a caller must pass those objects on (a
+ * filter is fine; a copy of a step loses its mark, and the step would then settle again).
  */
 const cannotSettle = new WeakSet<RefreshStep>();
 
@@ -259,6 +261,9 @@ export async function clearLoginBlock(
   let newest: RefreshStep | undefined;
   for (const s of history) {
     if (s.bankLoginId !== bankLoginId) continue;
+    // Another device's accepted step under a later date is no settle point (cannotSettle): its clock
+    // may be ahead, so a refusal stored after it could sort below it and be hidden.
+    if (cannotSettle.has(s) && !own.has(s.id)) continue;
     if (ended.includes(s.status) || own.has(s.id)) {
       newest = s;
       break;
