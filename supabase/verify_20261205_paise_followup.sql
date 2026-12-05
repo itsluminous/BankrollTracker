@@ -317,11 +317,17 @@ begin
   if (select balance_paise from public.accounts where id = v_id) <> 20000 then
     raise exception 'FAIL paise: a consistent two-column update was not kept';
   end if;
+  -- An update cannot tell an unchanged value from one not written: when only
+  -- the rupees change, it is a rupee write and the paise follow.
+  update public.accounts set balance_paise = 20000, balance = 300 where id = v_id;
+  if (select balance_paise from public.accounts where id = v_id) <> 30000 then
+    raise exception 'FAIL paise: a rupee change with the paise left as they were did not set the paise';
+  end if;
   begin
-    update public.accounts set balance_paise = 20000, balance = 999 where id = v_id;
+    update public.accounts set balance_paise = 40000, balance = 999 where id = v_id;
     raise exception 'FAIL paise: an inconsistent two-column update was accepted';
   exception when check_violation then
-    raise notice 'PASS paise: an update that sets rupees and paise inconsistently is refused';
+    raise notice 'PASS paise: an update that changes rupees and paise inconsistently is refused';
   end;
   begin
     insert into public.accounts (daily_record_id, user_id, holder_name, bank_name, account_number, balance, balance_paise)
