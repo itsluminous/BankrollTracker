@@ -374,6 +374,7 @@
       "locked": "{{bank}} says this login is locked. The app will not enter the password again. Unlock it with {{bank}}, then log in to {{bank}} yourself once.",
       "attempts_used": "The app already entered the {{bank}} password without getting in, and {{bank}} locks a login after {{limit}} wrong tries. The app will not try again until you check. Log in to {{bank}} yourself to make sure the account is not locked, or check the password in Settings.",
       "offerNote": "Retry failed only and Full refresh both skip this login.",
+      "startNote": "This refresh skips this login.",
       "summaryNote": "The next refresh, retry or full, skips this login.",
       "check": "I checked, try this login again",
       "confirmText": "Only do this after you logged in to {{bank}} yourself, or fixed the password in Settings. The app then enters the password again, at most {{tries}} times before {{bank}} accepts it.",

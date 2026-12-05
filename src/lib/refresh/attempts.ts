@@ -1,5 +1,5 @@
 import type { BankAdapter } from './adapter';
-import type { LoginAttempts, LoginPolicy, RefreshRun, RefreshStep, RefreshStore } from './storage';
+import { MAX_LEDGER_STEPS, type LoginAttempts, type LoginPolicy, type RefreshRun, type RefreshStep, type RefreshStore } from './storage';
 import type { ErrorCode, LoginTarget } from './types';
 
 /**
@@ -27,8 +27,15 @@ const ACCEPTED_CODES: readonly ErrorCode[] = ['otp_timeout', 'otp_wrong'];
 
 /** Runs looked at, per chain, when counting a login's earlier submits. */
 export const MAX_HISTORY_RUNS = 20;
-/** Login step ids the ledger keeps. */
-export const MAX_LEDGER_STEPS = 20;
+/** Days of run history looked at: the record date and the days before it. */
+export const HISTORY_DAYS = 7;
+export { MAX_LEDGER_STEPS };
+
+/** YYYY-MM-DD `n` days before `date`. */
+function daysBefore(date: string, n: number): string | null {
+  const t = Date.parse(`${date}T00:00:00Z`);
+  return Number.isFinite(t) ? new Date(t - n * 86_400_000).toISOString().slice(0, 10) : null;
+}
 
 export const isRefusal = (code: ErrorCode | null): code is RefusalCode => code !== null && (REFUSAL_CODES as readonly string[]).includes(code);
 
@@ -56,8 +63,9 @@ export const basePolicy = (bankLoginId: string): LoginPolicy => ({
 /**
  * Login steps of the runs that matter for counting, newest run first: the
  * chain from the day's latest run back through its parents, then the chain of
- * `parentRunId` if it is not on that one. Runs are linked by parentRunId, not
- * by clock, so a device with a wrong clock cannot reorder them.
+ * `parentRunId` if it is not on that one, then the same for each of the
+ * HISTORY_DAYS - 1 days before. Within a day runs are linked by parentRunId,
+ * not by clock, so a device with a wrong clock cannot reorder them.
  */
 export async function loginStepHistory(
   store: Pick<RefreshStore, 'latestRun' | 'getRun' | 'listSteps'>,
@@ -76,6 +84,10 @@ export async function loginStepHistory(
   };
   await follow(await store.latestRun(recordDate));
   if (parentRunId) await follow(await store.getRun(parentRunId));
+  for (let n = 1; n < HISTORY_DAYS; n++) {
+    const day = daysBefore(recordDate, n);
+    if (day) await follow(await store.latestRun(day));
+  }
   return out;
 }
 
@@ -120,7 +132,8 @@ export function attemptState(
     if (s.status === 'failed' && isRefusal(s.errorCode)) cause ??= s.errorCode;
     if (s.errorCode === 'login_blocked') blockedSeen = true;
     if (known.has(s.id)) continue;
-    if (s.status === 'skipped' || s.errorCode === 'no_adapter') continue;
+    // Never started (a run cut off before it), skipped, or no adapter: no password was submitted.
+    if (s.status === 'pending' || s.status === 'skipped' || s.errorCode === 'no_adapter') continue;
     refused += stepSubmitMax(adapter, engineCaptchaMax);
     unknownStepIds.push(s.id);
   }

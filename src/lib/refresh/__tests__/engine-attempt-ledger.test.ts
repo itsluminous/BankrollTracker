@@ -10,7 +10,7 @@ import { FakeClock } from '../clock';
 import { RefreshStoreError } from '../engine';
 import { adapterRig } from '../testing/adapter-rig';
 import { blockNetwork } from '../testing/network-guard';
-import { pnbHost, pnbLogin, SEL, type PnbScenario } from '../testing/pnb-scenario';
+import { PNB, pnbHost, pnbLogin, SEL, type PnbScenario } from '../testing/pnb-scenario';
 import { rig, stepCodes } from '../testing/rig';
 import { SENTINEL, type Answer } from '../testing/scenario';
 import type { FakeHost } from '../testing/fake-host';
@@ -140,6 +140,72 @@ describe('across devices sharing the run store', () => {
   });
 });
 
+describe('review round 1 (code-review.md)', () => {
+  it('F1: a refusal on another phone still blocks a full refresh on the next day, and this phone keeps the block', async () => {
+    const runs = new MemoryRefreshStore();
+    const a = pnbRig({ store: new DeviceStore(runs), scenario: { password: 'WRONG-PASS' }, answers: [{ value: SENTINEL.captcha }] });
+    await a.run({ recordDate: '2026-12-05' });
+    const bStore = new DeviceStore(runs);
+    const b = pnbRig({ store: bStore, answers: [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }] });
+    const nextDay = await b.run({ recordDate: '2026-12-06', mode: 'full' });
+    expect(nextDay.steps[0]).toMatchObject({ status: 'skipped', errorCode: 'login_blocked' });
+    expect(passwordFills(b.host)).toBe(0);
+    expect((await bStore.getLoginPolicy(LOGIN))?.loginAttempts).toMatchObject({ refusedWith: 'login_rejected' });
+    // Beyond the shared history window, this phone's own record still blocks.
+    const later = await b.run({ recordDate: '2026-12-20', mode: 'full' });
+    expect(later.steps[0]).toMatchObject({ status: 'skipped', errorCode: 'login_blocked' });
+    expect(passwordFills(b.host)).toBe(0);
+  });
+
+  it('F2: login steps of a run cut off before they started count nothing', async () => {
+    const store = new MemoryRefreshStore();
+    await store.createRun(
+      { id: 'cut-run', recordDate: '2026-12-05', mode: 'full', parentRunId: null, status: 'running', startedAt: 1, finishedAt: null },
+      [{ id: 'cut-login', runId: 'cut-run', order: 0, bankLoginId: LOGIN, accountId: null, kind: 'login', status: 'pending', errorCode: null, retryOf: null, startedAt: null, finishedAt: null }],
+    );
+    const r = pnbRig({ store, answers: [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }] });
+    const summary = await r.run({ mode: 'full' });
+    expect(summary.steps[0]).toMatchObject({ status: 'done' });
+    expect(r.prompter.requests[0]).toMatchObject({ kind: 'captcha', maxAttempts: 2 });
+  });
+
+  it('F6: a run stopped before it reached a blocked login still names it in the summary', async () => {
+    const r = pnbRig({ scenario: { password: 'WRONG-PASS' }, answers: [{ value: SENTINEL.captcha }] });
+    await r.run();
+    const ac = new AbortController();
+    ac.abort();
+    const stopped = await r.run({ mode: 'full', signal: ac.signal });
+    expect(stopped.status).toBe('cancelled');
+    expect(stopped.blockedLogins.map((b) => b.cause)).toEqual(['login_rejected']);
+  });
+
+  it('F10: a submit the user made on the page, then the OTP page, starts the count again', async () => {
+    const r = pnbRig({
+      answers: [
+        { value: 'AAAA' },
+        { never: true },
+        // Retry: the app's CAPTCHA prompt stays open; the person taps Log In on the page instead.
+        { never: true },
+        { value: SENTINEL.otp },
+      ],
+    });
+    const first = await r.run();
+    expect(first.steps[0]).toMatchObject({ errorCode: 'captcha_timeout' });
+    const retryRun = r.run({ mode: 'retry_failed', parentRunId: first.runId });
+    // When the retry's CAPTCHA prompt opens, the person submits the login page to the OTP page.
+    const watch = setInterval(() => {
+      if (r.prompter.requests.length === 3) {
+        clearInterval(watch);
+        r.host.userSubmits(`${PNB}/corp/AuthenticationController?fx=d-otp`, 500);
+      }
+    }, 0);
+    const retry = await retryRun;
+    clearInterval(watch);
+    expect(retry.steps[0]).toMatchObject({ status: 'done' });
+    expect((await r.store.getLoginPolicy(LOGIN))?.loginAttempts).toMatchObject({ refusedSubmits: 0, refusedWith: null });
+  });
+});
+
 describe('clearing a block ("I checked, try this login again")', () => {
   it('lets the next run submit the password again, still at most limit - 1 times', async () => {
     const r = pnbRig({ answers: [{ value: 'AAAA' }, { value: 'BBBB' }, { value: 'CCCC' }, { value: 'DDDD' }, { value: 'EEEE' }] });
@@ -181,7 +247,7 @@ describe('what stays as it was', () => {
     expect(await r.store.getLoginPolicy(r.logins[0].id)).toBeNull();
   });
 
-  it('a security prompt cap keeps the login password-submit record', async () => {
+  it('a security prompt cap keeps the login password-submit record; the prompt is not taken as the bank accepting the password', async () => {
     const r = pnbRig({ scenario: { afterLogin: 'security-prompt' }, answers: [{ value: 'AAAA' }, { value: SENTINEL.captcha }] });
     const summary = await r.run();
     expect(summary.steps[0]).toMatchObject({ errorCode: 'security_prompt' });

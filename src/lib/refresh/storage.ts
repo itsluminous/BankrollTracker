@@ -154,10 +154,11 @@ const POLICY_SHAPE: Record<Exclude<keyof LoginPolicy, 'loginAttempts'>, Check> =
   lastSecurityPromptAt: isNullableTime,
 };
 
-const MAX_ATTEMPT_STEPS = 20;
+/** Login step ids a LoginAttempts record keeps. */
+export const MAX_LEDGER_STEPS = 20;
 const ATTEMPTS_SHAPE: Record<keyof LoginAttempts, Check> = {
   refusedSubmits: (v) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 1000,
-  stepIds: (v) => Array.isArray(v) && v.length <= MAX_ATTEMPT_STEPS && v.every((x) => isId(x)),
+  stepIds: (v) => Array.isArray(v) && v.length <= MAX_LEDGER_STEPS && v.every((x) => isId(x)),
   settledStepId: isNullableId,
   refusedWith: oneOf(['login_rejected', 'captcha_wrong', 'locked'] as const, true),
 };

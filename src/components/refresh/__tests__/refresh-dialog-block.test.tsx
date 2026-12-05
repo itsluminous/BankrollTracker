@@ -137,6 +137,21 @@ describe('Refresh dialog: a refused PNB login is not retried automatically', () 
     expect(notice()).toHaveAttribute('data-cleared', 'false');
   });
 
+  it('review F5: on a later day, with no retry offer, the start screen still says the login is skipped', async () => {
+    const { deps, view } = await refusedRun({ password: 'WRONG-PASS' }, [SENTINEL.captcha]);
+    view.unmount();
+    deps.clock.advance(24 * 60 * 60 * 1000);
+    render(<Harness deps={deps} />);
+    await settleUi();
+    expect(screen.queryByTestId('offer')).toBeNull();
+    const n = within(notice());
+    expect(n.getByText('PNB - Example is skipped')).toBeInTheDocument();
+    expect(n.getByText('This refresh skips this login.')).toBeInTheDocument();
+    await press(screen.getByRole('button', { name: 'Start' }));
+    await pump(deps.clock, () => !!screen.queryByTestId('summary'));
+    expect(passwordFills(deps.hosts[1])).toBe(0);
+  });
+
   it('a CAPTCHA timeout is not a block: the summary offers "Retry failed only" as before', async () => {
     const deps = pnbProductionDeps({ policies: memoryPolicies() });
     render(<Harness deps={deps} />);

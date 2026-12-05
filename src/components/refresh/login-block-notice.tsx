@@ -9,8 +9,8 @@ import { Button } from '@/components/ui/button';
 
 export interface LoginBlockNoticeProps {
   block: BlockView;
-  /** offer: shown with the retry choice; summary: shown after a run. */
-  where: 'offer' | 'summary';
+  /** offer: with the retry choice; start: before a refresh with no retry offer; summary: after a run. */
+  where: 'offer' | 'start' | 'summary';
   onClear: (bankLoginId: string) => Promise<boolean>;
   /** False while a run is going: nothing may change the block then. */
   canClear: boolean;
@@ -58,7 +58,7 @@ export function LoginBlockNotice({ block, where, onClear, canClear }: LoginBlock
       <AlertTitle>{t('refresh.block.title', vars)}</AlertTitle>
       <AlertDescription className="space-y-2">
         <p>{t(`refresh.block.${block.cause}`, vars)}</p>
-        <p className="font-medium">{t(where === 'offer' ? 'refresh.block.offerNote' : 'refresh.block.summaryNote')}</p>
+        <p className="font-medium">{t(`refresh.block.${where}Note`)}</p>
         {canClear && !confirming && (
           <Button type="button" size="sm" variant="outline" className="text-foreground" onClick={() => setConfirming(true)}>
             {t('refresh.block.check')}

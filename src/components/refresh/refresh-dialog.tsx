@@ -58,9 +58,6 @@ function OfferChoice({ controller, choice, setChoice }: { controller: RefreshCon
           </ul>
         </AlertDescription>
       </Alert>
-      {controller.blocks.map((b) => (
-        <LoginBlockNotice key={b.bankLoginId} block={b} where="offer" onClear={controller.clearBlock} canClear />
-      ))}
       <RadioGroup value={choice} onValueChange={(v) => setChoice(v as RefreshChoice)} className="gap-3">
         {(['retry', 'full'] as const).map((c) => (
           <Label
@@ -157,6 +154,10 @@ export function RefreshDialog({ open, onOpenChange, controller, platform, clock,
         {s.phase === 'ready' && (
           <div className="space-y-3">
             <OfferChoice controller={controller} choice={choice} setChoice={setChoice} />
+            {/* Shown with or without a retry offer: a refresh on a later day skips a blocked login too. */}
+            {controller.blocks.map((b) => (
+              <LoginBlockNotice key={b.bankLoginId} block={b} where={s.offer ? 'offer' : 'start'} onClear={controller.clearBlock} canClear />
+            ))}
             {s.locked && (
               <Alert data-testid="vault-locked">
                 <Lock className="h-4 w-4" aria-hidden />
