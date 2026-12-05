@@ -4,6 +4,7 @@ import {
   getLatestRunForDate,
   getRefreshRun,
   insertRefreshSteps,
+  listRefreshRuns,
   listRefreshSteps,
   updateRefreshRun,
   updateRefreshStep,
@@ -90,7 +91,8 @@ export function fromDbStep(row: DbStep): RefreshStep {
  * Every write is checked with the engine's closed-shape validators first, so
  * nothing but ids, codes, statuses and times can reach the tables.
  *
- * Step order and retryOf are stored (refresh_steps.step_order, retry_of).
+ * Step order and retryOf are stored (refresh_steps.step_order, retry_of), and
+ * a step created already ended keeps its error code and finish time.
  */
 export class SupabaseRefreshStore implements RefreshStore {
   /** createRun is retried by the engine; these keep a retry from inserting twice. */
@@ -131,6 +133,9 @@ export class SupabaseRefreshStore implements RefreshStore {
           bankAccountId: s.accountId,
           kind: s.kind,
           status: s.status,
+          // A step created already ended (a blocked login is stored skipped) keeps its reason.
+          errorCode: s.errorCode,
+          finishedAt: toIso(s.finishedAt),
         })),
       );
     if (missing.length) {
@@ -174,6 +179,12 @@ export class SupabaseRefreshStore implements RefreshStore {
   async listSteps(runId: string): Promise<RefreshStep[]> {
     const rows = await listRefreshSteps(this.o.client, runId);
     return [...rows].sort((a, b) => a.stepOrder - b.stepOrder).map(fromDbStep);
+  }
+
+  /** A day's runs, newest first, at most `limit` (the caller's own, by RLS). */
+  async listRuns(recordDate: string, limit: number): Promise<RefreshRun[]> {
+    const rows = await listRefreshRuns(this.o.client, recordDate, limit);
+    return rows.map(fromDbRun);
   }
 
   async latestRun(recordDate: string): Promise<RefreshRun | null> {

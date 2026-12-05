@@ -236,6 +236,9 @@ export interface NewRefreshStep {
   bankAccountId?: string | null;
   kind: RefreshStepKind;
   status?: RefreshStepStatus;
+  /** A step created already ended (for example skipped) carries its reason and finish time. */
+  errorCode?: string | null;
+  finishedAt?: string | null;
 }
 
 export interface RefreshRunUpdate {

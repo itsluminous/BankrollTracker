@@ -638,6 +638,56 @@ begin
 end
 $$;
 
+-- 5k. The run store's listRuns query (src/lib/db listRefreshRuns) and a step
+-- inserted already skipped. The query has no owner filter of its own: RLS
+-- scopes it. Runs seeded in one transaction share started_at, so the id breaks the tie.
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-4000-8000-000000000001","role":"authenticated"}', true);
+do $$
+declare
+  v_ids uuid[];
+begin
+  select array_agg(id) into v_ids from (
+    select id from public.refresh_runs where record_date = '2026-12-04'
+    order by started_at desc, id desc limit 20) q;
+  if v_ids is distinct from array['aaaa3333-0000-4000-8000-0000000000a2', 'aaaa3333-0000-4000-8000-0000000000a1']::uuid[] then
+    raise exception 'FAIL listRuns: A listed %', v_ids;
+  end if;
+  insert into public.refresh_steps (run_id, bank_login_id, kind, step_order, status, error_code, finished_at)
+  values ('aaaa3333-0000-4000-8000-0000000000a2', 'aaaa1111-0000-4000-8000-0000000000a2', 'login', 9, 'skipped', 'login_blocked', now());
+  if not exists (select 1 from public.refresh_steps where run_id = 'aaaa3333-0000-4000-8000-0000000000a2' and step_order = 9
+                 and status = 'skipped' and error_code = 'login_blocked' and finished_at is not null) then
+    raise exception 'FAIL insert: a step inserted skipped lost its error code or finish time';
+  end if;
+end
+$$;
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"bbbbbbbb-0000-4000-8000-000000000002","role":"authenticated"}', true);
+do $$
+declare
+  v_ids uuid[];
+begin
+  select array_agg(id) into v_ids from (
+    select id from public.refresh_runs where record_date = '2026-12-04'
+    order by started_at desc, id desc limit 20) q;
+  if v_ids is distinct from array['bbbb3333-0000-4000-8000-0000000000b1']::uuid[] then
+    raise exception 'FAIL listRuns rls: B listed %', v_ids;
+  end if;
+end
+$$;
+reset role;
+set local role anon;
+do $$
+begin
+  perform 1 from public.refresh_runs where record_date = '2026-12-04';
+  raise exception 'FAIL listRuns rls: anon read refresh_runs';
+exception when insufficient_privilege then
+  raise notice 'PASS listRuns: a day''s runs newest first (id breaks ties), only the caller''s own (RLS); anon refused; a step inserted skipped keeps its error code and finish time';
+end
+$$;
+reset role;
+
 rollback;
 
 \echo 'PAISE VERIFY PASSED'

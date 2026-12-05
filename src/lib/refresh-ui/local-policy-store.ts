@@ -1,4 +1,13 @@
 import { COOL_OFF_MS, systemClock, validatePolicy, type Clock, type LoginMode, type LoginPolicy } from '@/lib/refresh';
+import {
+  closedAttempts,
+  copyAttempts,
+  isAttemptsRecord,
+  sameAttempts,
+  splitPolicy,
+  withAttempts,
+  type LoginAttemptsRecord,
+} from './login-attempts';
 
 /** The part of the Web Storage API this store uses; injectable for tests. */
 export interface KeyValueStorage {
@@ -51,6 +60,12 @@ interface CacheState {
   closedSince: number | null;
   /** Logins raised on purpose (through the engine's rule) since closedSince. */
   released: string[];
+  /**
+   * Each login's refused-password record (LoginPolicy.loginAttempts). Kept only
+   * here: bank_logins has no column for it. Only what storage read back counts;
+   * a login with no record since closedSince reads as tries used up.
+   */
+  attempts: Record<string, LoginAttemptsRecord>;
 }
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -67,9 +82,14 @@ const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
  * moment is written back, so the cool-off does not roll forward on every read,
  * and a later write keeps it, so a cap written over a bad blob no longer
  * leaves the other logins uncapped (review R2-F3).
+ *
+ * The same holds for each login's refused-password record (loginAttempts):
+ * from that moment every login reads as having used up its tries until a
+ * record is written for it, and a record counts only once storage reads it
+ * back, so a write the device did not keep fails instead of being lost.
  */
 export class LocalPolicyStore implements PolicyStore {
-  private readonly memory: CacheState = { policies: {}, closedSince: null, released: [] };
+  private readonly memory: Omit<CacheState, 'attempts'> = { policies: {}, closedSince: null, released: [] };
 
   constructor(
     private readonly storage: KeyValueStorage | null,
@@ -77,14 +97,63 @@ export class LocalPolicyStore implements PolicyStore {
   ) {}
 
   async getLoginPolicy(bankLoginId: string): Promise<LoginPolicy | null> {
+    return withAttempts(this.capsFor(bankLoginId), bankLoginId, this.attemptsFor(bankLoginId));
+  }
+
+  /** The cap part of a login's policy (only the four cap fields), failing closed as described above. */
+  capsFor(bankLoginId: string): LoginPolicy | null {
     const state = this.load();
     const entry = this.memory.policies[bankLoginId] ?? state.policies[bankLoginId] ?? null;
     const closed =
       state.closedSince !== null && !state.released.includes(bankLoginId) ? closedPolicy(bankLoginId, state.closedSince) : null;
-    return stricterPolicy(entry, closed);
+    const p = stricterPolicy(entry, closed);
+    return p && { bankLoginId: p.bankLoginId, modeCap: p.modeCap, raiseBlockedUntil: p.raiseBlockedUntil, lastSecurityPromptAt: p.lastSecurityPromptAt };
+  }
+
+  /** A login's refused-password record as storage holds it; tries used up when that cannot be vouched for. */
+  attemptsFor(bankLoginId: string): LoginAttemptsRecord | undefined {
+    const state = this.load();
+    if (this.read() === 'unreadable') return closedAttempts();
+    const own = state.attempts[bankLoginId];
+    if (own) return copyAttempts(own);
+    return state.closedSince !== null ? closedAttempts() : undefined;
+  }
+
+  /**
+   * Store a login's refused-password record; throws unless storage reads it back. Writing the
+   * record the login already reads as (for example the closed one, spread back by a caller) is a
+   * no-op, so it never fails on a device that cannot keep records.
+   */
+  setAttempts(bankLoginId: string, attempts: LoginAttemptsRecord): void {
+    if (!isAttemptsRecord(attempts)) throw new Error('login policy.loginAttempts is not a valid record');
+    const now = this.attemptsFor(bankLoginId);
+    if (now && sameAttempts(now, attempts)) return;
+    if (!this.storage) throw new Error('Device storage is unavailable');
+    const state = this.load();
+    state.attempts[bankLoginId] = copyAttempts(attempts);
+    this.save(state);
+    const back = this.read();
+    const kept = back === 'unreadable' ? undefined : back.attempts[bankLoginId];
+    if (!kept || !sameAttempts(kept, attempts)) throw new Error('Device storage did not keep the login attempts record');
   }
 
   async setLoginPolicy(policy: LoginPolicy): Promise<void> {
+    const { caps, attempts } = splitPolicy(policy);
+    validatePolicy(caps);
+    // The record first; if the device did not keep it, the caps are still written, then the call fails.
+    let notKept: unknown = null;
+    if (attempts) {
+      try {
+        this.setAttempts(caps.bankLoginId, attempts);
+      } catch (e) {
+        notKept = e;
+      }
+    }
+    await this.setCaps(caps);
+    if (notKept) throw notKept;
+  }
+
+  private async setCaps(policy: LoginPolicy): Promise<void> {
     validatePolicy(policy);
     this.memory.policies[policy.bankLoginId] = { ...policy };
     // A cap lifted on purpose has passed raiseLoginModeCap against the closed view.
@@ -123,24 +192,30 @@ export class LocalPolicyStore implements PolicyStore {
       if (this.memory.closedSince === null) {
         this.memory.closedSince = this.clock.now();
         try {
-          this.save({ policies: { ...this.memory.policies }, closedSince: this.memory.closedSince, released: [...this.memory.released] });
+          this.save({ policies: { ...this.memory.policies }, closedSince: this.memory.closedSince, released: [...this.memory.released], attempts: {} });
         } catch {
           // Remembered for this session.
         }
       }
-      return { policies: { ...this.memory.policies }, closedSince: this.memory.closedSince, released: [...this.memory.released] };
+      return { policies: { ...this.memory.policies }, closedSince: this.memory.closedSince, released: [...this.memory.released], attempts: {} };
     }
     const closedSince =
       read.closedSince === null ? this.memory.closedSince : this.memory.closedSince === null ? read.closedSince : Math.min(read.closedSince, this.memory.closedSince);
     const released = closedSince === null ? [] : [...new Set([...read.released, ...this.memory.released])];
-    return { policies: read.policies, closedSince, released };
+    return { policies: read.policies, closedSince, released, attempts: read.attempts };
   }
 
   private save(state: CacheState): void {
     if (!this.storage) throw new Error('Device storage is unavailable');
     this.storage.setItem(
       POLICY_STORAGE_KEY,
-      JSON.stringify({ v: 2, policies: state.policies, closedSince: state.closedSince, released: state.closedSince === null ? [] : state.released }),
+      JSON.stringify({
+        v: 2,
+        policies: state.policies,
+        closedSince: state.closedSince,
+        released: state.closedSince === null ? [] : state.released,
+        ...(Object.keys(state.attempts).length ? { attempts: state.attempts } : {}),
+      }),
     );
   }
 
@@ -152,7 +227,7 @@ export class LocalPolicyStore implements PolicyStore {
     } catch {
       return 'unreadable';
     }
-    if (raw === null) return { policies: {}, closedSince: null, released: [] };
+    if (raw === null) return { policies: {}, closedSince: null, released: [], attempts: {} };
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
@@ -166,10 +241,17 @@ export class LocalPolicyStore implements PolicyStore {
     const policies = v2 ? obj.policies : obj;
     const closedSince = v2 ? obj.closedSince : null;
     const released = v2 ? obj.released : [];
+    const attempts = v2 && 'attempts' in obj ? obj.attempts : {};
     if (typeof policies !== 'object' || policies === null || Array.isArray(policies)) return 'unreadable';
     if (closedSince !== null && !(typeof closedSince === 'number' && Number.isFinite(closedSince) && closedSince >= 0)) return 'unreadable';
     if (!Array.isArray(released) || !released.every((id) => typeof id === 'string' && ID_RE.test(id))) return 'unreadable';
-    if (v2 && Object.keys(obj).some((k) => !['v', 'policies', 'closedSince', 'released'].includes(k))) return 'unreadable';
+    if (v2 && Object.keys(obj).some((k) => !['v', 'policies', 'closedSince', 'released', 'attempts'].includes(k))) return 'unreadable';
+    if (typeof attempts !== 'object' || attempts === null || Array.isArray(attempts)) return 'unreadable';
+    const outAttempts: Record<string, LoginAttemptsRecord> = {};
+    for (const [id, entry] of Object.entries(attempts as Record<string, unknown>)) {
+      if (!ID_RE.test(id) || !isAttemptsRecord(entry)) return 'unreadable';
+      outAttempts[id] = copyAttempts(entry);
+    }
     const out: Record<string, LoginPolicy> = {};
     for (const [id, entry] of Object.entries(policies as Record<string, unknown>)) {
       try {
@@ -180,7 +262,7 @@ export class LocalPolicyStore implements PolicyStore {
       if ((entry as LoginPolicy).bankLoginId !== id) return 'unreadable';
       out[id] = { ...(entry as LoginPolicy) };
     }
-    return { policies: out, closedSince: closedSince as number | null, released: released as string[] };
+    return { policies: out, closedSince: closedSince as number | null, released: released as string[], attempts: outAttempts };
   }
 }
 

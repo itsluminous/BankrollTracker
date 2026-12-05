@@ -19,6 +19,8 @@ export interface FakeSupabase {
   loseNextResponse(table: string): void;
   /** Every later update to the table fails with this error (a database rule refusing it). */
   refuseUpdates(table: string, error: { code: string; message: string }): void;
+  /** Stop refusing updates on a table. */
+  allowUpdates(table: string): void;
 }
 
 let seq = 0;
@@ -56,7 +58,7 @@ export function fakeSupabase(now: () => number = () => Date.UTC(2026, 11, 5, 4, 
     let op: 'select' | 'insert' | 'update' = 'select';
     let payload: unknown = null;
     const filters: Array<[string, unknown]> = [];
-    let order: { col: string; asc: boolean } | null = null;
+    const orders: Array<{ col: string; asc: boolean }> = [];
     let limit: number | null = null;
     let single: 'single' | 'maybe' | null = null;
 
@@ -87,10 +89,15 @@ export function fakeSupabase(now: () => number = () => Date.UTC(2026, 11, 5, 4, 
           writes.push({ table, op, payload });
         }
       }
-      if (order) {
-        const { col, asc } = order;
+      if (orders.length) {
         const key = (v: unknown) => (typeof v === 'number' ? v : String(v));
-        out = [...out].sort((a, b) => (key(a[col]) < key(b[col]) ? -1 : key(a[col]) > key(b[col]) ? 1 : 0) * (asc ? 1 : -1));
+        out = [...out].sort((a, b) => {
+          for (const { col, asc } of orders) {
+            const c = key(a[col]) < key(b[col]) ? -1 : key(a[col]) > key(b[col]) ? 1 : 0;
+            if (c !== 0) return c * (asc ? 1 : -1);
+          }
+          return 0;
+        });
       }
       if (limit !== null) out = out.slice(0, limit);
       const copy = out.map((r) => ({ ...r }));
@@ -106,7 +113,7 @@ export function fakeSupabase(now: () => number = () => Date.UTC(2026, 11, 5, 4, 
       insert: (p: unknown) => ((op = 'insert'), (payload = p), b),
       update: (p: unknown) => ((op = 'update'), (payload = p), b),
       eq: (c: string, v: unknown) => (filters.push([c, v]), b),
-      order: (col: string, o?: { ascending?: boolean }) => ((order = { col, asc: o?.ascending !== false }), b),
+      order: (col: string, o?: { ascending?: boolean }) => (orders.push({ col, asc: o?.ascending !== false }), b),
       limit: (n: number) => ((limit = n), b),
       single: () => ((single = 'single'), b),
       maybeSingle: () => ((single = 'maybe'), b),
@@ -128,6 +135,9 @@ export function fakeSupabase(now: () => number = () => Date.UTC(2026, 11, 5, 4, 
     },
     refuseUpdates(table, error) {
       refused.set(table, error);
+    },
+    allowUpdates(table) {
+      refused.delete(table);
     },
   };
 }

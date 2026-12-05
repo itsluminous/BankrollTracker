@@ -403,9 +403,11 @@ describe('refresh runs and steps', () => {
   it('reads the latest run for a day', async () => {
     const { client, calls } = fakeClient({ data: runRow, error: null });
     const run = await getLatestRunForDate(client, '2026-12-05');
-    expect(calls.map((c) => c.method)).toEqual(['from', 'select', 'eq', 'order', 'limit', 'maybeSingle']);
+    expect(calls.map((c) => c.method)).toEqual(['from', 'select', 'eq', 'order', 'order', 'limit', 'maybeSingle']);
     expect(calls[2].args).toEqual(['record_date', '2026-12-05']);
     expect(calls[3].args).toEqual(['started_at', { ascending: false }]);
+    // Same tie-break as listRefreshRuns, so latestRun(d) is listRuns(d, 1)[0].
+    expect(calls[4].args).toEqual(['id', { ascending: false }]);
     expect(run?.mode).toBe('retry_failed');
   });
 

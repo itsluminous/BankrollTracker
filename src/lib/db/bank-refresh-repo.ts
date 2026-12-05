@@ -661,10 +661,34 @@ export async function getLatestRunForDate(client: SupabaseClient, recordDate: st
     .select(REFRESH_RUN_COLUMNS)
     .eq('record_date', recordDate)
     .order('started_at', { ascending: false })
+    .order('id', { ascending: false })
     .limit(1)
     .maybeSingle();
   if (error) throw error;
   return data ? toRefreshRun(data as RefreshRunRow) : null;
+}
+
+/** Most runs listRefreshRuns returns at once. */
+export const MAX_LISTED_RUNS = 100;
+
+/**
+ * A day's runs, newest first (ties by id), at most `limit`. Only the caller's
+ * own runs: the owner-only RLS policy on refresh_runs scopes the select.
+ */
+export async function listRefreshRuns(client: SupabaseClient, recordDate: string, limit: number): Promise<RefreshRun[]> {
+  if (!isIsoDate(recordDate)) throw new Error('recordDate must be a valid yyyy-MM-dd date');
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LISTED_RUNS) {
+    throw new Error(`limit must be an integer from 1 to ${MAX_LISTED_RUNS}`);
+  }
+  const { data, error } = await client
+    .from('refresh_runs')
+    .select(REFRESH_RUN_COLUMNS)
+    .eq('record_date', recordDate)
+    .order('started_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  return ((data ?? []) as RefreshRunRow[]).map(toRefreshRun);
 }
 
 /** One run by id, or null when it does not exist or is not the caller's (RLS). */
@@ -727,6 +751,13 @@ export async function insertRefreshSteps(client: SupabaseClient, steps: NewRefre
       throw new Error(`stepOrder must be an integer from 0 to ${MAX_STEP_ORDER}`);
     }
     if (s.retryOf != null && !UUID_RE.test(s.retryOf)) throw new Error('retryOf must be a uuid');
+    if (s.errorCode != null && !ERROR_CODE_RE.test(s.errorCode)) {
+      throw new Error('errorCode must be a short lowercase code such as otp_timeout');
+    }
+    if (s.finishedAt != null && !Number.isFinite(Date.parse(s.finishedAt))) throw new Error('finishedAt must be an ISO timestamp');
+    if ((s.errorCode != null || s.finishedAt != null) && !['done', 'failed', 'skipped'].includes(s.status ?? 'pending')) {
+      throw new Error('errorCode and finishedAt are for a step created already ended (done, failed or skipped)');
+    }
     const row: Record<string, unknown> = {
       run_id: s.runId,
       step_order: s.stepOrder,
@@ -736,6 +767,8 @@ export async function insertRefreshSteps(client: SupabaseClient, steps: NewRefre
       kind: s.kind,
     };
     if (s.status !== undefined) row.status = s.status;
+    if (s.errorCode != null) row.error_code = s.errorCode;
+    if (s.finishedAt != null) row.finished_at = s.finishedAt;
     if (s.id !== undefined) row.id = s.id;
     return row;
   });
