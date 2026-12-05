@@ -1,5 +1,48 @@
 apply plugin: 'com.android.application'
 
+// Release version and signing come from environment variables so CI can set
+// them without committing anything. See docs/android-release.md.
+//
+// VERSION_NAME / VERSION_CODE: default "1.0" / 1 for local builds.
+// ANDROID_SIGNING_STORE_FILE, ANDROID_SIGNING_STORE_PASSWORD,
+// ANDROID_SIGNING_KEY_ALIAS, ANDROID_SIGNING_KEY_PASSWORD: set all four to
+// sign the release build; set none to build it unsigned. Setting only some of
+// them is an error. REQUIRE_RELEASE_SIGNING=true turns "none" into an error too
+// (used by the release workflow). Values are never logged.
+def envOrNull = { String name ->
+    def value = System.getenv(name)
+    return (value == null || value.trim().isEmpty()) ? null : value
+}
+
+def appVersionName = envOrNull('VERSION_NAME') ?: '1.0'
+def versionCodeRaw = envOrNull('VERSION_CODE') ?: '1'
+if (!(versionCodeRaw ==~ /[0-9]{1,10}/) || versionCodeRaw.toLong() < 1L || versionCodeRaw.toLong() > 2100000000L) {
+    throw new GradleException("VERSION_CODE must be a whole number from 1 to 2100000000")
+}
+def appVersionCode = versionCodeRaw.toInteger()
+
+def signingEnvNames = [
+    'ANDROID_SIGNING_STORE_FILE',
+    'ANDROID_SIGNING_STORE_PASSWORD',
+    'ANDROID_SIGNING_KEY_ALIAS',
+    'ANDROID_SIGNING_KEY_PASSWORD',
+]
+def signingEnv = signingEnvNames.collectEntries { [(it): envOrNull(it)] }
+def missingSigningEnv = signingEnvNames.findAll { signingEnv[it] == null }
+def releaseSigningConfigured = missingSigningEnv.isEmpty()
+if (!missingSigningEnv.isEmpty() && missingSigningEnv.size() < signingEnvNames.size()) {
+    throw new GradleException("Release signing is partly configured; missing: ${missingSigningEnv.join(', ')}")
+}
+if (releaseSigningConfigured && !file(signingEnv['ANDROID_SIGNING_STORE_FILE']).isFile()) {
+    throw new GradleException("ANDROID_SIGNING_STORE_FILE does not point to a file")
+}
+if (!releaseSigningConfigured && envOrNull('REQUIRE_RELEASE_SIGNING') == 'true') {
+    throw new GradleException("REQUIRE_RELEASE_SIGNING=true but release signing is not configured; missing: ${missingSigningEnv.join(', ')}")
+}
+logger.lifecycle(releaseSigningConfigured
+    ? 'release signing: configured'
+    : 'release signing: not configured (release build is unsigned)')
+
 android {
     namespace = "app.bankrolltracker"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +50,8 @@ android {
         applicationId "app.bankrolltracker"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode appVersionCode
+        versionName appVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,8 +59,21 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (releaseSigningConfigured) {
+            release {
+                storeFile file(signingEnv['ANDROID_SIGNING_STORE_FILE'])
+                storePassword signingEnv['ANDROID_SIGNING_STORE_PASSWORD']
+                keyAlias signingEnv['ANDROID_SIGNING_KEY_ALIAS']
+                keyPassword signingEnv['ANDROID_SIGNING_KEY_PASSWORD']
+            }
+        }
+    }
     buildTypes {
         release {
+            if (releaseSigningConfigured) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
