@@ -48,6 +48,8 @@ export interface PnbScenario {
   summary?: 'summary' | 'summary-no-fds' | 'summary-no-table' | 'summary-dialog';
   /** Where the landing link's new tab goes (default: the User ID page). */
   newTabUrl?: string;
+  /** Every menu also has a "Change Password" link (as Finacle menus often do). */
+  changePasswordLink?: boolean;
   /** What the vault returns. */
   username?: string;
   password?: string;
@@ -113,8 +115,14 @@ export function pnbHost(clock: FakeClock, sc: PnbScenario = {}, loginIds: string
   const secrets: Record<string, { username: string; password: string }> = {};
   for (const id of loginIds) secrets[id] = { username: sc.username ?? SENTINEL.username, password: sc.password ?? SENTINEL.password };
 
+  const pages = fixturePages(loadFixtureSet(PNB_FIXTURES));
+  if (sc.changePasswordLink) {
+    for (const k of Object.keys(pages)) {
+      pages[k] = { ...pages[k], html: pages[k].html.replace('<li id="Fund_Transfer">', '<li><a id="CHANGE_PASSWORD">Change Password</a></li><li id="Fund_Transfer">') };
+    }
+  }
   return new FakeHost({
-    pages: fixturePages(loadFixtureSet(PNB_FIXTURES)),
+    pages,
     clicks,
     // loginUrl is the site root; the fixture for it carries a query string.
     redirects: { [`${PNB}/`]: U.landing },

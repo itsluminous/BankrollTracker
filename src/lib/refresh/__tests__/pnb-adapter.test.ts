@@ -420,10 +420,44 @@ describe('PNB review round 2 (code-review.md)', () => {
     const p = page('desktop/login-wrong-captcha.html', (h) =>
       h.replace('The CAPTCHA entered is incorrect. Please try again.', 'Incorrect CAPTCHA. 1 attempt left before your User ID is locked.'),
     );
-    expect(pnbAdapter.classify(p).notice).not.toBe('locked');
+    // It also names the User ID, so it is a credential refusal (fails closed): no second CAPTCHA try.
+    expect(pnbAdapter.classify(p).notice).toBe('bad_credentials');
   });
 
   it('S6: PNB allows two CAPTCHA tries', () => {
     expect(pnbAdapter.maxCaptchaAttempts).toBe(2);
+  });
+});
+
+describe('PNB review round 3 (code-review.md)', () => {
+  const page = (file: string, edit: (html: string) => string) => {
+    const f = fx(file);
+    return parsePage(f.url, edit(f.html));
+  };
+  const matchesBlocker = (doc: Document) => pnbAdapter.blockers.some((b) => doc.querySelector(b) !== null);
+
+  it('X1: the blockers match the real prompts but not a menu link or a hidden template', () => {
+    expect(matchesBlocker(parsed('desktop/security-prompt.html').page.doc)).toBe(true);
+    expect(matchesBlocker(parsed('mobile/security-prompt.html').page.doc)).toBe(true);
+    const link = page('desktop/home.html', (h) => h.replace('<li id="Fund_Transfer">', '<li><a id="CHANGE_PASSWORD">Change Password</a></li><li id="Fund_Transfer">'));
+    expect(matchesBlocker(link.doc)).toBe(false);
+    const tpl = page('desktop/home.html', (h) => h.replace('</body>', '<div role="dialog" style="display: none"><button id="RESET_NOW">Reset</button></div><div role="dialog" hidden><button id="RESET_NOW">Reset</button></div></body>'));
+    expect(matchesBlocker(tpl.doc)).toBe(false);
+    for (const f of set.fixtures.filter((x) => x.view !== 'security_prompt')) expect(matchesBlocker(parsed(f.file).page.doc)).toBe(false);
+  });
+
+  it('X2: a second dialog beside the known popup, even inside one wrapper, stops the read', () => {
+    const p = page('desktop/home-popup.html', (h) =>
+      h.replace(
+        /<div role="dialog" class="popup">[\s\S]*?<\/button><\/div>/,
+        (popup) => `<div aria-modal="true">${popup}<div role="dialog"><p>Other notice</p><button id="CONTINUE">Continue</button></div></div>`,
+      ),
+    );
+    expect(pnbAdapter.next(BALANCE, p, pnbAdapter.classify(p))).toEqual({ type: 'blocked', reason: 'unknown_page' });
+  });
+
+  it('X2: two OK buttons on the page (a reused id) stop the read instead of clicking the first', () => {
+    const p = page('desktop/home-popup.html', (h) => h.replace('</body>', '<p><button id="POPUP_OK">OK</button></p></body>'));
+    expect(pnbAdapter.next(BALANCE, p, pnbAdapter.classify(p))).toEqual({ type: 'blocked', reason: 'unknown_page' });
   });
 });

@@ -310,3 +310,13 @@ describe('PNB end to end: review round 1 (code-review.md)', () => {
     expect(r.sink.saves).toEqual([]);
   });
 });
+
+describe('PNB end to end: review round 3 (code-review.md)', () => {
+  it('X1: a "Change Password" link in every menu neither halts the run nor stops a click; the reads succeed', async () => {
+    const r = pnbRig({ scenario: { changePasswordLink: true }, answers: [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }] });
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual(ALL_DONE);
+    expect(r.host.log.some((a) => a.op === 'refused')).toBe(false);
+    expect(r.host.clicks()).not.toContain('[id="CHANGE_PASSWORD"]');
+  });
+});

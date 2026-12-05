@@ -86,6 +86,23 @@ const SEL = {
   securityButton: '[id="RESET_NOW"], [id="CHANGE_PASSWORD"]',
 } as const;
 
+/**
+ * Sent with every action; the host refuses to act while one matches. The host checks presence
+ * only, so these match the prompt in the context isSecurityPrompt requires (a form or a dialog
+ * not hidden in markup), and a "Change Password" menu link or a hidden template does not stop
+ * every click. A template hidden by CSS alone still matches (live-check item).
+ */
+const SHOWING_DIALOG = ['dialog', 'alertdialog']
+  .map((r) => `[role="${r}"]:not([hidden]):not([style*="display: none"]):not([style*="display:none"])`)
+  .join(', ');
+const BLOCKERS: readonly string[] = [
+  'form#changePassword:not([hidden])',
+  ...['RESET_NOW', 'CHANGE_PASSWORD'].flatMap((id) => [
+    `form [id="${id}"]`,
+    ...SHOWING_DIALOG.split(', ').map((d) => `${d} [id="${id}"]`),
+  ]),
+];
+
 /** The popup PNB.py dismissed with OK. Only a popup whose text matches this is ever dismissed. */
 const INFO_POPUP_TEXT = /(do not|never) share your (otp|password)|will never ask/i;
 const SECURITY_TEXT = /(reset|change) your password|unusual activity/i;
@@ -229,11 +246,17 @@ function noticeOf(doc: Document, view: View): PageNotice | undefined {
  * its own OK button; any other dialog stops the read and nothing on it is clicked.
  */
 function dialogStep(doc: Document): Action | Stage | null {
-  const dialogs = visibleDialogs(doc);
-  if (dialogs.length === 0) return null;
-  const ok = dialogs.length === 1 && INFO_POPUP_TEXT.test(text(dialogs[0])) ? dialogs[0].querySelector(SEL.popupOk) : null;
-  if (ok && isActionable(ok)) return { type: 'click', selector: SEL.popupOk, label: 'OK' };
-  return { type: 'blocked', reason: 'unknown_page' };
+  const all = Array.from(doc.querySelectorAll(SEL.dialog)).filter((d) => isActionable(d));
+  if (all.length === 0) return null;
+  const blocked: Stage = { type: 'blocked', reason: 'unknown_page' };
+  // The OK button must be the only one on the page (the click goes by id), and every showing
+  // dialog must hold it: a second dialog beside the popup, even inside one wrapper, stops the read.
+  const oks = doc.querySelectorAll(SEL.popupOk);
+  const ok = oks.length === 1 ? oks[0] : null;
+  if (!ok || !isActionable(ok) || !all.every((d) => d.contains(ok))) return blocked;
+  // All showing dialogs hold the button, so they nest; the innermost one is the popup itself.
+  const popup = all.find((d) => !all.some((o) => o !== d && d.contains(o)));
+  return popup && INFO_POPUP_TEXT.test(text(popup)) ? { type: 'click', selector: SEL.popupOk, label: 'OK' } : blocked;
 }
 
 /**
@@ -260,7 +283,7 @@ export const pnbAdapter: BankAdapter = {
   // Each CAPTCHA try re-submits the password, and PNB warns it locks the User ID after 3 invalid
   // attempts; whether a wrong CAPTCHA counts is not known, so stay below that.
   maxCaptchaAttempts: 2,
-  blockers: [SEL.securityForm, SEL.securityButton],
+  blockers: BLOCKERS,
   fdsUnlinked: true,
 
   classify(page: ParsedPage): Classification {
