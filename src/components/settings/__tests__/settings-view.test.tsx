@@ -484,3 +484,54 @@ describe('login mode', () => {
     expect(within(row).getByRole('radio', { name: 'settings.loginMode.autofill' })).toBeDisabled();
   });
 });
+
+describe('partial failures', () => {
+  it('a reset that stops after deleting the logins clears them from the list', async () => {
+    const { db } = await seeded();
+    renderSettings(db);
+    await screen.findByTestId(`login-card-${PNB_ID}`);
+    db.failNext('vault_keys', 'delete');
+    fireEvent.click(screen.getByRole('button', { name: 'vault.resetTitle' }));
+    fireEvent.change(await screen.findByLabelText('vault.resetTypeLabel'), { target: { value: 'reset' } });
+    fireEvent.click(screen.getByRole('button', { name: 'vault.resetButton' }));
+    expect(await screen.findByText('settings.errors.reset_failed')).toBeInTheDocument();
+    expect(db.tables.bank_logins).toHaveLength(0);
+    await waitFor(() => expect(screen.queryByTestId(`login-card-${PNB_ID}`)).not.toBeInTheDocument());
+    expect(screen.queryByTestId(`login-card-${HDFC_ID}`)).not.toBeInTheDocument();
+  });
+
+  it('an edit that fails after its first write says some changes were saved', async () => {
+    const { db } = await seeded();
+    renderSettings(db);
+    const card = await screen.findByTestId(`login-card-${HDFC_ID}`);
+    await act(async () => vaultApi.unlock(PASS, false));
+    fireEvent.click(within(card).getByRole('button', { name: 'settings.edit' }));
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() =>
+      expect((within(dialog).getByLabelText('settings.form.username') as HTMLInputElement).value).toBe(HDFC_USER),
+    );
+    fireEvent.change(within(dialog).getByLabelText('settings.form.holder'), { target: { value: 'User1 Renamed' } });
+    fireEvent.click(within(dialog).getAllByRole('button', { name: 'settings.form.removeAccount' })[1]);
+    db.failNext('bank_accounts', 'delete');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'settings.save' }));
+    expect(await within(dialog).findByText('settings.errors.edit_partial')).toBeInTheDocument();
+    expect(db.tables.bank_logins.find((l) => l.id === HDFC_ID)!.holder_name).toBe('User1 Renamed');
+  });
+
+  it('an edit whose first write fails still says nothing was changed', async () => {
+    const { db } = await seeded();
+    renderSettings(db);
+    const card = await screen.findByTestId(`login-card-${HDFC_ID}`);
+    await act(async () => vaultApi.unlock(PASS, false));
+    fireEvent.click(within(card).getByRole('button', { name: 'settings.edit' }));
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() =>
+      expect((within(dialog).getByLabelText('settings.form.username') as HTMLInputElement).value).toBe(HDFC_USER),
+    );
+    fireEvent.change(within(dialog).getByLabelText('settings.form.holder'), { target: { value: 'User1 Renamed' } });
+    db.failNext('bank_logins', 'update');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'settings.save' }));
+    expect(await within(dialog).findByText('settings.errors.save_failed')).toBeInTheDocument();
+    expect(db.tables.bank_logins.find((l) => l.id === HDFC_ID)!.holder_name).toBe('User1');
+  });
+});

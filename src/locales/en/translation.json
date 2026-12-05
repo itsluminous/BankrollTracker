@@ -148,7 +148,8 @@
       "reset_failed": "The reset did not finish. Try again to complete it.",
       "decrypt_failed": "A saved login could not be read. Enter its username and password again.",
       "crypto_failed": "Encryption is not available in this browser.",
-      "partial_save": "The login was saved without its accounts. Edit it to add them."
+      "partial_save": "The login was saved without its accounts. Edit it to add them.",
+      "edit_partial": "Some changes were saved and some were not. Check this login and save again."
     },
     "loginMode": {
       "title": "How the app logs in",

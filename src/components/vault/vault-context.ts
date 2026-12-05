@@ -24,6 +24,8 @@ export interface VaultContextValue {
   deviceEnrolled: boolean;
   deviceAvailable: boolean;
   keepUnlocked: boolean;
+  /** Bumped after every reset attempt, so login lists reload even when a reset stops part way. */
+  loginsEpoch: number;
   /**
    * The one call the refresh dialog needs: resolves with an unlocked vault,
    * showing the unlock (or first-time setup) dialog when needed. Rejects with

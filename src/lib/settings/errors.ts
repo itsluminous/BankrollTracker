@@ -24,7 +24,8 @@ export type SettingsErrorCode =
   | 'reset_failed'
   | 'decrypt_failed'
   | 'crypto_failed'
-  | 'partial_save';
+  | 'partial_save'
+  | 'edit_partial';
 
 export class SettingsError extends Error {
   readonly code: SettingsErrorCode;

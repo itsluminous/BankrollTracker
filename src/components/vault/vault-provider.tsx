@@ -66,6 +66,7 @@ export function VaultProvider({ client, userId, deviceUnlock, children }: VaultP
   const [status, setStatusState] = React.useState<VaultStatus>(userId && client ? 'loading' : 'signed_out');
   const [prompt, setPrompt] = React.useState<'unlock' | 'setup' | null>(null);
   const [keepUnlocked, setKeepUnlocked] = React.useState(true);
+  const [loginsEpoch, setLoginsEpoch] = React.useState(0);
   const [deviceEnrolled, setDeviceEnrolled] = React.useState(false);
 
   const statusRef = React.useRef(status);
@@ -366,6 +367,9 @@ export function VaultProvider({ client, userId, deviceUnlock, children }: VaultP
       await deleteVaultKey(c);
     } catch {
       throw new SettingsError('reset_failed');
+    } finally {
+      // Some logins may be gone even when a later step failed.
+      setLoginsEpoch((n) => n + 1);
     }
     const device = deviceRef.current;
     if (device) {
@@ -418,6 +422,7 @@ export function VaultProvider({ client, userId, deviceUnlock, children }: VaultP
       deviceEnrolled,
       deviceAvailable: !!deviceUnlock,
       keepUnlocked,
+      loginsEpoch,
       requestUnlock,
       getVault,
       lock,
@@ -434,6 +439,7 @@ export function VaultProvider({ client, userId, deviceUnlock, children }: VaultP
       deviceEnrolled,
       deviceUnlock,
       keepUnlocked,
+      loginsEpoch,
       requestUnlock,
       getVault,
       lock,

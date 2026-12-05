@@ -78,12 +78,13 @@ export function useBankLogins() {
   // Locking and unlocking do not reload: the rows hold only ciphertext.
   const settled = vaultStatus !== 'loading' && vaultStatus !== 'signed_out';
   const absent = vaultStatus === 'absent';
+  const loginsEpoch = vault.loginsEpoch;
   React.useEffect(() => {
     if (vaultStatus === 'signed_out') setItems(null);
   }, [vaultStatus]);
   React.useEffect(() => {
     if (settled) void load();
-  }, [load, settled, absent]);
+  }, [load, settled, absent, loginsEpoch]);
 
   // Decrypt usernames for display only while unlocked; drop them on lock.
   React.useEffect(() => {
@@ -162,26 +163,36 @@ export function useBankLogins() {
     async (id: string, draft: LoginDraft, current: LoginWithAccounts) => {
       const c = requireClient();
       const v = await vault.requestUnlock();
+      // Edits are several writes; once one lands, a later failure is partial.
+      let wrote = false;
       try {
         const { login } = current;
         if (draft.bank !== login.bank || draft.holderName.trim() !== login.holderName) {
           await updateBankLogin(c, id, { bank: draft.bank, holderName: draft.holderName });
+          wrote = true;
         }
         const knownUsername = usernames[id];
         const usernameChanged = knownUsername === undefined ? draft.username.length > 0 : draft.username !== knownUsername;
         const secrets: Parameters<typeof updateBankLoginSecrets>[2] = {};
         if (usernameChanged && draft.username.length > 0) secrets.username = await v.encryptField(id, 'username', draft.username);
         if (draft.password.length > 0) secrets.password = await v.encryptField(id, 'password', draft.password);
-        if (secrets.username || secrets.password) await updateBankLoginSecrets(c, id, secrets);
+        if (secrets.username || secrets.password) {
+          await updateBankLoginSecrets(c, id, secrets);
+          wrote = true;
+        }
 
         const keep = new Set(draft.accounts.filter((a) => a.id).map((a) => a.id as string));
         for (const old of current.accounts) {
-          if (!keep.has(old.id)) await deleteBankAccount(c, old.id);
+          if (!keep.has(old.id)) {
+            await deleteBankAccount(c, old.id);
+            wrote = true;
+          }
         }
         for (const a of draft.accounts) {
           const old = a.id ? current.accounts.find((x) => x.id === a.id) : undefined;
           if (old && (old.kind !== a.kind || old.accountLast4 !== a.accountLast4 || old.hasFds !== a.hasFds)) {
             await updateBankAccount(c, old.id, { kind: a.kind, accountLast4: a.accountLast4, hasFds: a.hasFds });
+            wrote = true;
           }
         }
         const added = draft.accounts.filter((a) => !a.id);
@@ -193,6 +204,7 @@ export function useBankLogins() {
           );
         }
       } catch (e) {
+        if (wrote) throw new SettingsError('edit_partial');
         throw toSettingsError(e, 'save_failed');
       } finally {
         await load();

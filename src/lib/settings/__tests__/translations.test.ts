@@ -45,7 +45,7 @@ describe('settings and vault translations', () => {
       'cancelled', 'signed_out', 'locked', 'wrong_passphrase', 'weak_passphrase', 'passphrase_mismatch',
       'same_as_login', 'login_password_required', 'vault_conflict', 'vault_missing', 'device_failed',
       'load_failed', 'save_failed', 'delete_failed', 'reset_failed', 'decrypt_failed', 'crypto_failed',
-      'partial_save',
+      'partial_save', 'edit_partial',
     ];
     expect(codes.filter((c) => !has(`settings.errors.${c}`))).toEqual([]);
     expect(has('settings.kind.savings') && has('settings.kind.current')).toBe(true);
