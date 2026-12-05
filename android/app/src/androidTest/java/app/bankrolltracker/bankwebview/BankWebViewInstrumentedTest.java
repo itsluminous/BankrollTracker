@@ -329,6 +329,51 @@ public class BankWebViewInstrumentedTest {
         });
     }
 
+    /** Taps the middle of the CSS-px rect of the app WebView, as a person would. */
+    private void tapCss(int x, int y, int w, int h) throws Exception {
+        int[] loc = new int[2];
+        float[] density = new float[1];
+        onMain(() -> {
+            ((BridgeActivity) activity).getBridge().getWebView().getLocationOnScreen(loc);
+            density[0] = activity.getResources().getDisplayMetrics().density;
+        });
+        float sx = loc[0] + (x + w / 2f) * density[0];
+        float sy = loc[1] + (y + h / 2f) * density[0];
+        long t = SystemClock.uptimeMillis();
+        android.app.Instrumentation inst = InstrumentationRegistry.getInstrumentation();
+        inst.sendPointerSync(android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, sx, sy, 0));
+        inst.sendPointerSync(android.view.MotionEvent.obtain(t, t + 60, android.view.MotionEvent.ACTION_UP, sx, sy, 0));
+    }
+
+    @Test
+    public void watchOnlyStopsTouchesUntilTakenOver() throws Exception {
+        open("touch.html");
+        waitFor("touch.html");
+        onMain(() -> c.setBounds(new int[] {20, 120, 300, 300}));
+        SystemClock.sleep(500);
+        onMain(() -> c.setInteractive(false));
+        tapCss(20, 120, 300, 300);
+        SystemClock.sleep(1500);
+        assertTrue("a watch-only tap must not reach the bank page",
+            String.valueOf(call(r -> c.snapshot(r)).data.get("url")).contains("touch.html"));
+        // Automation is not gated: a script click still works while watch-only.
+        Map<String, Object> snap = call(r -> c.snapshot(r)).data;
+        assertNull(call(r -> c.click("#anywhere", guardOf(snap, Collections.<String>emptyList()), r)).code);
+        waitFor("otp.html");
+        open("touch.html");
+        waitFor("touch.html");
+        onMain(() -> c.setInteractive(true));
+        assertTrue(c.isInteractive());
+        tapCss(20, 120, 300, 300);
+        waitFor("otp.html");
+        // A closed session starts the next one interactive again.
+        onMain(() -> {
+            c.setInteractive(false);
+            c.close();
+        });
+        assertTrue(c.isInteractive());
+    }
+
     @Test
     public void refusesToActWhileTheBankPageIsHiddenOrTiny() throws Exception {
         open("login.html");
