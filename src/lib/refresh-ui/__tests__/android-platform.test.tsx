@@ -5,7 +5,7 @@
  */
 import { act, render } from '@testing-library/react';
 import { CapacitorRefreshHost, type BankWebViewPlugin } from '@/lib/refresh/hosts';
-import { createAndroidRefreshPlatform, defaultRefreshPlatform, visibleRect } from '../android-platform';
+import { createAndroidRefreshPlatform, defaultRefreshPlatform, PlacedBankHost, visibleRect } from '../android-platform';
 import '@/lib/i18n';
 
 type Call = { method: string; args: unknown };
@@ -65,16 +65,20 @@ describe('Android refresh platform', () => {
     expect(p.device).toBe('Android app');
     expect(p.adapters.map((a) => a.bank)).toEqual(['PNB', 'HDFC']);
     const host = p.createHost(noSecrets);
-    expect(host).toBeInstanceOf(CapacitorRefreshHost);
+    expect(host).toBeInstanceOf(PlacedBankHost);
+    expect((host as unknown as { inner: unknown }).inner).toBeInstanceOf(CapacitorRefreshHost);
     // An origin no adapter declares is refused before the plugin is asked.
     await expect(host.navigate('https://example.com/', null)).rejects.toThrow();
     expect(plugin.calls.some((c) => c.method === 'setScope')).toBe(false);
   });
 
-  it('places the native page on its box, clipped to the dialog, and hides it on unmount', async () => {
+  it('shows the native page only on its box, fully on screen, and hides it otherwise', async () => {
     const plugin = recordingPlugin();
     const p = createAndroidRefreshPlatform({ plugin });
-    p.createHost(noSecrets);
+    const host = p.createHost(noSecrets);
+    // The engine's own show is not passed on: only the dialog's bank page shows the native page.
+    await host.setVisible(true);
+    expect(plugin.calls.filter((c) => c.method === 'setVisible')).toEqual([]);
     const { BankPage } = p;
     const { container, rerender, unmount } = render(
       <div data-testid="scroller" style={{ overflowY: 'auto' }}>
@@ -84,19 +88,19 @@ describe('Android refresh platform', () => {
     const scroller = container.firstElementChild!;
     const page = container.querySelector('[data-testid="android-bank-page"]')!;
     box(scroller, { left: 10, top: 100, width: 300, height: 400 });
+    // Partly below the dialog's scroll area: not shown (the native view cannot be cut).
     box(page, { left: 20, top: 450, width: 280, height: 256 });
     await frame();
-    // Bottom cut at the scroller's edge (500): 50 px of the page are visible.
-    expect(plugin.calls).toContainEqual({ method: 'setBounds', args: { x: 20, y: 450, width: 280, height: 50 } });
-    expect(plugin.calls).toContainEqual({ method: 'setInteractive', args: { interactive: false } });
-    const iBounds = plugin.calls.findIndex((c) => c.method === 'setBounds');
-    const iShow = plugin.calls.findIndex((c) => c.method === 'setVisible' && (c.args as { visible: boolean }).visible);
-    expect(iBounds).toBeLessThan(iShow);
-
-    // Scrolled out of the dialog: hidden, not drawn over the dialog's buttons.
-    box(page, { left: 20, top: 600, width: 280, height: 256 });
-    await frame();
+    expect(plugin.calls.some((c) => c.method === 'setBounds')).toBe(false);
     expect(plugin.calls.at(-1)).toEqual({ method: 'setVisible', args: { visible: false } });
+    expect(plugin.calls).toContainEqual({ method: 'setInteractive', args: { interactive: false } });
+
+    // Fully inside: placed on its whole box, then shown.
+    box(page, { left: 20, top: 140, width: 280, height: 256 });
+    await frame();
+    const iBounds = plugin.calls.findIndex((c) => c.method === 'setBounds');
+    expect(plugin.calls[iBounds]).toEqual({ method: 'setBounds', args: { x: 20, y: 140, width: 280, height: 256 } });
+    expect(plugin.calls[iBounds + 1]).toEqual({ method: 'setVisible', args: { visible: true } });
 
     rerender(
       <div data-testid="scroller" style={{ overflowY: 'auto' }}>
@@ -109,6 +113,22 @@ describe('Android refresh platform', () => {
     plugin.calls.length = 0;
     unmount();
     expect(plugin.calls).toEqual([{ method: 'setVisible', args: { visible: false } }]);
+  });
+
+  it('never shows a page again once the session ended, and says so', async () => {
+    const plugin = recordingPlugin();
+    const p = createAndroidRefreshPlatform({ plugin });
+    const host = p.createHost(noSecrets) as PlacedBankHost;
+    await p.endSession!();
+    plugin.calls.length = 0;
+    host.show({ x: 0, y: 0, width: 300, height: 300 });
+    await host.setInteractive(true);
+    expect(plugin.calls).toEqual([]);
+    const { BankPage } = p;
+    render(<BankPage interactive={false} origin={null} />);
+    await frame();
+    expect(document.body).toHaveTextContent('The bank page of this refresh is closed.');
+    expect(plugin.calls).toEqual([]);
   });
 
   it('asks SMS consent through the run host and ends the session once', async () => {
@@ -166,5 +186,33 @@ describe('bank session end', () => {
     expect(endSession).toHaveBeenCalledTimes(1);
     unmount();
     expect(endSession).toHaveBeenCalledTimes(2);
+  });
+
+  it('ends the session when a run finishes while the dialog is closed', async () => {
+    const { fireEvent, screen } = await import('@testing-library/react');
+    const { RefreshButton } = await import('@/components/refresh/refresh-button');
+    const { pump, testDeps } = await import('@/lib/refresh-ui/testing/test-deps');
+    jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    const { exampleLogin } = await import('@/lib/refresh/testing/scenario');
+    // Two logins: the pause between banks keeps the run going while the dialog closes.
+    const logins = [exampleLogin('login-1'), exampleLogin('login-2', { label: 'Example - Second' })];
+    const deps = testDeps({ logins, scenario: { captcha: false, otp: false } });
+    const endSession = jest.fn(async () => undefined);
+    deps.platform = { ...deps.platform!, endSession };
+    const press = (el: HTMLElement) =>
+      act(async () => {
+        fireEvent.click(el);
+        await new Promise((r) => setTimeout(r, 0));
+      });
+    render(<RefreshButton deps={deps} onAddByHand={() => undefined} />);
+    await press(screen.getByRole('button', { name: 'Refresh balances' }));
+    await press(screen.getByRole('button', { name: 'Start' }));
+    await press(screen.getAllByRole('button', { name: 'Close' })[0]);
+    expect(endSession).not.toHaveBeenCalled();
+    await pump(deps.clock, () => endSession.mock.calls.length > 0);
+    expect(endSession).toHaveBeenCalledTimes(1);
+    // The summary is still there when the dialog opens again.
+    await press(screen.getByRole('button', { name: /Refresh/ }));
+    expect(screen.getByTestId('summary')).toBeInTheDocument();
   });
 });

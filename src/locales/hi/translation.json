@@ -152,6 +152,7 @@
       "takeOver": "Take over",
       "giveBack": "Watch only",
       "notShown": "The bank page appears here when the refresh starts.",
+      "closed": "The bank page of this refresh is closed.",
       "loginHint": "Type your login on the bank page and tap the bank's own Login button. The app fills and clicks nothing until you are logged in.",
       "origin": "Showing {{origin}}",
       "finished": "Automation has stopped. Take over to use the page yourself.",

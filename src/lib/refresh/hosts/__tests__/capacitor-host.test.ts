@@ -174,6 +174,73 @@ describe('CapacitorRefreshHost: credentials', () => {
   });
 });
 
+describe('CapacitorRefreshHost: a bank page not on screen pauses actions', () => {
+  const flush = async () => {
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+  };
+
+  it('repeats a fill refused NOT_VISIBLE once the page is shown, resolving the secret again each time', async () => {
+    const { host, plugin, clock, resolved } = setup();
+    await host.navigate(`${D}/login`, null);
+    const g = await guardFor(host);
+    const sleeping = async () => {
+      for (let i = 0; i < 200 && clock.pendingTimers === 0; i++) await Promise.resolve();
+      expect(clock.pendingTimers).toBe(1);
+    };
+    plugin.failNext.fill = 'NOT_VISIBLE';
+    let done = false;
+    const p = host.fill('#user', secretRef('login-1', 'username'), g).then(() => (done = true));
+    await sleeping();
+    expect(done).toBe(false);
+    expect(resolved).toEqual(['username']);
+    plugin.failNext.fill = 'NOT_VISIBLE';
+    clock.advance(500);
+    await sleeping();
+    expect(done).toBe(false);
+    expect(resolved).toEqual(['username', 'username']);
+    clock.advance(500);
+    await p;
+    expect(resolved).toEqual(['username', 'username', 'username']);
+    expect(plugin.calls.filter((c) => c.method === 'fill')).toHaveLength(3);
+  });
+
+  it('gives up with NOT_VISIBLE after visibleWaitMs, and an abort ends the wait at once', async () => {
+    const clock = new FakeClock();
+    const plugin = new FakeBankWebViewPlugin(exampleHost(clock));
+    const host = new CapacitorRefreshHost({ plugin, adapters: [exampleAdapter], secrets: fixedSecrets({}), clock, visibleWaitMs: 1000, visiblePollMs: 400 });
+    await host.navigate(`${D}/login`, null);
+    const g = await guardFor(host);
+    const failClicks = () => {
+      plugin.failNext.click = 'NOT_VISIBLE';
+    };
+    failClicks();
+    const p = host.click('#login-btn', g).catch((e) => e);
+    for (let i = 0; i < 4; i++) {
+      await flush();
+      failClicks();
+      clock.advance(400);
+    }
+    const e = await p;
+    expect(e).toBeInstanceOf(BankWebViewError);
+    expect((e as BankWebViewError).code).toBe('NOT_VISIBLE');
+
+    const ac = new AbortController();
+    failClicks();
+    const q = host.click('#login-btn', g, ac.signal).catch((x) => x);
+    await flush();
+    ac.abort();
+    expect(await q).toMatchObject({ name: 'AbortError' });
+  });
+
+  it('does not wait on other refusals', async () => {
+    const { host, plugin } = setup();
+    await host.navigate(`${D}/login`, null);
+    const g = await guardFor(host);
+    plugin.failNext.click = 'NOT_ACTIONABLE';
+    await expect(host.click('#login-btn', g)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+  });
+});
+
 describe('CapacitorRefreshHost: waits, windows, capture', () => {
   it('idle and selector waits map to the native waits', async () => {
     const { host, plugin } = setup();

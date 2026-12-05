@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { RefreshCw } from 'lucide-react';
 import type { RefreshDeps } from '@/lib/refresh-ui/deps';
@@ -52,6 +52,13 @@ export interface RefreshButtonProps {
 export function RefreshButton({ deps, onAddByHand, showLabel = false }: RefreshButtonProps) {
   const controller = useRefreshController(deps);
   const [open, setOpen] = useState(false);
+  // A run that finished while the dialog was closed ends its bank login session at once; the
+  // summary still shows when the dialog opens. (With the dialog open, closing it ends the session.)
+  const finishedUnseen = !open && controller.state.phase === 'finished';
+  const platform = deps.platform;
+  useEffect(() => {
+    if (finishedUnseen) platform?.endSession?.().catch(() => undefined);
+  }, [finishedUnseen, platform]);
   return (
     <>
       <RefreshIconButton badge={controller.badge} onClick={() => setOpen(true)} showLabel={showLabel} />

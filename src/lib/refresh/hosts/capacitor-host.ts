@@ -14,6 +14,12 @@
  *   never logged, returned or kept. Bridge logging is off in
  *   capacitor.config.ts.
  * - Errors carry only a fixed code.
+ * - Not on screen: native refuses fill, click and a guarded navigate with
+ *   NOT_VISIBLE, before acting, while the bank page is hidden or too small
+ *   for the person to watch (the Refresh dialog closed, or the page scrolled
+ *   out of it). The host waits for the page to be shown again and repeats
+ *   the call, so automation pauses instead of failing the step; a credential
+ *   is resolved again for each try and never held while waiting.
  */
 import type { BankAdapter } from '../adapter';
 import { abortError, isAbortError, systemClock, type Clock } from '../clock';
@@ -66,6 +72,10 @@ export interface CapacitorRefreshHostOptions {
   snapshotSettleMs?: number;
   /** How long, in total, idle waits treat a focused tab still on about:blank as loading. */
   newTabBlankMs?: number;
+  /** How long fill, click and a guarded navigate wait for a hidden bank page to be shown again. */
+  visibleWaitMs?: number;
+  /** How often they try again while waiting. */
+  visiblePollMs?: number;
 }
 
 const SMS_CODES = new Set(['SMS_UNAVAILABLE', 'SMS_DECLINED', 'SMS_TIMEOUT', 'SMS_NO_CODE', 'SMS_CANCELLED', 'BUSY']);
@@ -132,6 +142,8 @@ export class CapacitorRefreshHost implements BankRefreshHost {
   private readonly urlPollMs: number;
   private readonly snapshotSettleMs: number;
   private readonly newTabBlankMs: number;
+  private readonly visibleWaitMs: number;
+  private readonly visiblePollMs: number;
   /** When each window was first seen blank by an idle wait (bounds the wait for a tab that never loads). */
   private readonly blankSince = new Map<string, number>();
   /** Origins of the bank currently open, set by navigate(url, null). */
@@ -148,6 +160,26 @@ export class CapacitorRefreshHost implements BankRefreshHost {
     // new tab plus three in read(), four settle waits (60 s).
     this.snapshotSettleMs = o.snapshotSettleMs ?? 15_000;
     this.newTabBlankMs = o.newTabBlankMs ?? 60_000;
+    this.visibleWaitMs = o.visibleWaitMs ?? 120_000;
+    this.visiblePollMs = o.visiblePollMs ?? 500;
+  }
+
+  /**
+   * Runs an action that native refuses (NOT_VISIBLE, before acting) while the
+   * bank page is not on screen, trying again until it is shown or
+   * visibleWaitMs passes. Every other outcome returns or throws at once.
+   */
+  private async whenOnScreen(act: () => Promise<void>, signal?: AbortSignal): Promise<void> {
+    const end = this.clock.now() + this.visibleWaitMs;
+    for (;;) {
+      try {
+        await act();
+        return;
+      } catch (e) {
+        if (!(e instanceof BankWebViewError && e.code === 'NOT_VISIBLE') || this.clock.now() >= end) throw e;
+      }
+      await this.clock.sleep(Math.min(this.visiblePollMs, Math.max(0, end - this.clock.now())), signal);
+    }
   }
 
   private async call<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -181,21 +213,23 @@ export class CapacitorRefreshHost implements BankRefreshHost {
   async fill(selector: string, value: string | SecretRef, guard: ActGuard, signal?: AbortSignal): Promise<void> {
     check(signal);
     if (!this.inScope(guard.origin)) throw new OutOfScopeError();
-    let plain: string | null = isSecretRef(value) ? await this.secrets.resolve(value, signal) : value;
-    try {
-      // Checked again after the vault answered: an abort in between never sends the value.
-      check(signal);
-      const v = plain;
-      plain = null;
-      await this.call(() => this.plugin.fill({ selector, value: v, guard: toNative(guard) }), signal);
-    } finally {
-      plain = null;
-    }
+    await this.whenOnScreen(async () => {
+      let plain: string | null = isSecretRef(value) ? await this.secrets.resolve(value, signal) : value;
+      try {
+        // Checked again after the vault answered: an abort in between never sends the value.
+        check(signal);
+        const v = plain;
+        plain = null;
+        await this.call(() => this.plugin.fill({ selector, value: v, guard: toNative(guard) }), signal);
+      } finally {
+        plain = null;
+      }
+    }, signal);
   }
 
   async click(selector: string, guard: ActGuard, signal?: AbortSignal): Promise<void> {
     if (!this.inScope(guard.origin)) throw new OutOfScopeError();
-    await this.call(() => this.plugin.click({ selector, guard: toNative(guard) }), signal);
+    await this.whenOnScreen(() => this.call(() => this.plugin.click({ selector, guard: toNative(guard) }), signal), signal);
   }
 
   async navigate(url: string, guard: ActGuard | null, signal?: AbortSignal): Promise<void> {
@@ -222,7 +256,7 @@ export class CapacitorRefreshHost implements BankRefreshHost {
       return;
     }
     if (!this.inScope(origin) || !this.inScope(guard.origin)) throw new OutOfScopeError();
-    await this.call(() => this.plugin.navigate({ url, guard: toNative(guard) }), signal);
+    await this.whenOnScreen(() => this.call(() => this.plugin.navigate({ url, guard: toNative(guard) }), signal), signal);
   }
 
   /** A native wait that is ended natively too when `signal` aborts, so it stops polling the page. */

@@ -8,28 +8,111 @@
  */
 import { useEffect, useRef, type ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { BankAdapter } from '@/lib/refresh';
+import type { ActGuard, BankAdapter, CapturedImage, PageSnapshot, SecretRef, WaitCondition, WindowInfo } from '@/lib/refresh';
 import { hdfcAdapter } from '@/lib/refresh/adapters/hdfc';
 import { pnbAdapter } from '@/lib/refresh/adapters/pnb';
-import { createRefreshHost, isRefreshAvailable, type BankRefreshHost, type BankViewBounds, type BankWebViewPlugin } from '@/lib/refresh/hosts';
+import {
+  createRefreshHost,
+  isRefreshAvailable,
+  type BankRefreshHost,
+  type BankViewBounds,
+  type BankWebViewPlugin,
+  type ViewInfo,
+} from '@/lib/refresh/hosts';
 import type { BankPageProps, RefreshPlatform } from './deps';
 
 export const ANDROID_DEVICE = 'Android app';
 export const ANDROID_ADAPTERS: readonly BankAdapter[] = [pnbAdapter, hdfcAdapter];
 
-const CLIPS = new Set(['hidden', 'clip', 'auto', 'scroll']);
+const ignore = () => undefined;
 
 /**
- * The part of `el` the person can see: its box cut by every ancestor that
- * clips (the dialog's scroll area, the page area's rounded frame) and by the
- * viewport. null when nothing of it is on screen. CSS px of the app WebView.
+ * The run's host as the app uses it. The engine's setVisible(true) does not
+ * show the native page by itself: only the Refresh dialog's bank page does,
+ * once it has placed it on its box (show()). So the native page never appears
+ * at its default place over the app's header, for example when the dialog was
+ * closed before the bank page came up. While it is not shown, native refuses
+ * fill and click (NOT_VISIBLE) and the host waits for it to be shown again.
+ */
+export class PlacedBankHost implements BankRefreshHost {
+  private ended = false;
+
+  constructor(private readonly inner: BankRefreshHost) {}
+
+  snapshot(signal?: AbortSignal): Promise<PageSnapshot> {
+    return this.inner.snapshot(signal);
+  }
+  fill(selector: string, value: string | SecretRef, guard: ActGuard, signal?: AbortSignal): Promise<void> {
+    return this.inner.fill(selector, value, guard, signal);
+  }
+  click(selector: string, guard: ActGuard, signal?: AbortSignal): Promise<void> {
+    return this.inner.click(selector, guard, signal);
+  }
+  navigate(url: string, guard: ActGuard | null, signal?: AbortSignal): Promise<void> {
+    return this.inner.navigate(url, guard, signal);
+  }
+  waitFor(condition: WaitCondition, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
+    return this.inner.waitFor(condition, timeoutMs, signal);
+  }
+  captureRect(selector: string, signal?: AbortSignal): Promise<CapturedImage> {
+    return this.inner.captureRect(selector, signal);
+  }
+  windows(signal?: AbortSignal): Promise<WindowInfo[]> {
+    return this.inner.windows(signal);
+  }
+  focusWindow(windowId: string, signal?: AbortSignal): Promise<void> {
+    return this.inner.focusWindow(windowId, signal);
+  }
+  /** The engine's call: hiding goes through, showing is left to the dialog's bank page. */
+  async setVisible(visible: boolean): Promise<void> {
+    if (!visible) await this.inner.setVisible(false);
+  }
+  viewInfo(): Promise<ViewInfo> {
+    return this.inner.viewInfo();
+  }
+  setBounds(bounds: BankViewBounds | null): Promise<void> {
+    return this.inner.setBounds(bounds);
+  }
+  setInteractive(interactive: boolean): Promise<void> {
+    return this.ended ? Promise.resolve() : this.inner.setInteractive(interactive);
+  }
+  smsCode(signal?: AbortSignal): Promise<string | null> {
+    return this.inner.smsCode(signal);
+  }
+  /** Places the native page and shows it. Both calls are issued at once: the bridge keeps their order. */
+  show(bounds: BankViewBounds): void {
+    if (this.ended) return;
+    this.inner.setBounds(bounds).catch(ignore);
+    this.inner.setVisible(true).catch(ignore);
+  }
+  hide(): void {
+    if (this.ended) return;
+    this.inner.setVisible(false).catch(ignore);
+  }
+  async close(): Promise<void> {
+    this.ended = true;
+    await this.inner.close();
+  }
+}
+
+const CLIPS = new Set(['hidden', 'clip', 'auto', 'scroll']);
+/** px a clipping edge may cut into the box (its own border) and still count as fully shown. */
+const EDGE_SLACK = 2;
+
+/**
+ * Where to show the native page: `el`'s box in CSS px of the app WebView, but
+ * only while all of it is on screen (inside every clipping ancestor, such as
+ * the dialog's scroll area, and the viewport). null otherwise: the native
+ * page is a separate view that cannot be cut, and shrinking it to the visible
+ * part would lay the bank page out again at every scroll.
  */
 export function visibleRect(el: HTMLElement): BankViewBounds | null {
   const r = el.getBoundingClientRect();
-  let left = r.left;
-  let top = r.top;
-  let right = r.right;
-  let bottom = r.bottom;
+  if (r.width < 1 || r.height < 1) return null;
+  let left = 0;
+  let top = 0;
+  let right = window.innerWidth;
+  let bottom = window.innerHeight;
   for (let p = el.parentElement; p; p = p.parentElement) {
     const cs = getComputedStyle(p);
     if (!CLIPS.has(cs.overflowX) && !CLIPS.has(cs.overflowY)) continue;
@@ -39,29 +122,24 @@ export function visibleRect(el: HTMLElement): BankViewBounds | null {
     right = Math.min(right, pr.right);
     bottom = Math.min(bottom, pr.bottom);
   }
-  left = Math.max(left, 0);
-  top = Math.max(top, 0);
-  right = Math.min(right, window.innerWidth);
-  bottom = Math.min(bottom, window.innerHeight);
-  const width = Math.floor(right - left);
-  const height = Math.floor(bottom - top);
-  if (width < 1 || height < 1) return null;
-  return { x: Math.round(left), y: Math.round(top), width, height };
+  const inside =
+    r.left >= left - EDGE_SLACK && r.top >= top - EDGE_SLACK && r.right <= right + EDGE_SLACK && r.bottom <= bottom + EDGE_SLACK;
+  if (!inside) return null;
+  return { x: Math.round(r.left), y: Math.round(r.top), width: Math.floor(r.width), height: Math.floor(r.height) };
 }
-
-const ignore = () => undefined;
 
 /**
  * The native bank page sits over the app's WebView, so this component only
- * marks where it goes: the native view is placed on this box (clipped to what
- * is on screen, so it never covers the dialog's buttons), shown while the box
- * is mounted and on screen, and hidden when it unmounts (the dialog closed).
+ * marks where it goes: the native view is placed on this box and shown while
+ * the box is mounted and fully on screen, hidden otherwise (scrolled out of
+ * the dialog, the dialog closed), so it never covers the dialog's buttons.
  * `interactive` false makes it watch-only natively: touches never reach it.
  */
-function makeBankPage(getHost: () => BankRefreshHost | null): ComponentType<BankPageProps> {
+function makeBankPage(getHost: () => PlacedBankHost | null): ComponentType<BankPageProps> {
   function AndroidBankPage({ interactive }: BankPageProps) {
     const { t } = useTranslation();
     const ref = useRef<HTMLDivElement>(null);
+    const host = getHost();
 
     useEffect(() => {
       getHost()?.setInteractive(interactive).catch(ignore);
@@ -75,20 +153,14 @@ function makeBankPage(getHost: () => BankRefreshHost | null): ComponentType<Bank
       let last = '';
       const place = () => {
         raf = 0;
-        const host = getHost();
-        if (!live || !host) return;
+        const h = getHost();
+        if (!live || !h) return;
         const r = visibleRect(el);
         const key = r ? `${r.x},${r.y},${r.width},${r.height}` : 'hidden';
         if (key === last) return;
         last = key;
-        // Issued back to back, not awaited: the bridge runs them in order, so the page
-        // is placed before it shows, and a later hide is never overtaken.
-        if (r) {
-          host.setBounds(r).catch(ignore);
-          host.setVisible(true).catch(ignore);
-        } else {
-          host.setVisible(false).catch(ignore);
-        }
+        if (r) h.show(r);
+        else h.hide();
       };
       const schedule = () => {
         if (live && !raf) raf = requestAnimationFrame(place);
@@ -107,24 +179,28 @@ function makeBankPage(getHost: () => BankRefreshHost | null): ComponentType<Bank
         window.removeEventListener('scroll', schedule, true);
         window.removeEventListener('resize', schedule);
         ro?.disconnect();
-        getHost()?.setVisible(false).catch(ignore);
+        getHost()?.hide();
       };
     }, []);
 
-    return <div ref={ref} className="h-full w-full" data-testid="android-bank-page" aria-label={t('refresh.bankPage.title')} />;
+    return (
+      <div ref={ref} className="h-full w-full" data-testid="android-bank-page" aria-label={t('refresh.bankPage.title')}>
+        {!host && <p className="p-4 text-sm text-muted-foreground">{t('refresh.bankPage.closed')}</p>}
+      </div>
+    );
   }
   return AndroidBankPage;
 }
 
 /** Tests pass a fake plugin; the app uses the registered native one. */
 export function createAndroidRefreshPlatform(o: { plugin?: BankWebViewPlugin } = {}): RefreshPlatform {
-  let current: BankRefreshHost | null = null;
+  let current: PlacedBankHost | null = null;
   const getHost = () => current;
   return {
     device: ANDROID_DEVICE,
     adapters: ANDROID_ADAPTERS,
     createHost(secrets) {
-      current = createRefreshHost({ adapters: ANDROID_ADAPTERS, secrets, native: true, ...(o.plugin ? { plugin: o.plugin } : {}) });
+      current = new PlacedBankHost(createRefreshHost({ adapters: ANDROID_ADAPTERS, secrets, native: true, ...(o.plugin ? { plugin: o.plugin } : {}) }));
       return current;
     },
     BankPage: makeBankPage(getHost),

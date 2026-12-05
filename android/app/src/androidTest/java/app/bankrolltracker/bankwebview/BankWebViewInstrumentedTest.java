@@ -346,12 +346,13 @@ public class BankWebViewInstrumentedTest {
     }
 
     @Test
-    public void watchOnlyStopsTouchesUntilTakenOver() throws Exception {
+    public void watchOnlyByDefaultStopsTouchesUntilTakenOver() throws Exception {
         open("touch.html");
         waitFor("touch.html");
         onMain(() -> c.setBounds(new int[] {20, 120, 300, 300}));
         SystemClock.sleep(500);
-        onMain(() -> c.setInteractive(false));
+        // Watch-only is the default: no setInteractive(false) needed.
+        assertFalse(c.isInteractive());
         tapCss(20, 120, 300, 300);
         SystemClock.sleep(1500);
         assertTrue("a watch-only tap must not reach the bank page",
@@ -366,12 +367,9 @@ public class BankWebViewInstrumentedTest {
         assertTrue(c.isInteractive());
         tapCss(20, 120, 300, 300);
         waitFor("otp.html");
-        // A closed session starts the next one interactive again.
-        onMain(() -> {
-            c.setInteractive(false);
-            c.close();
-        });
-        assertTrue(c.isInteractive());
+        // A closed session starts the next one watch-only again.
+        onMain(() -> c.close());
+        assertFalse(c.isInteractive());
     }
 
     @Test

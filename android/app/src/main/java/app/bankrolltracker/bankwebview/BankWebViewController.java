@@ -115,8 +115,12 @@ public final class BankWebViewController {
     private String focusedId;
     private int seq;
     private boolean visible;
-    /** False while the Refresh screen shows the bank page watch-only: touches stop at the container. */
-    private boolean interactive = true;
+    /**
+     * False (the default, and again after close) while the Refresh screen shows the bank page
+     * watch-only: touches stop at the container. The Refresh screen sets it true on "Take over"
+     * and while the person types a login.
+     */
+    private boolean interactive = false;
     /** Custom bounds in CSS px of the app WebView, or null for the default. */
     private int[] bounds;
     private boolean closed;
@@ -635,7 +639,7 @@ public final class BankWebViewController {
         visible = false;
         back.setEnabled(false);
         bounds = null;
-        interactive = true;
+        interactive = false;
     }
 
     /** Called when the activity goes away: nothing may run after this. */

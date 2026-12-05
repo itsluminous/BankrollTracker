@@ -101,7 +101,7 @@ export interface BankWebViewPlugin {
   /**
    * Watch-only (false): touches stop at the bank page and it cannot take
    * focus. true lets the person use it. Script fill and click are unaffected.
-   * Reset to true when the session closes.
+   * Watch-only is the default, and again after close().
    */
   setInteractive(o: { interactive: boolean }): Promise<void>;
   viewInfo(): Promise<ViewInfo>;
