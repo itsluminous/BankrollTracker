@@ -13,6 +13,8 @@ import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { CodePrompt, Countdown } from './code-prompt';
 import { stepText } from './step-text';
+import { LoginBlockNotice } from './login-block-notice';
+import type { BlockView } from '@/hooks/use-refresh-controller';
 
 const ROW_BADGE: Record<RowStatus, string> = {
   waiting: 'border-border bg-transparent text-muted-foreground',
@@ -164,7 +166,17 @@ function BankPageArea({ view, BankPage }: { view: RunView; BankPage: ComponentTy
   );
 }
 
-export function RunSummaryView({ view, canRetry, onRetry, storeFailed }: { view: RunView; canRetry: boolean; onRetry: () => void; storeFailed: boolean }) {
+export interface RunSummaryViewProps {
+  view: RunView;
+  canRetry: boolean;
+  onRetry: () => void;
+  storeFailed: boolean;
+  /** Logins the next run skips, and the deliberate way to clear one. */
+  blocks?: BlockView[];
+  onClearBlock?: (bankLoginId: string) => Promise<boolean>;
+}
+
+export function RunSummaryView({ view, canRetry, onRetry, storeFailed, blocks = [], onClearBlock }: RunSummaryViewProps) {
   const { t } = useTranslation();
   const s = view.summary;
   if (!s) return null;
@@ -215,6 +227,9 @@ export function RunSummaryView({ view, canRetry, onRetry, storeFailed }: { view:
           <p className="text-xs text-muted-foreground">{t('refresh.summary.keptNote')}</p>
         </div>
       )}
+      {blocks.map((b) => (
+        <LoginBlockNotice key={b.bankLoginId} block={b} where="summary" onClear={onClearBlock ?? (async () => false)} canClear={!!onClearBlock} />
+      ))}
       {storeFailed && (
         <Alert variant="destructive">
           <AlertDescription>{t('refresh.summary.storeFailed')}</AlertDescription>

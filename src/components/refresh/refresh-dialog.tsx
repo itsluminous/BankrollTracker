@@ -15,6 +15,7 @@ import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { RunPanel, RunSummaryView } from './run-panel';
 import { describeStoredStep } from './step-text';
+import { LoginBlockNotice } from './login-block-notice';
 import { WebRefreshPanel } from './web-refresh-panel';
 
 export interface RefreshDialogProps {
@@ -57,6 +58,9 @@ function OfferChoice({ controller, choice, setChoice }: { controller: RefreshCon
           </ul>
         </AlertDescription>
       </Alert>
+      {controller.blocks.map((b) => (
+        <LoginBlockNotice key={b.bankLoginId} block={b} where="offer" onClear={controller.clearBlock} canClear />
+      ))}
       <RadioGroup value={choice} onValueChange={(v) => setChoice(v as RefreshChoice)} className="gap-3">
         {(['retry', 'full'] as const).map((c) => (
           <Label
@@ -105,6 +109,12 @@ export function RefreshDialog({ open, onOpenChange, controller, platform, clock,
         ? t(view.mode === 'retry_failed' ? 'refresh.titleRetry' : 'refresh.titleFull')
         : t('refresh.title');
   const wide = !!view && !!platform;
+  // "Retry failed only" after a run only when it would run something: a blocked login's steps are skipped again.
+  const stillBlocked = new Set(controller.blocks.filter((b) => !b.cleared).map((b) => b.bankLoginId));
+  const finishedSummary = s.phase === 'finished' ? s.view.summary : null;
+  const retryWouldRun =
+    !!finishedSummary &&
+    finishedSummary.steps.some((st) => finishedSummary.retryableStepIds.includes(st.id) && !stillBlocked.has(st.bankLoginId));
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -171,8 +181,10 @@ export function RefreshDialog({ open, onOpenChange, controller, platform, clock,
           <RunSummaryView
             view={s.view}
             storeFailed={s.storeFailed}
-            canRetry={!!platform && !!s.view.summary && s.view.summary.retryableStepIds.length > 0}
+            canRetry={!!platform && retryWouldRun}
             onRetry={() => void controller.retryFailed()}
+            blocks={controller.blocks}
+            onClearBlock={controller.clearBlock}
           />
         )}
 
