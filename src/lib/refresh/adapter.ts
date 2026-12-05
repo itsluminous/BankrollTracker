@@ -110,4 +110,38 @@ export interface BankAdapter {
   extractAccounts(page: ParsedPage): AccountRead[];
   /** FDs on this page that belong to `account` (the adapter applies the bank's linking rules). */
   extractFds(page: ParsedPage, account: AccountTarget): FdRead[];
+  /**
+   * For a bank whose FD list lacks the maturity date (PNB): the engine lists
+   * the FD rows on the page where `next` said ready for the fds goal, opens
+   * each row's detail page, reads it, and comes back via `next`. When set,
+   * `extractFds` is not used.
+   */
+  fdDetails?: FdDetailReader;
+  /**
+   * The bank's FDs name no account. The engine then gives them to the one
+   * account of the login marked as having FDs, and fails the FD step as
+   * `fd_owner_ambiguous` when more than one is marked, rather than guess.
+   */
+  fdsUnlinked?: boolean;
+}
+
+/** One FD row on a list page. `ref` is a short, value-free key for the row (an index), never page text. */
+export interface FdRow {
+  ref: string;
+  principal: number;
+}
+
+export interface FdDetail {
+  /** ISO YYYY-MM-DD, or '' when unreadable. */
+  maturityDate: string;
+  /** The amount the detail page shows, to confirm the right row was opened. */
+  principal?: number;
+}
+
+export interface FdDetailReader {
+  list(page: ParsedPage, account: AccountTarget): FdRow[];
+  /** The click that opens the row's detail page, or null if the row is not on this page. */
+  open(page: ParsedPage, ref: string): Action | null;
+  /** Reads a page the adapter classified as `fd_detail`. */
+  read(page: ParsedPage): FdDetail;
 }

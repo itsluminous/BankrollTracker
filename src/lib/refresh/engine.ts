@@ -1,4 +1,4 @@
-import type { Action, BankAdapter, Goal, ParsedPage } from './adapter';
+import type { Action, BankAdapter, FdDetailReader, Goal, ParsedPage } from './adapter';
 import { abortError, isAbortError, systemClock, type Clock } from './clock';
 import type { NeedsUserKind, RefreshEvent, RefreshEventListener, RunSummary, StepView, AccountResult } from './events';
 import { isActionable } from './dom';
@@ -475,6 +475,11 @@ export class RefreshEngine {
 
   /** Classify, act once, re-read, until the goal's page is reached. Returns that page. */
   private async drive(ctx: StepCtx, goal: Goal): Promise<ParsedPage> {
+    return (await this.driveRead(ctx, goal)).page;
+  }
+
+  /** As drive, returning the whole read (page, classification and state). */
+  private async driveRead(ctx: StepCtx, goal: Goal): Promise<Read> {
     let recovered = false;
     for (let round = 0; round < this.opts.maxRoundsPerStep; round++) {
       // Let a navigation in flight (the user pressed Enter on the page) finish before judging the page.
@@ -495,7 +500,7 @@ export class RefreshEngine {
           await this.perform(ctx, next, r.state);
           continue;
         case 'ready':
-          return page;
+          return r;
         case 'blocked': {
           if (next.reason === 'security_prompt') fail('security_prompt');
           if (next.reason === 'locked') fail('locked');
@@ -884,7 +889,12 @@ export class RefreshEngine {
   private async doRead(ctx: StepCtx, account: AccountTarget): Promise<void> {
     const kind = ctx.step.kind;
     const goal: Goal = kind === 'fds' ? { kind: 'fds', account } : { kind: 'balance', account };
-    const page = await this.drive(ctx, goal);
+    // FDs that name no account go to the one account marked as having FDs; with two marked, never guess.
+    if (kind === 'fds' && ctx.adapter.fdsUnlinked && ctx.login.accounts.filter((a) => a.hasFds).length > 1) {
+      fail('fd_owner_ambiguous');
+    }
+    const r = await this.driveRead(ctx, goal);
+    const page = r.page;
     const progress = this.progress(ctx.run, account.id);
     if (kind === 'balance') {
       const reads = ctx.adapter.extractAccounts(page);
@@ -892,11 +902,56 @@ export class RefreshEngine {
       if (!match) return fail('account_not_found');
       if (typeof match.balance !== 'number' || !Number.isFinite(match.balance)) fail('layout_changed');
       progress.balance = match.balance;
+    } else if (ctx.adapter.fdDetails) {
+      progress.fds = await this.readFdDetails(ctx, goal, account, r);
     } else {
       // Rebuilt from known keys only, so nothing else an adapter returns (such as page text) reaches the sink.
       progress.fds = ctx.adapter.extractFds(page, account).map(cleanFd);
     }
     progress.stepIds.push(ctx.step.id);
+  }
+
+  /**
+   * One detail page per FD: list the rows on the FD list page, then for each
+   * row come back to that page, check the row is still the same, open it,
+   * require an FD detail page, and read its maturity date. Any surprise is
+   * layout_changed: a half-read FD list is never saved.
+   */
+  private async readFdDetails(ctx: StepCtx, goal: Goal, account: AccountTarget, first: Read): Promise<FdRead[]> {
+    const reader = ctx.adapter.fdDetails as FdDetailReader;
+    const rows = reader.list(first.page, account);
+    if (!Array.isArray(rows) || rows.length > MAX_FD_DETAILS) fail('layout_changed');
+    for (const row of rows) {
+      if (typeof row.ref !== 'string' || !FD_REF.test(row.ref) || !validAmount(row.principal)) fail('layout_changed');
+    }
+    const out: FdRead[] = [];
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const at = i === 0 ? first : await this.driveRead(ctx, goal);
+      // The list must still show this row with the same amount (rows can move between visits).
+      const now = reader.list(at.page, account);
+      const same = Array.isArray(now) ? now.find((x) => x.ref === row.ref) : undefined;
+      if (!same || !sameAmount(same.principal, row.principal)) fail('layout_changed');
+      const open = reader.open(at.page, row.ref);
+      if (!open || open.type !== 'click') return fail('layout_changed');
+      const el = at.page.doc.querySelector(open.selector);
+      if (!el || !isActionable(el)) fail('layout_changed');
+      await this.perform(ctx, open, at.state);
+      let d = await this.read(ctx);
+      if (SAME(d.state, at.state)) {
+        // A detail view loaded by XHR: give it the bounded response time before judging.
+        await this.awaitResponse(ctx, at.state);
+        d = await this.read(ctx);
+      }
+      if (d.c.view === 'security_prompt') fail('security_prompt');
+      if (d.c.notice === 'locked') fail('locked');
+      if (d.c.view === 'login') fail('session_lost');
+      if (d.c.view !== 'fd_detail') fail('layout_changed');
+      const detail = reader.read(d.page);
+      if (detail.principal !== undefined && !sameAmount(detail.principal, row.principal)) fail('layout_changed');
+      out.push(cleanFd({ principal: row.principal, maturityDate: detail.maturityDate }));
+    }
+    return out;
   }
 
   private progress(rs: RunState, accountId: string): AccountProgress {
@@ -1179,6 +1234,19 @@ function safeLabel(label: string): string {
 
 const LAST4 = /^\d{4}$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+/** More FD rows than this on one list page is taken as a page the adapter misread. */
+const MAX_FD_DETAILS = 50;
+/** FD row keys are short and value-free (an index), so they can never carry page text. */
+const FD_REF = /^[A-Za-z0-9_-]{1,16}$/;
+
+function validAmount(n: unknown): n is number {
+  return typeof n === 'number' && Number.isFinite(n) && n >= 0;
+}
+
+/** Amounts in rupees with paise: equal to the paisa. */
+function sameAmount(a: unknown, b: number): boolean {
+  return typeof a === 'number' && Number.isFinite(a) && Math.round(a * 100) === Math.round(b * 100);
+}
 
 function cleanFd(fd: FdRead): FdRead {
   if (typeof fd.principal !== 'number' || !Number.isFinite(fd.principal) || fd.principal < 0) fail('layout_changed');

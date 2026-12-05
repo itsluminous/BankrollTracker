@@ -15,6 +15,8 @@ export type View =
   | 'home'
   | 'accounts'
   | 'fds'
+  /** One FD's own page, for banks that show its maturity date only there (PNB). Not in VIEWS: opt in per adapter. */
+  | 'fd_detail'
   | 'security_prompt'
   | 'unknown';
 
@@ -95,6 +97,8 @@ export const ERROR_CODES = [
   'layout_changed',
   'unexpected_origin',
   'account_not_found',
+  /** The bank's FDs name no account, and more than one account of the login is marked as having FDs. */
+  'fd_owner_ambiguous',
   'login_failed',
   'save_failed',
   'host_error',
