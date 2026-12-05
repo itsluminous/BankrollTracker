@@ -6,12 +6,18 @@
 # --aab also checks the release bundle's dex files for probe classes.
 # The optional debug APK is a positive control: it must contain the probe, so a
 # broken check (wrong package name, empty dex dump) cannot pass silently.
-# CI builds with placeholder Supabase values, so by default any supabase.co URL
-# or JWT-shaped string in the web assets fails the check. The release workflow
-# builds with the real public URL and anon key and passes --allow-real-supabase.
-# In both modes, if NEXT_PUBLIC_SUPABASE_URL is set, its host must appear in the
+# With placeholder Supabase values (CI without the repository secrets, as on a
+# pull request from a fork) any supabase.co URL or JWT-shaped string in the web
+# assets fails the check. Builds with the real public URL and anon key (the
+# release workflow, and CI when the repository secrets are set) pass
+# --allow-real-supabase with NEXT_PUBLIC_SUPABASE_URL and
+# NEXT_PUBLIC_SUPABASE_ANON_KEY set: then every supabase.co URL in the assets
+# must be that URL's host and every JWT-shaped string must be that key, so a
+# hard-coded project or a service_role key still fails. An sb_secret_ key fails
+# in both modes. If NEXT_PUBLIC_SUPABASE_URL is set, its host must appear in the
 # assets, proving the build that was checked used that value (the host is
-# printed only for the CI placeholder, never for the real project).
+# printed only for the CI placeholder, never for the real project; values reach
+# grep through a pipe, never on a command line).
 #
 # Needs ANDROID_HOME with build-tools (dexdump, aapt2) and unzip.
 set -euo pipefail
@@ -113,6 +119,7 @@ unzip -q -o "$release_apk" 'assets/*' -d "$assets_dir" || true
 # A real project URL is https://<20-char ref>.supabase.co (or .supabase.in).
 rel_supabase=$({ grep -r -l -I -E 'https://[a-z0-9]{20}\.supabase\.(co|in)' "$assets_dir" || true; } | wc -l | tr -d ' ')
 rel_jwt=$({ grep -r -l -I -E 'eyJ[A-Za-z0-9_-]+\.eyJ' "$assets_dir" || true; } | wc -l | tr -d ' ')
+rel_sb_secret=$({ grep -r -l -I -E 'sb_secret_[A-Za-z0-9_-]+' "$assets_dir" || true; } | wc -l | tr -d ' ')
 rel_assets=$(find "$assets_dir" -type f | wc -l | tr -d ' ')
 
 echo "classes: $rel_classes, probe classes: $rel_probe, LAUNCHER entries: $rel_launchers"
@@ -126,17 +133,32 @@ echo "asset files: $rel_assets, files with a Supabase project URL: $rel_supabase
 [ "$rel_debuggable" -eq 0 ] || fail "release APK sets debuggable"
 [ "$rel_probe_components" -eq 0 ] || fail "release manifest names probe components"
 [ "$rel_assets" -gt 0 ] || fail "release APK has no assets (web export missing?)"
+[ "$rel_sb_secret" -eq 0 ] || fail "release assets contain an sb_secret_ key"
 if [ "$allow_real_supabase" -eq 0 ]; then
   [ "$rel_supabase" -eq 0 ] || fail "release assets contain a Supabase project URL (real project values?)"
   [ "$rel_jwt" -eq 0 ] || fail "release assets contain a JWT-shaped string"
 else
-  echo "placeholder-only asset checks skipped (--allow-real-supabase)"
+  # Every project URL must be the expected host and every JWT the anon key.
+  if [ -z "${NEXT_PUBLIC_SUPABASE_URL-}" ] || [ -z "${NEXT_PUBLIC_SUPABASE_ANON_KEY-}" ]; then
+    fail "--allow-real-supabase needs NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY set"
+  else
+    real_host=${NEXT_PUBLIC_SUPABASE_URL#*://}
+    real_host=${real_host%%/*}
+    real_host=$(printf '%s' "${real_host%%:*}" | tr '[:upper:]' '[:lower:]')
+    other_urls=$({ grep -r -h -o -I -E 'https://[a-z0-9]{20}\.supabase\.(co|in)' "$assets_dir" || true; } \
+      | sed 's#^https://##' | sort -u | { grep -v -x -F -f <(printf '%s\n' "$real_host") || true; } | wc -l | tr -d ' ')
+    other_jwts=$({ grep -r -h -o -I -E 'eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]*(\.[A-Za-z0-9_-]*)?' "$assets_dir" || true; } \
+      | sort -u | { grep -v -x -F -f <(printf '%s\n' "$NEXT_PUBLIC_SUPABASE_ANON_KEY") || true; } | wc -l | tr -d ' ')
+    echo "Supabase project URLs other than NEXT_PUBLIC_SUPABASE_URL: $other_urls, JWT-shaped strings other than NEXT_PUBLIC_SUPABASE_ANON_KEY: $other_jwts"
+    [ "$other_urls" -eq 0 ] || fail "release assets contain a Supabase project URL other than NEXT_PUBLIC_SUPABASE_URL"
+    [ "$other_jwts" -eq 0 ] || fail "release assets contain a JWT-shaped string other than NEXT_PUBLIC_SUPABASE_ANON_KEY"
+  fi
 fi
 # Positive proof the build used the expected Supabase URL.
 if [ -n "${NEXT_PUBLIC_SUPABASE_URL-}" ]; then
   expected_host=${NEXT_PUBLIC_SUPABASE_URL#*://}
   expected_host=${expected_host%%/*}
-  rel_expected=$({ grep -r -l -I -F "$expected_host" "$assets_dir" || true; } | wc -l | tr -d ' ')
+  rel_expected=$({ grep -r -l -I -F -f <(printf '%s\n' "$expected_host") "$assets_dir" || true; } | wc -l | tr -d ' ')
   if [ "$allow_real_supabase" -eq 0 ]; then
     echo "files with the placeholder host $expected_host: $rel_expected"
   else

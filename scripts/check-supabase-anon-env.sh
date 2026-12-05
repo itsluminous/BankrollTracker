@@ -4,8 +4,8 @@
 # service_role (or sb_secret_) key can never be built into the app.
 #
 # Accepted keys: a JWT whose payload has role "anon" (and, for a
-# <ref>.supabase.co/.in URL, a "ref" claim matching that ref), or a new-style
-# sb_publishable_ key. Everything else is refused.
+# <ref>.supabase.co/.in URL, a "ref" claim equal to that ref), or a new-style
+# sb_publishable_ key. Everything else is refused. Needs jq 1.6 or later.
 #
 # Prints no value: only OK or the reason it refused. Exits 1 on refusal.
 # The key is passed to jq on stdin, never on a command line.
@@ -18,12 +18,17 @@ fail() {
 }
 
 command -v jq >/dev/null 2>&1 || fail "jq is required"
+[ "$(jq -nr '"YQ==" | @base64d' 2>/dev/null)" = a ] || fail "jq 1.6 or later is required (no @base64d)"
 
 url=${NEXT_PUBLIC_SUPABASE_URL-}
 key=${NEXT_PUBLIC_SUPABASE_ANON_KEY-}
 
 [ -n "$url" ] || fail "NEXT_PUBLIC_SUPABASE_URL is not set"
 [ -n "$key" ] || fail "NEXT_PUBLIC_SUPABASE_ANON_KEY is not set"
+[[ $url != *[[:space:]]* ]] \
+  || fail "NEXT_PUBLIC_SUPABASE_URL contains whitespace (a trailing newline?); save it again without it"
+[[ $key != *[[:space:]]* ]] \
+  || fail "NEXT_PUBLIC_SUPABASE_ANON_KEY contains whitespace (a trailing newline?); save it again without it"
 [[ $url =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]] \
   || fail "NEXT_PUBLIC_SUPABASE_URL is not an https URL made of only a host"
 [[ $key =~ ^[A-Za-z0-9._-]+$ ]] \
@@ -32,6 +37,7 @@ key=${NEXT_PUBLIC_SUPABASE_ANON_KEY-}
 host=${url#https://}
 host=${host%/}
 host=${host%%:*}
+host=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
 project_ref=
 if [[ $host =~ ^([a-z0-9]{20})\.supabase\.(co|in)$ ]]; then
   project_ref=${BASH_REMATCH[1]}
@@ -68,8 +74,8 @@ if [ "$role" != "anon" ]; then
   fi
   fail "NEXT_PUBLIC_SUPABASE_ANON_KEY has no \"anon\" role claim; refusing to build it into the app"
 fi
-if [ -n "$project_ref" ] && [ -n "$ref" ] && [ "$ref" != "$project_ref" ]; then
-  fail "NEXT_PUBLIC_SUPABASE_ANON_KEY belongs to a different project than NEXT_PUBLIC_SUPABASE_URL"
+if [ -n "$project_ref" ] && [ "$ref" != "$project_ref" ]; then
+  fail "NEXT_PUBLIC_SUPABASE_ANON_KEY is not a key of the project in NEXT_PUBLIC_SUPABASE_URL (its ref claim is missing or different)"
 fi
 
 echo "supabase values: OK (https URL, anon key)"

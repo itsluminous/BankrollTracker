@@ -21,7 +21,7 @@ permissions:
 
 concurrency:
   group: android-debug-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   android-debug:
@@ -51,6 +51,8 @@ jobs:
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-disabled: true
+      # As in release.yml: no dependency install scripts run in the job that
+      # later holds the secrets and builds the APK that goes on a phone.
       - name: Install dependencies
         run: npm ci --ignore-scripts
       - name: Build the debug APK

@@ -74,7 +74,9 @@ jobs:
               missing=1
             fi
           done
-          exit "$missing"
+          [ "$missing" -eq 0 ] || exit 1
+          # The key must be the public anon key, never service_role.
+          scripts/check-supabase-anon-env.sh
 
       # No dependency install scripts run in the job that later holds the keystore.
       - name: Install dependencies
@@ -113,6 +115,7 @@ jobs:
       - name: Check the release APK has no debug probe
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
         run: >-
           .github/scripts/check-release-gating.sh --allow-real-supabase
           --aab android/app/build/outputs/bundle/release/app-release.aab

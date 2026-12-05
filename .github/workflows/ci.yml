@@ -109,11 +109,13 @@ jobs:
         working-directory: android
         run: ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug assembleRelease
       # With the real values the release APK carries the real URL and anon key
-      # too, so the placeholder-only asset checks are skipped; the probe checks
-      # and the check that the build used NEXT_PUBLIC_SUPABASE_URL still run.
+      # too, so instead of "no project URL or JWT at all" the check requires
+      # every project URL to be NEXT_PUBLIC_SUPABASE_URL and every JWT to be
+      # the anon key; the probe checks run in both modes.
       - name: Check the release APK has no debug probe
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ steps.supabase.outputs.mode == 'real' && secrets.NEXT_PUBLIC_SUPABASE_URL || env.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ steps.supabase.outputs.mode == 'real' && secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY || env.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
           SUPABASE_VALUES: ${{ steps.supabase.outputs.mode }}
         run: |
           args=()

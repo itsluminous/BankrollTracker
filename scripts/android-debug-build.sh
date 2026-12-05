@@ -11,7 +11,8 @@
 #   already set in the environment (CI);
 # - otherwise the supabase_url and supabase_key fields of the automation secret
 #   file (default automation/.secret in this checkout; a git worktree has none,
-#   so pass --secret-file). No other field of that file is read.
+#   so pass --secret-file, which also takes precedence over the environment).
+#   jq parses the file, but only those two fields are extracted from it.
 #
 # The values are never printed, written to a file or put on a command line;
 # they only live in the environment of `npm run build`, `npx cap sync android`
@@ -24,8 +25,8 @@
 set -euo pipefail
 set +x
 
-repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-cd "$repo_root"
+script_path=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")
+repo_root=$(cd "$(dirname "$script_path")/.." && pwd)
 
 secret_file=
 while [ "$#" -gt 0 ]; do
@@ -36,7 +37,7 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     -h|--help)
-      sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
+      awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$script_path"
       exit 0
       ;;
     *)
@@ -45,6 +46,12 @@ while [ "$#" -gt 0 ]; do
       ;;
   esac
 done
+# A relative --secret-file is relative to where the script was started.
+case "$secret_file" in
+  ''|/*) ;;
+  *) secret_file=$PWD/$secret_file ;;
+esac
+cd "$repo_root"
 
 die() {
   echo "android-debug-build: $*" >&2
@@ -81,6 +88,15 @@ supabase_host=${NEXT_PUBLIC_SUPABASE_URL#https://}
 supabase_host=${supabase_host%/}
 supabase_host=${supabase_host%%:*}
 
+# Patterns reach grep through a pipe (-f), so no value is ever on a command line.
+host_pattern() { printf '%s\n' "$supabase_host"; }
+value_patterns() { printf '%s\n%s\n' "$supabase_host" "$NEXT_PUBLIC_SUPABASE_ANON_KEY"; }
+# Files git tracks, or would add because they are not ignored, that hold the
+# URL's host or the key (case-insensitive).
+repo_leaks() {
+  { git grep --untracked -i -l -I -F -f <(value_patterns) || true; } | wc -l | tr -d ' '
+}
+
 # --- 2. Where the values will be written must be git-ignored -----------------
 # File paths, not directories: a directory-only ignore rule cannot match a
 # directory that does not exist yet.
@@ -88,8 +104,10 @@ for path in out/index.html .next/build-manifest.json \
   android/app/src/main/assets/public/index.html \
   android/app/src/main/assets/capacitor.config.json \
   android/app/build/outputs/apk/debug/app-debug.apk; do
-  git check-ignore -q "$path" || die "$path is not git-ignored, so the build could put the Supabase values in a tracked file"
+  git check-ignore -q "$path" || die "$path is tracked or not git-ignored, so the build could put the Supabase values in a file git keeps"
 done
+[ "$(repo_leaks)" -eq 0 ] \
+  || die "a file git tracks or would add already holds the Supabase host or key; remove it before building"
 
 # --- 3. Toolchain -------------------------------------------------------------
 if [ -z "${ANDROID_HOME-}" ] && [ -z "${ANDROID_SDK_ROOT-}" ] && [ ! -f android/local.properties ]; then
@@ -121,20 +139,16 @@ apk=android/app/build/outputs/apk/debug/app-debug.apk
 [ -f "$apk" ] || die "$apk was not produced"
 
 # --- 5. Checks after the build (counts only, never the values) -----------------
-# Patterns go to grep through a pipe (-f), so the host is never on a command line.
-pattern() { printf '%s\n' "$supabase_host"; }
-
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 unzip -q -o "$apk" 'assets/public/*' -d "$work" || die "could not read the web assets in $apk"
-apk_hits=$({ grep -r -l -I -F -f <(pattern) "$work" || true; } | wc -l | tr -d ' ')
+apk_hits=$({ grep -r -l -I -F -f <(host_pattern) "$work" || true; } | wc -l | tr -d ' ')
 echo "APK asset files with the Supabase host: $apk_hits"
 [ "$apk_hits" -gt 0 ] || die "the APK does not contain the Supabase URL; the build did not use it"
 
-# --untracked also searches files git does not track but would add (not ignored).
-repo_hits=$({ git grep --untracked -l -I -F -f <(pattern) || true; } | wc -l | tr -d ' ')
-echo "files git tracks or would add that contain the Supabase host: $repo_hits"
-[ "$repo_hits" -eq 0 ] || die "the Supabase host is in a file git tracks or would add; do not commit it"
+repo_hits=$(repo_leaks)
+echo "files git tracks or would add that contain the Supabase host or key: $repo_hits"
+[ "$repo_hits" -eq 0 ] || die "the Supabase host or key is in a file git tracks or would add; do not commit it"
 
 echo "debug APK: $repo_root/$apk"
 if command -v shasum >/dev/null 2>&1; then
