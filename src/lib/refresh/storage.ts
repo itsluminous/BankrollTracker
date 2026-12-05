@@ -74,11 +74,11 @@ export interface RefreshStore {
   /** The most recently started run for a date, or null. */
   latestRun(recordDate: string): Promise<RefreshRun | null>;
   /**
-   * Every run of a date, newest first, at most `limit`. Optional: without it the engine sees only
-   * the latest run's parent chain of each day, so an earlier full refresh (it has no parent run)
-   * that counted a password submit is visible to other devices only through a later run's marker.
+   * Every run of a date, newest first, at most `limit`. The engine counts a login's earlier
+   * password submits from it (attempts.ts), so a full refresh on no chain from the latest run is
+   * seen by every device (Supabase: listRefreshRuns).
    */
-  listRuns?(recordDate: string, limit: number): Promise<RefreshRun[]>;
+  listRuns(recordDate: string, limit: number): Promise<RefreshRun[]>;
   getLoginPolicy(bankLoginId: string): Promise<LoginPolicy | null>;
   setLoginPolicy(policy: LoginPolicy): Promise<void>;
 }

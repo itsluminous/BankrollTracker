@@ -1,9 +1,10 @@
 /**
  * The PNB block over the production run store (SupabaseRefreshStore on the
  * in-memory Supabase stand-in), with two devices that share the run tables
- * and keep their own login policies. Review round 3: the Supabase store keeps
- * only the status of a new step, so a step stored already skipped must carry
- * its reason through an update. No network: blockNetwork() fails any attempt.
+ * and keep their own login policies. Review round 3: a step stored already
+ * skipped must carry its reason; the Supabase store now keeps error_code and
+ * finished_at on insert (paise-schema-followup). No network: blockNetwork()
+ * fails any attempt.
  */
 import { MAX_REFUSED_SUBMITS, MemoryRefreshStore, RefreshEngine, type RefreshStore, type RunInput } from '@/lib/refresh';
 import { RefreshStoreError } from '../engine';

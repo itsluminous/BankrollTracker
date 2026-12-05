@@ -311,12 +311,8 @@ export class RefreshEngine {
 
     let storeError: unknown = null;
     try {
-      // A store may keep only the status of a new step (the Supabase one does), so the skip
-      // reason is written again as an update; then this device's record of each blocked login.
-      for (const s of steps) {
-        if (s.status !== 'skipped') continue;
-        await this.persist(() => this.store.updateStep(s.id, { status: s.status, errorCode: s.errorCode, finishedAt: s.finishedAt }));
-      }
+      // The stores keep a new step's skip reason and finish time (Supabase: error_code and
+      // finished_at on insert), so only this device's record of each blocked login is written.
       for (const [bankLoginId, a] of attempts) {
         if (a.blocked) await this.writeAttemptsTo(bankLoginId, a);
       }

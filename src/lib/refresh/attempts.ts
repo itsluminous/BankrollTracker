@@ -67,9 +67,8 @@ export const basePolicy = (bankLoginId: string): LoginPolicy => ({
 
 /**
  * Login steps of the runs that matter for counting, newest first: the day's
- * latest run and its parent chain, the chain of `parentRunId`, and (when the
- * store can list a day's runs) every other run of the day, for the record
- * date and each of the HISTORY_DAYS - 1 days before, sorted once across all
+ * latest run and its parent chain, the chain of `parentRunId`, and every
+ * other run of the day (listRuns), for the record date and each of the HISTORY_DAYS - 1 days before, sorted once across all
  * of them. The walk stops at the first accepted step, so each step is placed
  * where it is least able to hide a refusal: an accepted step at its start
  * (the earliest the password can have been accepted), any other step at its
@@ -95,8 +94,8 @@ export async function loginStepHistory(
   const day = async (date: string, parent: string | null) => {
     await follow(await store.latestRun(date));
     if (parent) await follow(await store.getRun(parent));
-    // A store that can list a day's runs: also the runs on no chain from the latest (full refreshes).
-    if (store.listRuns) for (const r of await store.listRuns(date, MAX_HISTORY_RUNS)) await follow(r);
+    // Every other run of the day too: the runs on no chain from the latest (full refreshes).
+    for (const r of await store.listRuns(date, MAX_HISTORY_RUNS)) await follow(r);
   };
   await day(recordDate, parentRunId);
   for (let n = 1; n < HISTORY_DAYS; n++) {

@@ -1,24 +1,17 @@
-import type { LoginPolicy } from '@/lib/refresh';
+import { MAX_LEDGER_STEPS, MAX_REFUSED_SUBMITS, type LoginAttempts, type LoginPolicy } from '@/lib/refresh';
 
 /**
  * A login's record of refused password submits, for banks that lock after a
- * few tries (the PNB attempt-lock work keeps it as LoginPolicy.loginAttempts).
- * Counts and step ids only, never a value. It has no bank_logins column: the
- * policy stores keep it on the device (LocalPolicyStore) and attach it to the
- * policy they return. Same shape and bounds as the engine's LoginAttempts.
+ * few tries: the engine's LoginPolicy.loginAttempts (attempts.ts). Counts and
+ * step ids only, never a value. It has no bank_logins column: the policy
+ * stores keep it on the device (LocalPolicyStore) and attach it to the policy
+ * they return.
  */
-export interface LoginAttemptsRecord {
-  refusedSubmits: number;
-  stepIds: string[];
-  settledStepId: string | null;
-  refusedWith: 'login_rejected' | 'captcha_wrong' | 'locked' | null;
-}
+export type LoginAttemptsRecord = LoginAttempts;
 
-export type PolicyWithAttempts = LoginPolicy & { loginAttempts?: LoginAttemptsRecord };
-
-/** Same bounds as the engine's MAX_REFUSED_SUBMITS and MAX_LEDGER_STEPS. */
-export const ATTEMPTS_MAX_REFUSED = 1000;
-export const ATTEMPTS_MAX_STEPS = 20;
+/** The engine's bounds (storage.ts), so a record the engine writes always fits. */
+export const ATTEMPTS_MAX_REFUSED = MAX_REFUSED_SUBMITS;
+export const ATTEMPTS_MAX_STEPS = MAX_LEDGER_STEPS;
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const KEYS = ['refusedSubmits', 'stepIds', 'settledStepId', 'refusedWith'] as const;
@@ -62,7 +55,7 @@ export function sameAttempts(a: LoginAttemptsRecord, b: LoginAttemptsRecord): bo
  */
 export function splitPolicy(policy: LoginPolicy): { caps: LoginPolicy; attempts: LoginAttemptsRecord | undefined } {
   if (typeof policy !== 'object' || policy === null) return { caps: policy, attempts: undefined };
-  const { loginAttempts, ...caps } = policy as PolicyWithAttempts;
+  const { loginAttempts, ...caps } = policy;
   if (loginAttempts === undefined) return { caps: caps as LoginPolicy, attempts: undefined };
   if (!isAttemptsRecord(loginAttempts)) throw new Error('login policy.loginAttempts is not a valid record');
   return { caps: caps as LoginPolicy, attempts: copyAttempts(loginAttempts) };
@@ -72,5 +65,5 @@ export function splitPolicy(policy: LoginPolicy): { caps: LoginPolicy; attempts:
 export function withAttempts(policy: LoginPolicy | null, bankLoginId: string, attempts: LoginAttemptsRecord | undefined): LoginPolicy | null {
   if (attempts === undefined) return policy;
   const caps = policy ?? { bankLoginId, modeCap: null, raiseBlockedUntil: null, lastSecurityPromptAt: null };
-  return { ...caps, loginAttempts: copyAttempts(attempts) } as LoginPolicy;
+  return { ...caps, loginAttempts: copyAttempts(attempts) };
 }
