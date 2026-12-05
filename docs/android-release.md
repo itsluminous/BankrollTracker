@@ -4,8 +4,11 @@ The release workflow (`.github/workflows/release.yml`) builds a signed APK and A
 It runs on a pushed `v*` tag (from the tagged commit) or from **Actions > Release
 > Run workflow**, which GitHub shows only once `release.yml` is on `master`. Neither
 workflow runs until the change is pushed, and a release fails until the six
-secrets below exist. CI (`ci.yml`) needs no secrets: it builds an unsigned release
-APK with placeholder Supabase values and checks that it contains no debug probe.
+secrets below exist. CI (`ci.yml`) needs no signing secrets: it builds an unsigned
+release APK and checks that it contains no debug probe, with the real Supabase
+values when the repository secrets `NEXT_PUBLIC_SUPABASE_URL` and
+`NEXT_PUBLIC_SUPABASE_ANON_KEY` are set and placeholders otherwise. For the debug
+APK used for testing, see [android-debug.md](android-debug.md).
 
 ## Environment to create
 

@@ -1,0 +1,78 @@
+name: Android debug APK
+
+# Manual only: Actions > Android debug APK > Run workflow. Builds the debug APK
+# with the real Supabase URL and anon key from the repository secrets
+# NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY, so the debug build
+# can sign in, and uploads it as an artifact kept for 7 days.
+#
+# The anon key is public by design: it ships in the web app and the release
+# APK, and row-level security protects the data. scripts/check-supabase-anon-env.sh
+# refuses any other key (service_role, sb_secret_). What makes this artifact
+# sensitive is the debug APK itself: it contains the debug-only HDFC login test
+# screen (android/app/src/debug), and an artifact of a public repository can be
+# downloaded by any signed-in GitHub user. So this workflow never runs on push
+# or pull request, keeps the artifact only 7 days, and builds with no restored
+# caches. Delete the artifact once the APK is installed (docs/android-debug.md).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-debug-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-debug:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Use Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.x'
+          package-manager-cache: false
+      - name: Use JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      # No cache: this APK is installed on a real phone, so it never uses files
+      # a pull request run could have written.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-disabled: true
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Build the debug APK
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$NEXT_PUBLIC_SUPABASE_URL" ] || [ -z "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ]; then
+            echo "::error::Set the repository secrets NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY (docs/android-debug.md); secrets of the android-release environment are not visible here"
+            exit 1
+          fi
+          scripts/android-debug-build.sh
+      - name: Collect the APK
+        run: |
+          set -euo pipefail
+          mkdir -p debug-out
+          cp android/app/build/outputs/apk/debug/app-debug.apk "debug-out/bankrolltracker-debug-${GITHUB_SHA::12}.apk"
+          (cd debug-out && sha256sum ./* > SHA256SUMS && cat SHA256SUMS)
+      - name: Upload the debug APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bankrolltracker-debug-${{ github.sha }}
+          path: debug-out/
+          retention-days: 7
+          if-no-files-found: error
