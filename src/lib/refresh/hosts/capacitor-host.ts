@@ -208,7 +208,6 @@ export class CapacitorRefreshHost implements BankRefreshHost {
       this.blankSince.clear();
       await this.call(() => this.plugin.setScope({ origins: [...adapter.origins] }), signal);
       this.scope = [...adapter.origins];
-      this.blankSince.clear();
       await this.call(() => this.plugin.navigate({ url }), signal);
       return;
     }

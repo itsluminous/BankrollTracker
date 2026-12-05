@@ -99,6 +99,8 @@ public class BankWebViewInstrumentedTest {
 
     @Before
     public void setUp() throws Exception {
+        // Bank sessions need separate WebView profiles; without them no bank opens at all.
+        org.junit.Assume.assumeTrue(androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE));
         scenario = ActivityScenario.launch(MainActivity.class);
         scenario.onActivity(a -> activity = a);
         WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
@@ -448,40 +450,64 @@ public class BankWebViewInstrumentedTest {
         return out[0] == null ? "" : out[0];
     }
 
-    /** Waits until each retired session profile holds no cookie for ORIGIN and no web storage. */
-    @SuppressWarnings("unchecked")
+    /**
+     * Waits until each retired session profile is empty, read from inside it: a throwaway WebView in
+     * that profile loads session-read.html (under the path-scoped cookie's path) and must report no
+     * cookies, no localStorage and no IndexedDB.
+     */
     private void assertProfilesEmptied(String... names) throws Exception {
-        long end = SystemClock.uptimeMillis() + 20_000;
-        String left = null;
-        while (SystemClock.uptimeMillis() < end) {
-            left = null;
-            for (String n : names) {
-                String[] cookie = new String[1];
-                Map<String, Object>[] origins = new Map[1];
-                CountDownLatch got = new CountDownLatch(1);
-                onMain(() -> {
-                    androidx.webkit.Profile p = androidx.webkit.ProfileStore.getInstance().getProfile(n);
-                    cookie[0] = p == null ? null : p.getCookieManager().getCookie(ORIGIN);
-                    if (p == null) got.countDown();
-                    else p.getWebStorage().getOrigins(m -> {
-                        origins[0] = m;
-                        got.countDown();
-                    });
-                });
-                assertTrue(got.await(5, TimeUnit.SECONDS));
-                StringBuilder held = new StringBuilder();
-                if (origins[0] != null) {
-                    for (Object o : origins[0].values()) {
-                        android.webkit.WebStorage.Origin w = (android.webkit.WebStorage.Origin) o;
-                        if (w.getUsage() > 0) held.append(w.getOrigin()).append(" usage=").append(w.getUsage()).append(' ');
+        WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(
+                InstrumentationRegistry.getInstrumentation().getContext()))
+            .build();
+        for (String n : names) {
+            WebView[] v = new WebView[1];
+            onMain(() -> {
+                v[0] = new WebView(activity);
+                androidx.webkit.WebViewCompat.setProfile(v[0], n);
+                v[0].getSettings().setJavaScriptEnabled(true);
+                v[0].getSettings().setDomStorageEnabled(true);
+                v[0].setWebViewClient(new android.webkit.WebViewClient() {
+                    @Override
+                    public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, android.webkit.WebResourceRequest req) {
+                        return loader.shouldInterceptRequest(req.getUrl());
                     }
+                });
+            });
+            try {
+                long end = SystemClock.uptimeMillis() + 20_000;
+                String text = null;
+                while (SystemClock.uptimeMillis() < end) {
+                    onMain(() -> v[0].loadUrl(BASE + "session-read.html?t=" + SystemClock.uptimeMillis()));
+                    text = readWhenReady(v[0]);
+                    if (text != null && text.contains("cookies=[]") && text.contains("localStorage=[]") && text.contains("indexedDB=[]")) break;
+                    SystemClock.sleep(250);
                 }
-                if (cookie[0] != null || held.length() > 0) left = n + " cookies=" + cookie[0] + " storage=[" + held.toString().trim() + "]";
+                assertNotNull(text);
+                assertTrue("retired session " + n + " still holds data: " + text,
+                    text.contains("cookies=[]") && text.contains("localStorage=[]") && text.contains("indexedDB=[]"));
+            } finally {
+                onMain(() -> v[0].destroy());
             }
-            if (left == null) return;
-            SystemClock.sleep(250);
         }
-        throw new AssertionError("a retired session still holds data: " + left);
+    }
+
+    /** The page text once session-read.html has appended #ready, or null after 10 s. */
+    private String readWhenReady(WebView view) throws Exception {
+        long end = SystemClock.uptimeMillis() + 10_000;
+        while (SystemClock.uptimeMillis() < end) {
+            String[] out = new String[1];
+            CountDownLatch l = new CountDownLatch(1);
+            onMain(() -> view.evaluateJavascript(
+                "document.getElementById('ready') ? document.body.innerText : ''", r -> {
+                    out[0] = r;
+                    l.countDown();
+                }));
+            assertTrue(l.await(5, TimeUnit.SECONDS));
+            if (out[0] != null && out[0].length() > 2) return out[0];
+            SystemClock.sleep(200);
+        }
+        return null;
     }
 
     /**

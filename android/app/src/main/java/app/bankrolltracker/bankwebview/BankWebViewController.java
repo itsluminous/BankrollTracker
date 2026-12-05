@@ -750,11 +750,12 @@ public final class BankWebViewController {
     private Win newWindow(String forcedId) {
         String profile = sessions == null ? null : sessions.current();
         if (profile == null) return null;
-        ensureContainer();
-        String id = forcedId != null ? forcedId : "win-" + (++seq);
+        String id = forcedId != null ? forcedId : "win-" + (seq + 1);
         WindowState state = new WindowState(id);
         WebView view = createWebView(state, profile);
         if (view == null) return null;
+        if (forcedId == null) seq++;
+        ensureContainer();
         Win w = new Win(state, view);
         wins.add(w);
         container.addView(view, new FrameLayout.LayoutParams(
@@ -838,8 +839,8 @@ public final class BankWebViewController {
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return;
             Profile p = ProfileStore.getInstance().getProfile(name);
             if (p == null) return;
-            p.getCookieManager().removeAllCookies(null);
-            p.getCookieManager().flush();
+            CookieManager jar = p.getCookieManager();
+            jar.removeAllCookies(removed -> jar.flush());
             p.getWebStorage().deleteAllData();
         }
 
@@ -858,8 +859,8 @@ public final class BankWebViewController {
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
     /** A bank WebView in the given session profile, or null (and nothing kept) when WebView refuses the profile. */
+    @SuppressLint("SetJavaScriptEnabled")
     private WebView createWebView(WindowState state, String profile) {
         if (!debuggingLocked) {
             WebView.setWebContentsDebuggingEnabled(false);

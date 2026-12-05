@@ -74,10 +74,10 @@ export interface BankViewBounds {
 export interface BankWebViewPlugin {
   /**
    * Opens a new login session limited to the adapter's exact https origins.
-   * Every call destroys the previous session's windows and clears its cookies
-   * and web storage. Each session has its own WebView profile, created new,
-   * and the call resolves only once it is ready, so the first navigation sees
-   * nothing of an earlier login. The app's own WebView is never touched.
+   * Every call destroys the previous session's windows and requests the clear
+   * of its cookies and web storage. Each session has its own WebView profile,
+   * created new, and the call resolves only once it is ready, so the first
+   * navigation sees nothing of an earlier login. The app's own WebView is never touched.
    * Rejects ISOLATION_UNAVAILABLE, with no bank open, when the phone's
    * WebView cannot keep sessions apart.
    */

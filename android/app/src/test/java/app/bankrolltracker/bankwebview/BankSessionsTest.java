@@ -21,7 +21,7 @@ import java.util.Set;
 public class BankSessionsTest {
 
     /** An in-memory ProfileStore. A profile in `inUse` cannot be deleted, as with a live WebView. */
-    private static final class FakeStore implements BankSessions.Store {
+    private static class FakeStore implements BankSessions.Store {
         final Set<String> profiles = new LinkedHashSet<>(Collections.singletonList("Default"));
         final Set<String> inUse = new HashSet<>();
         final Set<String> cleared = new HashSet<>();
@@ -61,15 +61,15 @@ public class BankSessionsTest {
     }
 
     @Test
-    public void eachLoginGetsAProfileThatDidNotExistAndTheLastOneIsDeletedFirst() {
+    public void eachLoginGetsAProfileThatDidNotExistAndTheLastOneIsClearedFirst() {
         FakeStore store = new FakeStore();
         BankSessions s = sessions(store, "a", "b");
         assertEquals("bank-session-a", s.begin());
         assertEquals("bank-session-b", s.begin());
-        assertEquals(Arrays.asList("create bank-session-a", "clear bank-session-a", "delete bank-session-a", "create bank-session-b"), store.log);
-        assertEquals(Arrays.asList("Default", "bank-session-b"), store.names());
+        // A profile loaded in this process is cleared, never deleted (WebView refuses).
+        assertEquals(Arrays.asList("create bank-session-a", "clear bank-session-a", "create bank-session-b"), store.log);
         assertEquals("bank-session-b", s.current());
-        assertTrue(s.pending().isEmpty());
+        assertEquals(Collections.singletonList("bank-session-a"), s.pending());
     }
 
     @Test
@@ -115,20 +115,35 @@ public class BankSessionsTest {
     }
 
     @Test
-    public void aProfileStillHeldByAWebViewStaysPendingUntilASweepCanDeleteIt() {
+    public void aLeftoverStillHeldStaysPendingUntilASweepCanDeleteIt() {
         FakeStore store = new FakeStore();
-        BankSessions s = sessions(store, "a", "b");
+        // Plugin re-created in the same process: the earlier instance's profile is still loaded.
+        store.profiles.add("bank-session-old");
+        store.inUse.add("bank-session-old");
+        BankSessions s = sessions(store, "a");
         s.begin();
-        store.inUse.add("bank-session-a");
-        s.begin();
-        assertEquals(Collections.singletonList("bank-session-a"), s.pending());
-        assertTrue(store.profiles.contains("bank-session-a"));
-        // The new session never shares the held profile.
-        assertNotEquals("bank-session-a", s.current());
+        assertEquals(Collections.singletonList("bank-session-old"), s.pending());
         assertFalse(s.sweep());
         store.inUse.clear();
         assertTrue(s.sweep());
-        assertFalse(store.profiles.contains("bank-session-a"));
+        assertFalse(store.profiles.contains("bank-session-old"));
+    }
+
+    @Test
+    public void aLeftoverWhoseDeleteThrowsNeverStopsANewSession() {
+        FakeStore store = new FakeStore() {
+            @Override
+            public boolean delete(String name) {
+                if (name.equals("bank-session-bad")) throw new RuntimeException("provider error");
+                return super.delete(name);
+            }
+        };
+        store.profiles.addAll(Arrays.asList("bank-session-bad", "bank-session-ok"));
+        BankSessions s = sessions(store, "a", "b");
+        assertEquals("bank-session-a", s.begin());
+        assertEquals("bank-session-b", s.begin());
+        assertFalse(store.profiles.contains("bank-session-ok"));
+        assertTrue(s.pending().contains("bank-session-bad"));
     }
 
     @Test
@@ -138,17 +153,13 @@ public class BankSessionsTest {
         s.begin();
         // As on a device: WebView keeps the loaded profile until the process ends.
         store.inUse.add("bank-session-a");
-        assertFalse(s.end());
+        assertTrue(s.end());
         assertTrue(store.cleared.contains("bank-session-a"));
         assertNull(s.current());
         assertEquals(Collections.singletonList("bank-session-a"), s.pending());
-        // Ending again clears nothing more and is harmless.
+        // Ending again clears nothing more, and a profile this process loaded is never deleted here.
         store.log.clear();
-        assertFalse(s.end());
-        assertFalse(store.log.contains("clear bank-session-a"));
-        // Where deletion is allowed, the profile goes.
-        store.inUse.clear();
         assertTrue(s.end());
-        assertEquals(Collections.singletonList("Default"), store.names());
+        assertEquals(Collections.<String>emptyList(), store.log);
     }
 }

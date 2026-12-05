@@ -19,9 +19,11 @@ import java.util.function.Supplier;
  * name no profile has. A retired profile has its cookies and web storage
  * cleared at once. WebView cannot delete a profile it loaded in this process
  * ("Cannot delete in-use profile", even after every WebView using it was
- * destroyed), so retired profiles stay pending and are deleted by the first
- * {@link #begin()} of a later run, together with any other session profile
- * left on disk. Only names with {@link #PREFIX} are ever cleared or deleted.
+ * destroyed), so this instance never tries to delete a profile it created;
+ * retired profiles stay pending and are deleted by the first {@link #begin()}
+ * of a later run, which deletes every session profile it finds left on disk.
+ * A leftover that cannot be deleted stays pending and never stops a new
+ * session. Only names with {@link #PREFIX} are ever cleared or deleted.
  *
  * Pure Java (no android.*), so it runs in JVM unit tests. Main thread only.
  */
@@ -45,6 +47,8 @@ final class BankSessions {
     private final Store store;
     private final Supplier<String> ids;
     private final Set<String> retired = new LinkedHashSet<>();
+    /** Profiles this instance created: loaded in this process, so WebView will not delete them. */
+    private final Set<String> loaded = new HashSet<>();
     private String current;
     private boolean sweptEarlierRuns;
 
@@ -85,6 +89,7 @@ final class BankSessions {
         do {
             name = PREFIX + ids.get();
         } while (taken.contains(name));
+        loaded.add(name);
         store.create(name);
         current = name;
         return name;
@@ -101,11 +106,23 @@ final class BankSessions {
         return sweep();
     }
 
-    /** Deletes every retired profile no WebView uses any more. True when none is left pending. */
+    /**
+     * Deletes every retired profile this process did not load, as far as WebView allows. True when
+     * nothing deletable is left pending (profiles this instance created wait for a later run).
+     */
     boolean sweep() {
+        boolean done = true;
         for (String n : new ArrayList<>(retired)) {
-            if (store.delete(n)) retired.remove(n);
+            if (loaded.contains(n)) continue;
+            boolean deleted;
+            try {
+                deleted = store.delete(n);
+            } catch (RuntimeException e) {
+                deleted = false;
+            }
+            if (deleted) retired.remove(n);
+            else done = false;
         }
-        return retired.isEmpty();
+        return done;
     }
 }
