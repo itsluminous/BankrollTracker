@@ -134,13 +134,14 @@ describe('PNB new tab that never loads', () => {
     const start = r.clock.now();
     const summary = await r.run();
     expect(stepCodes(summary)[0]).toBe('login=failed(unexpected_origin)');
-    // Default newTabBlankMs is 45 s, the engine's own about:blank tolerance; without it the waits add up to 60 s.
-    expect(r.clock.now() - start).toBeLessThan(50_000);
+    // Default newTabBlankMs is 60 s, the engine's own about:blank tolerance (four settle waits).
+    // After it, later idle waits on that tab return at once instead of each running 15 s again.
+    expect(r.clock.now() - start).toBeLessThanOrEqual(61_000);
   });
 
-  it('a slow but legitimate tab (blank for 30 s) still logs in', async () => {
+  it('a slow but legitimate tab (blank for 50 s) still logs in', async () => {
     const r = pnbOverPlugin({
-      scenario: { newTabDelayMs: 30_000 },
+      scenario: { newTabDelayMs: 50_000 },
       answers: [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }],
       nativeIdle: true,
     });

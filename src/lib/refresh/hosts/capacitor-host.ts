@@ -138,9 +138,10 @@ export class CapacitorRefreshHost implements BankRefreshHost {
     this.clock = o.clock ?? systemClock;
     this.urlPollMs = o.urlPollMs ?? 250;
     // Both match the engine's defaults: one settleMs (15 s) to read again, and
-    // the engine's own about:blank tolerance of three settle waits (45 s).
+    // the engine's own about:blank tolerance: the idle wait after focusing a
+    // new tab plus three in read(), four settle waits (60 s).
     this.snapshotSettleMs = o.snapshotSettleMs ?? 15_000;
-    this.newTabBlankMs = o.newTabBlankMs ?? 45_000;
+    this.newTabBlankMs = o.newTabBlankMs ?? 60_000;
   }
 
   private async call<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
