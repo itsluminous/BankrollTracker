@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { format, isValid, parseISO } from "date-fns";
-import { Home, LineChart, Power, Wallet } from "lucide-react";
+import { Home, LineChart, Power, Settings, Wallet } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -184,6 +184,11 @@ export default function BankrollTrackerClient() {
               {!isMobile && <span>{t('bankroll.dashboard')}</span>}
             </Button>
           )}
+          <Button asChild variant="outline" size="icon" aria-label={t('settings.title')} title={t('settings.title')}>
+            <Link href="/settings">
+              <Settings className="h-4 w-4" />
+            </Link>
+          </Button>
           <Button variant="outline" onClick={handleLogout}>
             <Power className={`h-4 w-4 ${isMobile ? '' : 'mr-2'}`} />
             {!isMobile && <span>{t('bankroll.logout')}</span>}

@@ -8,6 +8,7 @@ import { I18nextProvider } from 'react-i18next';
 import i18n from '@/lib/i18n';
 import Footer from '@/components/footer';
 import { registerSW } from '@/lib/pwa';
+import { AppProviders } from '@/components/app-providers';
 
 const inter = Inter({ subsets: ['latin'] });
 
@@ -33,9 +34,11 @@ export default function RootLayout({
           <link rel="apple-touch-icon" href="/icon-192x192.svg" />
         </head>
         <body className={`${inter.className} antialiased flex flex-col min-h-screen`}>
-          <div className="flex-grow">
-            {children}
-          </div>
+          <AppProviders>
+            <div className="flex-grow">
+              {children}
+            </div>
+          </AppProviders>
           <Footer />
           <Toaster />
         </body>
