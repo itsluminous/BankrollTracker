@@ -44,7 +44,7 @@ const SAVES = (runId: string) => [
 ];
 
 describe('HDFC end to end: user_types (the default)', () => {
-  it('desktop: kupraki does the whole sign-in; the app fills and clicks nothing until the dashboard, then reads and logs out', async () => {
+  it('desktop: the person does the whole sign-in; the app fills and clicks nothing until the dashboard, then reads and logs out', async () => {
     const r = hdfcRig('user_types');
     const summary = await r.run();
     expect(stepCodes(summary)).toEqual(ALL_DONE);
@@ -67,14 +67,14 @@ describe('HDFC end to end: user_types (the default)', () => {
     expect(r.host.clicks()).toEqual([SEL.doItLater, SEL.accounts, SEL.mobileMenu, SEL.fdRd, SEL.fixedDeposit, SEL.accounts, ...LOGOUT]);
   });
 
-  it('a "Proceed Here" on the dashboard is left to kupraki in user_types', async () => {
+  it('a "Proceed Here" on the dashboard is left to the person in user_types', async () => {
     const r = hdfcRig('user_types', { scenario: { landing: 'proceed-dialog' } });
     const summary = await r.run();
     expect(stepCodes(summary)).toEqual(ALL_DONE);
     expect(r.host.clicks()).not.toContain(SEL.proceedHere);
   });
 
-  it('kupraki never finishes the sign-in: login_timeout after the 5-minute window; nothing filled, clicked or read', async () => {
+  it('the person never finishes the sign-in: login_timeout after the 5-minute window; nothing filled, clicked or read', async () => {
     const r = hdfcRig('user_types', { person: false });
     const t0 = r.clock.now();
     const summary = await r.run();
@@ -95,7 +95,7 @@ describe('HDFC end to end: user_types (the default)', () => {
 describe('HDFC end to end: autofill', () => {
   const autofillAnswers: Answer[] = [{ value: SENTINEL.otp }];
 
-  it('the app fills Customer ID and password, kupraki taps Login, the app taps Proceed Here, SMS and Get OTP, fills the OTP, kupraki taps Submit', async () => {
+  it('the app fills Customer ID and password, the person taps Login, the app taps Proceed Here, SMS and Get OTP, fills the OTP, the person taps Submit', async () => {
     const r = hdfcRig('autofill', { answers: autofillAnswers });
     const summary = await r.run();
     expect(stepCodes(summary)).toEqual(ALL_DONE);
@@ -152,7 +152,7 @@ describe('HDFC end to end: autofill', () => {
     expect(fills(r.host).filter((s) => s === SEL.otp)).toHaveLength(1);
   });
 
-  it('kupraki never taps Login: login_timeout, and only the two credential fields were filled', async () => {
+  it('the person never taps Login: login_timeout, and only the two credential fields were filled', async () => {
     const r = hdfcRig('autofill', { person: false });
     const summary = await r.run();
     expect(summary.steps[0]).toMatchObject({ status: 'failed', errorCode: 'login_timeout' });
@@ -308,5 +308,45 @@ describe('HDFC end to end: reads', () => {
     const all = JSON.stringify([r.events, r.store.dump(), r.sink.saves, r.host.log, summary]);
     for (const v of Object.values(SENTINEL)) expect(all).not.toContain(v);
     expect(JSON.stringify([r.events, r.store.dump()])).not.toMatch(/<html|<form|Matures on|1,23,456|\*\*\d{4}/i);
+  });
+});
+
+describe('HDFC end to end: review round 1 (code-review.md)', () => {
+  it('R-SPA: a single-page app; the SMS radio click shows no change, popups replace each other in place: both still work', async () => {
+    const r = hdfcRig('autofill', { answers: [{ value: SENTINEL.otp }], scenario: { spa: true, landing: 'two-popups' } });
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual(ALL_DONE);
+    expect(r.host.clicks().filter((s) => s === SEL.sms)).toHaveLength(1);
+    expect(r.host.clicks().filter((s) => s === SEL.doItLater)).toHaveLength(2);
+  });
+
+  it('R-SESSION: a session already open at login is session_open; nothing is read, filled or clicked', async () => {
+    for (const mode of ['user_types', 'autofill'] as LoginMode[]) {
+      const r = hdfcRig(mode, { scenario: { sessionOpen: true } });
+      const summary = await r.run();
+      expect(summary.steps[0]).toMatchObject({ status: 'failed', errorCode: 'session_open' });
+      expect(r.host.log.some((a) => a.op === 'snapshot')).toBe(false);
+      expect(fills(r.host)).toEqual([]);
+      expect(r.host.clicks()).toEqual([]);
+      expect(r.sink.saves).toEqual([]);
+    }
+  });
+
+  it('R-TWO: two HDFC logins in one run: each logs in, reads and logs out on its own', async () => {
+    const a = hdfcLogin('hdfc-1');
+    const b = hdfcLogin('hdfc-2');
+    const r = adapterRig({ adapter: hdfcAdapter, host: (c) => hdfcHost(c, {}, ['hdfc-1', 'hdfc-2']), logins: [a, b] });
+    hdfcPerson(r.clock, r.host, { typesCredentials: true, tapsSignIn: true, typesOtp: true });
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual([...ALL_DONE, ...ALL_DONE]);
+    expect(r.host.clicks().filter((s) => s === SEL.logoutConfirm)).toHaveLength(2);
+  });
+
+  it('R-FDTIME: an FD list that never loads fails within the 5-minute window', async () => {
+    const r = hdfcRig('user_types', { scenario: { fdLoadMs: null } });
+    const summary = await r.run();
+    const fd = summary.steps.find((s) => s.kind === 'fds')!;
+    expect(fd.errorCode).toBe('layout_changed');
+    expect(fd.finishedAt! - fd.startedAt!).toBeLessThan(5 * 60 * 1000);
   });
 });

@@ -1,6 +1,6 @@
 {
   "bank": "HDFC",
-  "_synthetic": "Every page here is SYNTHETIC: built from the names and selectors in automation/recordings/HDFC.py and the URLs kupraki gave, with the rest invented (ids, data-role attributes, mobile layout, dialogs, the reset-password modal markup, the update-password page, messages). Passing on these pages does not show the adapter works on the real HDFC site. No real names, account numbers or balances; OAuth parameters are PLACEHOLDER.",
+  "_synthetic": "Every page here is SYNTHETIC: built from the names and selectors in automation/recordings/HDFC.py and the URLs the owner gave, with the rest invented (ids, data-role attributes, mobile layout, dialogs, the reset-password modal markup, the update-password page, messages). Passing on these pages does not show the adapter works on the real HDFC site. No real names, account numbers or balances; OAuth parameters are PLACEHOLDER.",
   "fixtures": [
     {
       "file": "desktop/login.html",

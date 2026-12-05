@@ -52,6 +52,13 @@ export interface HdfcScenario {
   fdNewTab?: boolean;
   /** What the vault returns as the password. */
   password?: string;
+  /**
+   * Single-page app: the SMS radio click changes nothing the snapshot shows (a live property),
+   * and Do It Later popups replace each other in place (same URL and load).
+   */
+  spa?: boolean;
+  /** /retail-app/ lands on a logged-in dashboard: a session is still open. */
+  sessionOpen?: boolean;
 }
 
 export function hdfcHost(clock: FakeClock, sc: HdfcScenario = {}, loginIds: string[] = ['hdfc-1']): FakeHost {
@@ -108,12 +115,21 @@ export function hdfcHost(clock: FakeClock, sc: HdfcScenario = {}, loginIds: stri
     });
   }
   on(urlOf('proceed-here'), SEL.proceedHere, { decide: () => afterProceed() });
-  on(urlOf('otp-method'), SEL.sms, { goto: urlOf('otp-method-sms') });
+  if (!sc.spa) on(urlOf('otp-method'), SEL.sms, { goto: urlOf('otp-method-sms') });
   for (const u of [urlOf('otp-method'), urlOf('otp-method-sms')]) on(u, SEL.getOtp, { goto: urlOf('otp') });
   for (const u of [urlOf('otp'), urlOf('otp-wrong', 'desktop')]) {
     on(u, SEL.otpSubmit, { decide: (f) => (f.get(SEL.otp) === SENTINEL.otp ? toLanding() : { goto: urlOf('otp-wrong', 'desktop') }) });
   }
-  on(urlOf('dashboard-do-it-later'), SEL.doItLater, { goto: sc.landing === 'two-popups' ? urlOf('dashboard-do-it-later-2', 'desktop') : dashboard });
+  let popups = 0;
+  on(urlOf('dashboard-do-it-later'), SEL.doItLater, sc.spa
+    ? { decide: () => ({ morph: sc.landing === 'two-popups' && ++popups === 1 ? urlOf('dashboard-do-it-later-2', 'desktop') : dashboard }) }
+    : { goto: sc.landing === 'two-popups' ? urlOf('dashboard-do-it-later-2', 'desktop') : dashboard });
+  if (sc.spa) {
+    // After an in-place change the window still has the first URL; its clicks are those of the page it shows.
+    for (const sel of [SEL.accounts, SEL.fdRd, SEL.logout]) {
+      on(urlOf('dashboard-do-it-later'), sel, { goto: sel === SEL.accounts ? accountsUrl : sel === SEL.fdRd ? urlOf('dashboard-fd-menu') : urlOf('logout-confirm') });
+    }
+  }
   on(urlOf('dashboard-do-it-later-2', 'desktop'), SEL.doItLater, { goto: dashboard });
   on(urlOf('dashboard-proceed-here'), SEL.proceedHere, { goto: dashboard });
 
@@ -153,7 +169,7 @@ export function hdfcHost(clock: FakeClock, sc: HdfcScenario = {}, loginIds: stri
     pages,
     clicks,
     // /retail-app/ sends the browser to the Keycloak sign-in page.
-    redirects: { [`${HDFC}/retail-app/`]: urlOf('login') },
+    redirects: { [`${HDFC}/retail-app/`]: sc.sessionOpen ? dashboard : urlOf('login') },
     secrets: fixedSecrets(secrets),
     clock,
   });
@@ -176,7 +192,7 @@ export function hdfcLogin(id = 'hdfc-1', overrides: Partial<LoginTarget> = {}): 
 }
 
 /**
- * kupraki at the bank page: every `everyMs`, does the next thing on the focused
+ * The person at the bank page: every `everyMs`, does the next thing on the focused
  * sign-in page. user_types: types the credentials and taps Login, Proceed Here,
  * the SMS option and Get OTP, types the OTP and taps Submit. autofill: the app
  * filled the credentials (and the OTP); the person only taps Login and Submit.

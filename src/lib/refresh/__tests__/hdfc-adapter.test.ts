@@ -1,6 +1,6 @@
 /**
  * HDFC adapter on its SYNTHETIC saved pages (__fixtures__/hdfc). These pages
- * are built from automation/recordings/HDFC.py and the URLs kupraki gave;
+ * are built from automation/recordings/HDFC.py and the URLs the owner gave;
  * passing here does not show the adapter works on the real HDFC site (see the
  * task's DECISIONS.md).
  */
@@ -89,7 +89,8 @@ describe('HDFC parsing', () => {
     expect(parseAmount('Rs. 2,500.50')).toBe(2500.5);
     expect(parseAmount('50,000.00')).toBe(50000);
     expect(parseAmount('-\u20b9 75.25')).toBe(-75.25);
-    for (const bad of ['', 'n/a', '1,000.505', '--5', '- \u20b9 -5', '12 000', '\u20b9']) expect(parseAmount(bad)).toBeNaN();
+    expect(parseAmount('123,456.78')).toBe(123456.78);
+    for (const bad of ['', 'n/a', '1,000.505', '--5', '- \u20b9 -5', '12 000', '\u20b9', '1,23,4567', '12,34', '1,2345']) expect(parseAmount(bad)).toBeNaN();
   });
 
   it('reads HDFC.py dates and refuses anything else', () => {
@@ -323,5 +324,101 @@ describe('HDFC never acts on the login form, the toggle or a security prompt', (
       if (c.view !== 'login' && c.view !== 'otp') continue;
       expect(hdfcAdapter.next(login('user_types'), page, c).type).not.toBe('click');
     }
+  });
+});
+
+describe('HDFC review round 1 (code-review.md)', () => {
+  const page = (file: string, html: string) => {
+    const p = parsePage(fx(file).url, html);
+    return { page: p, c: hdfcAdapter.classify(p) };
+  };
+  const dash = (extra: string) => page('desktop/dashboard.html', fx('desktop/dashboard.html').html.replace('</body>', `${extra}</body>`));
+  const blocks = (p: ReturnType<typeof dash>) => hdfcAdapter.blockers.some((b) => p.page.doc.querySelector(b));
+
+  it('R-BLOCK: any showing dialog without one of the app\'s own buttons blocks every action, whatever its markup', () => {
+    expect(blocks(dash('<div role="dialog"><h2>Please reset your password!</h2><button>Close</button><button>Reset Password</button></div>'))).toBe(true);
+    expect(blocks(dash('<div class="bb-modal"><p>Anything</p><button>OK</button></div>'))).toBe(true);
+    expect(blocks(dash('<div class="modal show"><p>Anything</p></div>'))).toBe(true);
+    for (const f of ['desktop/dashboard-do-it-later.html', 'desktop/dashboard-proceed-here.html', 'desktop/logout-confirm.html', 'desktop/dashboard.html']) {
+      expect(blocks(parsed(f))).toBe(false);
+    }
+  });
+
+  it('R-TEXT: a dialog that mentions a password is a security prompt, even with a Do It Later button', () => {
+    for (const body of [
+      '<h2>Password expiry</h2><p>Your password will expire in 3 days.</p><button>Change Password</button>',
+      '<p>Change Password</p>',
+      '<p>Your password has expired.</p>',
+    ]) {
+      const p = dash(`<div role="dialog">${body}<button data-role="do-it-later">Do It Later</button></div>`);
+      expect(p.c.view).toBe('security_prompt');
+      expect(hdfcAdapter.next(BALANCE, p.page, p.c)).toEqual({ type: 'blocked', reason: 'security_prompt' });
+    }
+    expect(page('desktop/login.html', fx('desktop/login.html').html.replace('<h1>Login to NetBanking</h1>', '<h1>Update your password</h1>')).c.view).toBe('security_prompt');
+  });
+
+  it('R-FALSE: an anti-fraud banner or a "never share your password" tip is not a prompt or a refusal', () => {
+    expect(dash('<h2>Security alert: beware of suspicious calls</h2>').c.view).toBe('home');
+    const tip = page('desktop/login.html', fx('desktop/login.html').html.replace('<h1>', '<p role="alert">Never share your password or OTP with anyone.</p><h1>'));
+    expect(tip.c).toEqual({ view: 'login', layout: 'desktop' });
+    const otpTip = page('desktop/otp.html', fx('desktop/otp.html').html.replace('<h1>', '<p role="alert">Never share your OTP.</p><h1>'));
+    expect(otpTip.c.notice).toBeUndefined();
+  });
+
+  it('R-FDAMT: an FD card with a second amount is unreadable, never the maturity amount', () => {
+    const html = fx('desktop/fds.html').html.replace('<p>Interest 7.10% p.a.</p>', '<p>Maturity amount &#8377;53,550.00</p>');
+    const p = page('desktop/fds.html', html);
+    expect(hdfcAdapter.next(FDS, p.page, p.c)).toEqual({ type: 'blocked', reason: 'unknown_page' });
+    expect(hdfcAdapter.extractFds(p.page, account).some((f) => !Number.isFinite(f.principal))).toBe(true);
+  });
+
+  it('R-LOAD: a progress bar inside a card is not loading; a spinner on Accounts or an app shell waits, bounded', () => {
+    const card = page('desktop/fds.html', fx('desktop/fds.html').html.replace('<p>Interest 7.10% p.a.</p>', '<div role="progressbar">tenure</div>'));
+    expect(hdfcAdapter.next(FDS, card.page, card.c)).toEqual({ type: 'ready' });
+    const acc = page('desktop/accounts-no-tiles.html', fx('desktop/accounts-no-tiles.html').html.replace('<p>Your accounts are shown here.</p>', '<div class="bb-loading-indicator">Loading</div>'));
+    expect(hdfcAdapter.next(BALANCE, acc.page, acc.c)).toMatchObject({ type: 'waitFor', timeoutMs: 10_000 });
+    const shell = parsePage(`${O}/retail-app/dashboard`, '<html><body><div role="progressbar">Loading</div></body></html>');
+    const sc = hdfcAdapter.classify(shell);
+    expect(sc.view).toBe('unknown');
+    expect(hdfcAdapter.next(login('user_types'), shell, sc)).toMatchObject({ type: 'waitFor' });
+    const blank = parsePage(`${O}/retail-app/dashboard`, '<html><body><p>Hello</p></body></html>');
+    expect(hdfcAdapter.next(BALANCE, blank, hdfcAdapter.classify(blank))).toEqual({ type: 'blocked', reason: 'unknown_page' });
+  });
+
+  it('R-URL: only the pages the reads use are logged in; any Keycloak required action is a security prompt', () => {
+    for (const p of ['/retail-app/logout', '/retail-app/error', '/retail-app/profile', '/retail-app/select-context']) expect(hdfcAdapter.urlState(`${O}${p}`)).toBe('unknown');
+    for (const p of ['/retail-app/dashboard', '/retail-app/accounts/', '/retail-app/deposits/fixed']) expect(hdfcAdapter.urlState(`${O}${p}`)).toBe('post_login');
+    expect(hdfcAdapter.urlState(`${O}/auth/realms/retail/login-actions/required-action?execution=CONFIGURE_TOTP`)).toBe('security_prompt');
+  });
+
+  it('R-LOGOUT: never from an unknown page, and only into a dialog that asks to log out', () => {
+    const unknown = parsePage(`${O}/retail-app/dashboard`, '<html><body><h1>Important notice</h1><button data-role="logout">Logout</button></body></html>');
+    const uc = hdfcAdapter.classify(unknown);
+    expect(uc.view).toBe('unknown');
+    expect(hdfcAdapter.logout!(unknown, uc)).toBeNull();
+    const odd = page('desktop/logout-confirm.html', fx('desktop/logout-confirm.html').html.replace('Are you sure you want to logout?', 'Your session will expire soon.'));
+    expect(hdfcAdapter.logout!(odd.page, odd.c)).toBeNull();
+  });
+
+  it('R-BAL: the sign and paise come from the whole amount; a malformed amount is NaN', () => {
+    const read = (amount: string) =>
+      hdfcAdapter.extractAccounts(page('desktop/accounts-single.html', fx('desktop/accounts-single.html').html.replace(/<span class="bb-amount">[\s\S]*?<\/span><\/span>/, `<span class="bb-amount">${amount}</span>`)).page)[0].balance;
+    expect(read('<span>-</span><span class="currency">&#8377;</span><span class="integer">2,500</span><span class="cents">.50</span>')).toBe(-2500.5);
+    expect(read('<span class="integer">2,500</span> <span>.5</span>')).toBe(2500.5);
+    expect(read('<span class="integer">2,500</span><span>Dr</span>')).toBeNaN();
+  });
+
+  it('R-SMS: a tapped radio counts as chosen; a single SMS option is the one tapped', () => {
+    const { page: p, c } = parsed('desktop/otp-method.html');
+    expect(hdfcAdapter.next({ kind: 'login', mode: 'autofill', tapped: ['input[type="radio"][id="otp-sms-1"]'] }, p, c)).toEqual(click('button[data-role="get-otp"]', 'Get OTP'));
+    const one = page('desktop/otp-method.html', fx('desktop/otp-method.html').html.replace(/<label><input type="radio" name="otp-channel" id="otp-sms-0" checked>[^<]*<\/label>/, ''));
+    expect(hdfcAdapter.next(login('autofill'), one.page, one.c)).toEqual(click('input[type="radio"][id="otp-sms-1"]', 'SMS option'));
+    // A strange id never breaks classification.
+    expect(() => hdfcAdapter.classify(parsePage(fx('desktop/otp-method.html').url, fx('desktop/otp-method.html').html.replace('id="otp-sms-1"', 'id="a\nb]"')))).not.toThrow();
+  });
+
+  it('R-DUP: two visible copies of a nav target are not clicked (the click would hit the first match)', () => {
+    const two = dash('<nav><a data-role="nav-accounts" href="#">Accounts</a></nav>');
+    expect(hdfcAdapter.next(BALANCE, two.page, two.c)).toEqual({ type: 'blocked', reason: 'unknown_page' });
   });
 });
