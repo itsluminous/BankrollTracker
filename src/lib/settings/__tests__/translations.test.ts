@@ -64,5 +64,10 @@ describe('settings and vault translations', () => {
     expect(missing).toEqual([]);
     expect(en.settings.loginMode.lowered).toContain('{{date}}');
     expect(en.settings.loginMode.coolOff).toContain('{{date}}');
+    expect(en.settings.loginMode.paused).toContain('{{date}}');
+    expect(en.settings.loginMode.pausedNoDate).toBeTruthy();
+    expect(en.settings.loginMode.policyUnknown).toBeTruthy();
+    for (const k of ['savedChoice', 'keepCapped', 'unsupported'] as const) expect(en.settings.loginMode[k]).toContain('{{mode}}');
+    expect(en.settings.loginMode.unsupported).toContain('{{bank}}');
   });
 });

@@ -163,7 +163,13 @@
       "lowered": "Switched back to typing the login after a security prompt on {{date}}.",
       "loweredNoDate": "Switched back to typing the login after a security prompt.",
       "raise": "Allow the faster login again",
-      "coolOff": "You can allow the faster login again from {{date}}."
+      "coolOff": "You can allow the faster login again from {{date}}.",
+      "paused": "Faster logins are paused after a security prompt on {{date}}.",
+      "pausedNoDate": "Faster logins are paused after a security prompt.",
+      "savedChoice": "Your saved choice is \"{{mode}}\". The app goes back to it once you allow the faster login again.",
+      "keepCapped": "Keep \"{{mode}}\" from now on",
+      "unsupported": "This login is saved as \"{{mode}}\", which {{bank}} does not allow here. Pick one of the options above.",
+      "policyUnknown": "Couldn't check whether a security prompt lowered this login. Try again later."
     }
   },
   "vault": {

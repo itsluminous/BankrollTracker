@@ -15,6 +15,7 @@ import {
 } from '@/lib/db/bank-refresh-repo';
 import type { Bank, BankAccount, BankAccountKind, BankLogin, LoginMode } from '@/lib/db/bank-refresh-types';
 import { SettingsError, toSettingsError } from '@/lib/settings/errors';
+import { modeForBank } from '@/lib/settings/login-mode';
 import { useDataClient, useVault } from '@/components/vault/vault-context';
 
 export interface AccountDraft {
@@ -168,7 +169,9 @@ export function useBankLogins() {
       try {
         const { login } = current;
         if (draft.bank !== login.bank || draft.holderName.trim() !== login.holderName) {
-          await updateBankLogin(c, id, { bank: draft.bank, holderName: draft.holderName });
+          // A new bank may not allow the stored mode (HDFC refuses 'auto'); write the clamp with it.
+          const loginMode = draft.bank !== login.bank ? modeForBank(draft.bank, login.loginMode) : undefined;
+          await updateBankLogin(c, id, { bank: draft.bank, holderName: draft.holderName, ...(loginMode ? { loginMode } : {}) });
           wrote = true;
         }
         const knownUsername = usernames[id];
@@ -235,7 +238,9 @@ export function useBankLogins() {
     async (id: string, mode: LoginMode) => {
       const c = requireClient();
       try {
-        await updateBankLogin(c, id, { loginMode: mode });
+        const updated = await updateBankLogin(c, id, { loginMode: mode });
+        // Show the saved row now; the reload below can be superseded by another card's reload.
+        setItems((prev) => prev?.map((it) => (it.login.id === id ? { ...it, login: updated } : it)) ?? prev);
       } catch (e) {
         throw toSettingsError(e, 'save_failed');
       } finally {

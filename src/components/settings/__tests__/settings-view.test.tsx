@@ -5,7 +5,7 @@ import { insertBankAccounts, insertBankLogin, listBankLogins, saveVaultKey } fro
 import { FakeSupabase, allStoredText } from '@/lib/db/testing/fake-supabase';
 import { VaultProvider, useVault } from '@/components/vault/vault-provider';
 import { SettingsView } from '../settings-view';
-import { maskUsername } from '../use-bank-logins';
+import { maskUsername, useBankLogins } from '../use-bank-logins';
 import { LoginPolicyContext } from '../login-mode-control';
 import type { LoginPolicySource, LoginPolicyView } from '@/lib/settings/login-mode';
 
@@ -483,6 +483,108 @@ describe('login mode', () => {
     expect(within(row).queryByRole('button', { name: 'settings.loginMode.raise' })).not.toBeInTheDocument();
     expect(within(row).getByRole('radio', { name: 'settings.loginMode.autofill' })).toBeDisabled();
   });
+
+  it('a stale HDFC row saved as auto shows no option picked, says so, and can be corrected', async () => {
+    const { db } = await seeded();
+    db.tables.bank_logins.find((l) => l.id === HDFC_ID)!.login_mode = 'auto';
+    renderSettings(db);
+    const row = await modeRow(HDFC_ID);
+    expect(radios(row).filter((r) => (r as HTMLInputElement).getAttribute('aria-checked') === 'true')).toHaveLength(0);
+    expect(row.textContent).toContain('settings.loginMode.unsupported');
+    fireEvent.click(within(row).getByRole('radio', { name: 'settings.loginMode.autofill' }));
+    await waitFor(() => expect(db.tables.bank_logins.find((l) => l.id === HDFC_ID)!.login_mode).toBe('autofill'));
+    await waitFor(() => expect(row.textContent).not.toContain('settings.loginMode.unsupported'));
+  });
+
+  it('moving a login saved as auto from PNB to HDFC writes autofill with the bank', async () => {
+    const { db } = await seeded();
+    db.tables.bank_logins.find((l) => l.id === PNB_ID)!.login_mode = 'auto';
+    let api: ReturnType<typeof useBankLogins>;
+    function GrabLogins() {
+      api = useBankLogins();
+      return null;
+    }
+    render(
+      <VaultProvider client={db.client} userId={USER}>
+        <Grab />
+        <GrabLogins />
+      </VaultProvider>,
+    );
+    await waitFor(() => expect(api.items?.length).toBe(2));
+    await act(async () => vaultApi.unlock(PASS, false));
+    const current = api!.items!.find((it) => it.login.id === PNB_ID)!;
+    await act(async () =>
+      api.editLogin(PNB_ID, { bank: 'HDFC', holderName: 'User3', username: '', password: '', accounts: current.accounts.map((a) => ({ id: a.id, kind: a.kind, accountLast4: a.accountLast4, hasFds: a.hasFds })) }, current),
+    );
+    const row = db.tables.bank_logins.find((l) => l.id === PNB_ID)!;
+    expect(row.bank).toBe('HDFC');
+    expect(row.login_mode).toBe('autofill');
+  });
+
+  it('while lowered, shows the saved choice and can keep typing for good', async () => {
+    const { db } = await seeded();
+    db.tables.bank_logins.find((l) => l.id === PNB_ID)!.login_mode = 'auto';
+    const source = stubPolicy({ bankLoginId: PNB_ID, modeCap: 'user_types', raiseBlockedUntil: null, lastSecurityPromptAt: null });
+    renderWithPolicy(db, source);
+    const row = await modeRow(PNB_ID);
+    expect(await within(row).findByText('settings.loginMode.savedChoice')).toBeInTheDocument();
+    fireEvent.click(within(row).getByRole('button', { name: 'settings.loginMode.keepCapped' }));
+    await waitFor(() => expect(db.tables.bank_logins.find((l) => l.id === PNB_ID)!.login_mode).toBe('user_types'));
+    // Nothing is lowered any more, but faster modes stay blocked by the cap.
+    expect(await within(row).findByText('settings.loginMode.pausedNoDate')).toBeInTheDocument();
+    expect(within(row).queryByText('settings.loginMode.savedChoice')).not.toBeInTheDocument();
+    expect(within(row).getByRole('radio', { name: 'settings.loginMode.auto' })).toBeDisabled();
+  });
+
+  it('a disabled faster option writes nothing when clicked', async () => {
+    const { db } = await seeded();
+    const source = stubPolicy({ bankLoginId: PNB_ID, modeCap: 'user_types', raiseBlockedUntil: null, lastSecurityPromptAt: null });
+    renderWithPolicy(db, source);
+    const row = await modeRow(PNB_ID);
+    expect(await within(row).findByText('settings.loginMode.pausedNoDate')).toBeInTheDocument();
+    expect(within(row).queryByText('settings.loginMode.loweredNoDate')).not.toBeInTheDocument();
+    fireEvent.click(within(row).getByRole('radio', { name: 'settings.loginMode.auto' }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(db.log.filter((c) => c.op === 'update')).toHaveLength(0);
+  });
+
+  it('a raise refused for the cool-off shows the date; a failed raise shows an error', async () => {
+    const { db } = await seeded();
+    db.tables.bank_logins.find((l) => l.id === PNB_ID)!.login_mode = 'auto';
+    const until = Date.now() + 2 * 24 * 60 * 60 * 1000;
+    const source = stubPolicy(
+      { bankLoginId: PNB_ID, modeCap: 'user_types', raiseBlockedUntil: null, lastSecurityPromptAt: null },
+      { ok: false, reason: 'cool_off', until },
+    );
+    const raiseOnce = source.raise;
+    let calls = 0;
+    source.raise = async (id) => {
+      calls += 1;
+      if (calls === 1) throw new Error('store down');
+      return raiseOnce(id);
+    };
+    renderWithPolicy(db, source);
+    const row = await modeRow(PNB_ID);
+    fireEvent.click(await within(row).findByRole('button', { name: 'settings.loginMode.raise' }));
+    expect(await within(row).findByText('settings.errors.save_failed')).toBeInTheDocument();
+    fireEvent.click(within(row).getByRole('button', { name: 'settings.loginMode.raise' }));
+    expect(await within(row).findByText('settings.loginMode.coolOff')).toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: 'settings.loginMode.raise' })).not.toBeInTheDocument();
+    expect(within(row).getByRole('radio', { name: 'settings.loginMode.auto' })).toBeDisabled();
+  });
+
+  it('says when the cap could not be read', async () => {
+    const { db } = await seeded();
+    const source: LoginPolicySource = {
+      get: async () => {
+        throw new Error('store down');
+      },
+      raise: async () => ({ ok: true }),
+    };
+    renderWithPolicy(db, source);
+    const row = await modeRow(PNB_ID);
+    expect(await within(row).findByText('settings.loginMode.policyUnknown')).toBeInTheDocument();
+  });
 });
 
 describe('partial failures', () => {
@@ -516,6 +618,25 @@ describe('partial failures', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'settings.save' }));
     expect(await within(dialog).findByText('settings.errors.edit_partial')).toBeInTheDocument();
     expect(db.tables.bank_logins.find((l) => l.id === HDFC_ID)!.holder_name).toBe('User1 Renamed');
+  });
+
+  it('an edit that fails after saving the new username says some changes were saved', async () => {
+    const { db } = await seeded();
+    renderSettings(db);
+    const card = await screen.findByTestId(`login-card-${HDFC_ID}`);
+    await act(async () => vaultApi.unlock(PASS, false));
+    fireEvent.click(within(card).getByRole('button', { name: 'settings.edit' }));
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() =>
+      expect((within(dialog).getByLabelText('settings.form.username') as HTMLInputElement).value).toBe(HDFC_USER),
+    );
+    const before = db.tables.bank_logins.find((l) => l.id === HDFC_ID)!.username_ct;
+    fireEvent.change(within(dialog).getByLabelText('settings.form.username'), { target: { value: 'demo-hdfc-9999' } });
+    fireEvent.click(within(dialog).getAllByRole('button', { name: 'settings.form.removeAccount' })[1]);
+    db.failNext('bank_accounts', 'delete');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'settings.save' }));
+    expect(await within(dialog).findByText('settings.errors.edit_partial')).toBeInTheDocument();
+    expect(db.tables.bank_logins.find((l) => l.id === HDFC_ID)!.username_ct).not.toBe(before);
   });
 
   it('an edit whose first write fails still says nothing was changed', async () => {

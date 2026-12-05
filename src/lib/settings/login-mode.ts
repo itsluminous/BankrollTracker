@@ -19,10 +19,28 @@ export function lowerMode(a: LoginMode, b: LoginMode | null): LoginMode {
   return b !== null && rank(b) < rank(a) ? b : a;
 }
 
+/**
+ * The modes offered for a bank. A bank this build does not know (a row written
+ * by a newer build) gets typing only rather than crashing the card.
+ */
+export function offeredModes(bank: Bank): readonly LoginMode[] {
+  return LOGIN_MODES_BY_BANK[bank] ?? ['user_types'];
+}
+
 /** The stored mode, clamped to what Settings offers for this bank. */
 export function offeredMode(bank: Bank, stored: LoginMode): LoginMode {
-  const offered = LOGIN_MODES_BY_BANK[bank];
+  const offered = offeredModes(bank);
   return lowerMode(stored, offered[offered.length - 1]);
+}
+
+/**
+ * The login_mode to write when a login moves to `bank`, or undefined when the
+ * stored mode is still allowed there. Moving a PNB login saved as 'auto' to
+ * HDFC must not leave 'auto' on an HDFC row.
+ */
+export function modeForBank(bank: Bank, stored: LoginMode): LoginMode | undefined {
+  const allowed = offeredMode(bank, stored);
+  return allowed === stored ? undefined : allowed;
 }
 
 /**
@@ -33,6 +51,12 @@ export function offeredMode(bank: Bank, stored: LoginMode): LoginMode {
  * once the branches are combined, AppProviders passes an adapter over
  * RefreshStore here. Without one, Settings shows no cap.
  * The shapes match pnb-adapter's so the adapter is a thin pass-through.
+ *
+ * Settings is not the enforcement point. login_mode is the user's preference;
+ * the engine must run min(login_mode, adapter maximum, modeCap) and must
+ * refuse a raise inside the cool-off itself (pnb-adapter: effectiveLoginMode
+ * in engine.ts and raiseLoginModeCap). A stale or hand-edited row, or a
+ * Settings view that could not read the policy, must not change what runs.
  */
 export interface LoginPolicyView {
   bankLoginId: string;

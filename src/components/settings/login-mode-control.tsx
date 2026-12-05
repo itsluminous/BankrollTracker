@@ -12,9 +12,8 @@ import type { LoginMode } from '@/lib/db/bank-refresh-types';
 import { toSettingsError, type SettingsErrorCode } from '@/lib/settings/errors';
 import {
   LOGIN_MODE_ORDER,
-  LOGIN_MODES_BY_BANK,
   lowerMode,
-  offeredMode,
+  offeredModes,
   type LoginPolicySource,
   type LoginPolicyView,
 } from '@/lib/settings/login-mode';
@@ -46,21 +45,31 @@ export function LoginModeControl({ item, onChange }: LoginModeControlProps) {
   const { t, i18n } = useTranslation();
   const policySource = React.useContext(LoginPolicyContext);
   const { login } = item;
-  const offered = LOGIN_MODES_BY_BANK[login.bank];
-  const stored = offeredMode(login.bank, login.loginMode);
+  const offered = offeredModes(login.bank);
+  const top = offered[offered.length - 1];
+  // A saved mode this bank does not allow (a stale or hand-edited row) is shown as
+  // such, not clamped into a radio that looks right but cannot be saved.
+  const stored: LoginMode | null = offered.includes(login.loginMode) ? login.loginMode : null;
 
   const [policy, setPolicy] = React.useState<LoginPolicyView | null>(null);
+  const [policyUnknown, setPolicyUnknown] = React.useState(false);
   const [blockedUntil, setBlockedUntil] = React.useState<number | null>(null);
   const [pending, setPending] = React.useState<LoginMode | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<SettingsErrorCode | null>(null);
+  const policyGen = React.useRef(0);
 
   const readPolicy = React.useCallback(async () => {
     if (!policySource) return;
+    const gen = ++policyGen.current;
     try {
-      setPolicy(await policySource.get(login.id));
+      const view = await policySource.get(login.id);
+      if (gen !== policyGen.current) return;
+      setPolicy(view);
+      setPolicyUnknown(false);
     } catch {
-      setPolicy(null);
+      // Keep the last known cap; the engine still applies the real one.
+      if (gen === policyGen.current) setPolicyUnknown(true);
     }
   }, [policySource, login.id]);
   React.useEffect(() => {
@@ -68,14 +77,16 @@ export function LoginModeControl({ item, onChange }: LoginModeControlProps) {
   }, [readPolicy]);
 
   const cap = policy?.modeCap ?? null;
-  // A cap only matters when it is below what the bank allows here.
-  const capped = cap !== null && rank(cap) < rank(offered[offered.length - 1]);
-  const selected = pending ?? (capped ? lowerMode(stored, cap) : stored);
+  // Options above the cap are blocked whenever the cap is below what the bank allows.
+  const capApplies = cap !== null && rank(cap) < rank(top);
+  // The notice only when the cap actually lowered the saved choice.
+  const lowered = capApplies && stored !== null && rank(stored) > rank(cap);
+  const selected = pending ?? (stored === null ? '' : capApplies ? lowerMode(stored, cap) : stored);
 
   const choose = async (value: string) => {
     const mode = value as LoginMode;
-    if (busy || mode === stored || !offered.includes(mode)) return;
-    if (capped && rank(mode) > rank(cap)) return;
+    if (busy || mode === login.loginMode || !offered.includes(mode)) return;
+    if (capApplies && rank(mode) > rank(cap)) return;
     setBusy(true);
     setPending(mode);
     setError(null);
@@ -109,7 +120,10 @@ export function LoginModeControl({ item, onChange }: LoginModeControlProps) {
   };
 
   const baseId = `login-mode-${login.id}`;
-  const until = blockedUntil ?? (policy?.raiseBlockedUntil != null && policy.raiseBlockedUntil > Date.now() ? policy.raiseBlockedUntil : null);
+  const now = Date.now();
+  const futureBlocks = [blockedUntil, policy?.raiseBlockedUntil ?? null].filter((x): x is number => x !== null && x > now);
+  const until = futureBlocks.length > 0 ? Math.max(...futureBlocks) : null;
+  const label = (m: LoginMode) => t(`settings.loginMode.${m}`);
 
   return (
     <div className="space-y-2 border-t pt-3" data-testid={`login-mode-${login.id}`}>
@@ -125,7 +139,7 @@ export function LoginModeControl({ item, onChange }: LoginModeControlProps) {
         {offered.map((mode) => {
           const id = `${baseId}-${mode}`;
           const isSel = selected === mode;
-          const disabled = busy || (capped && rank(mode) > rank(cap as LoginMode));
+          const disabled = busy || (capApplies && rank(mode) > rank(cap as LoginMode));
           return (
             <label
               key={mode}
@@ -157,27 +171,46 @@ export function LoginModeControl({ item, onChange }: LoginModeControlProps) {
       {login.bank === 'HDFC' ? (
         <p className="text-xs text-muted-foreground">{t('settings.loginMode.hdfcNote')}</p>
       ) : null}
-      {capped ? (
+      {stored === null ? (
+        <p className="text-xs text-destructive">
+          {t('settings.loginMode.unsupported', { mode: label(login.loginMode), bank: login.bank })}
+        </p>
+      ) : null}
+      {capApplies ? (
         <Alert>
           <ShieldAlert className="h-4 w-4" />
           <AlertDescription className="space-y-2">
             <p>
               {policy?.lastSecurityPromptAt != null
-                ? t('settings.loginMode.lowered', { date: formatDate(policy.lastSecurityPromptAt, i18n.language) })
-                : t('settings.loginMode.loweredNoDate')}
+                ? t(lowered ? 'settings.loginMode.lowered' : 'settings.loginMode.paused', {
+                    date: formatDate(policy.lastSecurityPromptAt, i18n.language),
+                  })
+                : t(lowered ? 'settings.loginMode.loweredNoDate' : 'settings.loginMode.pausedNoDate')}
             </p>
+            {lowered ? (
+              <p className="text-muted-foreground">{t('settings.loginMode.savedChoice', { mode: label(stored as LoginMode) })}</p>
+            ) : null}
+            <div className="flex flex-wrap gap-2">
+              {lowered ? (
+                <Button size="sm" variant="outline" onClick={() => void choose(cap as LoginMode)} disabled={busy}>
+                  {t('settings.loginMode.keepCapped', { mode: label(cap as LoginMode) })}
+                </Button>
+              ) : null}
+              {until === null ? (
+                <Button size="sm" variant="outline" onClick={() => void raise()} disabled={busy}>
+                  {t('settings.loginMode.raise')}
+                </Button>
+              ) : null}
+            </div>
             {until !== null ? (
               <p className="text-muted-foreground">
                 {t('settings.loginMode.coolOff', { date: formatDate(until, i18n.language) })}
               </p>
-            ) : (
-              <Button size="sm" variant="outline" onClick={() => void raise()} disabled={busy}>
-                {t('settings.loginMode.raise')}
-              </Button>
-            )}
+            ) : null}
           </AlertDescription>
         </Alert>
       ) : null}
+      {policyUnknown ? <p className="text-xs text-muted-foreground">{t('settings.loginMode.policyUnknown')}</p> : null}
       <ErrorNote code={error} />
     </div>
   );
