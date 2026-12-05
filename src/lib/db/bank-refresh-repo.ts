@@ -16,6 +16,8 @@ import type {
   BankAccountRow,
   BankAccountUpdate,
   BankLogin,
+  BankLoginPolicy,
+  BankLoginPolicyRow,
   BankLoginRow,
   BankLoginSecretsUpdate,
   BankLoginUpdate,
@@ -51,7 +53,17 @@ export const BANK_LOGIN_COLUMNS =
 export const BANK_ACCOUNT_COLUMNS = 'id,bank_login_id,kind,account_last4,has_fds';
 export const REFRESH_RUN_COLUMNS = 'id,record_date,mode,parent_run_id,device,status,started_at,finished_at';
 export const REFRESH_STEP_COLUMNS =
-  'id,run_id,bank_login_id,bank_account_id,kind,status,error_code,started_at,finished_at';
+  'id,run_id,step_order,retry_of,bank_login_id,bank_account_id,kind,status,error_code,started_at,finished_at';
+export const BANK_LOGIN_POLICY_COLUMNS = 'id,login_mode_cap,login_cap_reason,login_cap_set_at,login_cap_blocked_until';
+/** The database refuses a step position outside 0..9999. */
+export const MAX_STEP_ORDER = 9999;
+/**
+ * Largest rupee amount (in either direction) whose paise this module converts.
+ * Below it a double still tells every paisa apart, so the conversion is exact.
+ */
+export const MAX_EXACT_RUPEES = 999_999_999_999.99;
+/** SQLSTATE the database raises when a login cap is raised inside its cool-off. */
+export const LOGIN_CAP_COOL_OFF_SQLSTATE = 'BR001';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -62,6 +74,15 @@ const MAX_CIPHERTEXT_BYTES = 1024;
 const LOWER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const LAST4_RE = /^[0-9]{4}$/;
 export const MAX_ACCOUNTS_PER_LOGIN = 20;
+
+/** Thrown when the database refuses to raise a login cap (or end its cool-off) early. */
+export class LoginCapCoolOffError extends Error {
+  constructor() {
+    super('The login cap cannot be raised until its cool-off ends.');
+    this.name = 'LoginCapCoolOffError';
+    Object.setPrototypeOf(this, LoginCapCoolOffError.prototype);
+  }
+}
 
 /** Thrown when a vault key changed since it was read (another device rotated it). */
 export class VaultKeyConflictError extends Error {
@@ -90,6 +111,30 @@ export function byteaToBytes(value: string): Uint8Array {
   const out = new Uint8Array(hex.length / 2);
   for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   return out;
+}
+
+// ---- amounts -----------------------------------------------------------------
+
+/**
+ * A rupee amount as read from a bank page (123456.78, -2500) to integer
+ * paise, exactly. Throws when the value is not a whole number of paise (more
+ * than two decimals, NaN, Infinity) or is beyond MAX_EXACT_RUPEES, instead of
+ * rounding: a rounded amount would be stored as if it were exact.
+ */
+export function rupeesToPaise(rupees: number): number {
+  if (typeof rupees !== 'number' || !Number.isFinite(rupees) || Math.abs(rupees) > MAX_EXACT_RUPEES) {
+    throw new Error(`amount must be a finite number of rupees with whole paise, at most ${MAX_EXACT_RUPEES}`);
+  }
+  const paise = Math.round(rupees * 100);
+  // Exact only if the nearest double to paise/100 is the amount itself.
+  if (paise / 100 !== rupees) throw new Error('amount must be a whole number of paise (at most 2 decimals)');
+  return paise === 0 ? 0 : paise;
+}
+
+/** Integer paise to rupees for display; exact for every amount rupeesToPaise accepts. */
+export function paiseToRupees(paise: number): number {
+  if (!Number.isSafeInteger(paise)) throw new Error('paise must be a safe integer');
+  return paise === 0 ? 0 : paise / 100;
 }
 
 // ---- validation ------------------------------------------------------------
@@ -175,8 +220,8 @@ export function validateSnapshotInput(date: string, accounts: SnapshotAccountInp
     if (!nameOk(acc.holderName) || !nameOk(acc.bankName) || !nameOk(acc.accountNumber)) {
       throw new Error(`account ${i}: holderName, bankName and accountNumber need 1 to ${MAX_NAME_CHARS} characters`);
     }
-    if (!Number.isSafeInteger(acc.balance)) {
-      throw new Error(`account ${i}: balance must be an integer`);
+    if (!Number.isSafeInteger(acc.balancePaise)) {
+      throw new Error(`account ${i}: balancePaise must be an integer number of paise`);
     }
     if (acc.bankAccountId != null && !UUID_RE.test(acc.bankAccountId)) {
       throw new Error(`account ${i}: bankAccountId must be a uuid`);
@@ -193,8 +238,8 @@ export function validateSnapshotInput(date: string, accounts: SnapshotAccountInp
         throw new Error(`account ${i}: fds must be an array of at most ${MAX_SNAPSHOT_FDS}`);
       }
       acc.fds.forEach((fd, j) => {
-        if (!Number.isSafeInteger(fd.principal) || fd.principal < 0 || !isIsoDate(fd.maturityDate)) {
-          throw new Error(`account ${i} fd ${j}: needs a non-negative integer principal and a yyyy-MM-dd maturityDate`);
+        if (!Number.isSafeInteger(fd.principalPaise) || fd.principalPaise < 0 || !isIsoDate(fd.maturityDate)) {
+          throw new Error(`account ${i} fd ${j}: needs a non-negative integer principalPaise and a yyyy-MM-dd maturityDate`);
         }
       });
     }
@@ -256,6 +301,8 @@ function toRefreshStep(row: RefreshStepRow): RefreshStep {
   return {
     id: row.id,
     runId: row.run_id,
+    stepOrder: row.step_order,
+    retryOf: row.retry_of ?? null,
     bankLoginId: row.bank_login_id,
     bankAccountId: row.bank_account_id,
     kind: row.kind,
@@ -286,10 +333,10 @@ export async function upsertDailySnapshot(
       holder_name: acc.holderName,
       bank_name: acc.bankName,
       account_number: acc.accountNumber,
-      balance: acc.balance,
+      balance_paise: acc.balancePaise,
     };
     if (acc.fds !== undefined) {
-      item.fds = acc.fds.map((fd) => ({ principal: fd.principal, maturity_date: fd.maturityDate }));
+      item.fds = acc.fds.map((fd) => ({ principal_paise: fd.principalPaise, maturity_date: fd.maturityDate }));
     }
     return item;
   });
@@ -614,10 +661,34 @@ export async function getLatestRunForDate(client: SupabaseClient, recordDate: st
     .select(REFRESH_RUN_COLUMNS)
     .eq('record_date', recordDate)
     .order('started_at', { ascending: false })
+    .order('id', { ascending: false })
     .limit(1)
     .maybeSingle();
   if (error) throw error;
   return data ? toRefreshRun(data as RefreshRunRow) : null;
+}
+
+/** Most runs listRefreshRuns returns at once. */
+export const MAX_LISTED_RUNS = 100;
+
+/**
+ * A day's runs, newest first (ties by id), at most `limit`. Only the caller's
+ * own runs: the owner-only RLS policy on refresh_runs scopes the select.
+ */
+export async function listRefreshRuns(client: SupabaseClient, recordDate: string, limit: number): Promise<RefreshRun[]> {
+  if (!isIsoDate(recordDate)) throw new Error('recordDate must be a valid yyyy-MM-dd date');
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LISTED_RUNS) {
+    throw new Error(`limit must be an integer from 1 to ${MAX_LISTED_RUNS}`);
+  }
+  const { data, error } = await client
+    .from('refresh_runs')
+    .select(REFRESH_RUN_COLUMNS)
+    .eq('record_date', recordDate)
+    .order('started_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  return ((data ?? []) as RefreshRunRow[]).map(toRefreshRun);
 }
 
 /** One run by id, or null when it does not exist or is not the caller's (RLS). */
@@ -657,10 +728,14 @@ export async function updateRefreshRun(
   return toRefreshRun(data as RefreshRunRow);
 }
 
-/** The steps of one run, in insertion order (the table has no order column). */
+/** The steps of one run, in run order (step_order). */
 export async function listRefreshSteps(client: SupabaseClient, runId: string): Promise<RefreshStep[]> {
   if (!UUID_RE.test(runId)) throw new Error('runId must be a uuid');
-  const { data, error } = await client.from('refresh_steps').select(REFRESH_STEP_COLUMNS).eq('run_id', runId);
+  const { data, error } = await client
+    .from('refresh_steps')
+    .select(REFRESH_STEP_COLUMNS)
+    .eq('run_id', runId)
+    .order('step_order', { ascending: true });
   if (error) throw error;
   return ((data ?? []) as RefreshStepRow[]).map(toRefreshStep);
 }
@@ -672,13 +747,28 @@ export async function insertRefreshSteps(client: SupabaseClient, steps: NewRefre
       throw new Error('a login step has no bankAccountId; balance and fds steps need one');
     }
     if (s.id !== undefined && !UUID_RE.test(s.id)) throw new Error('id must be a uuid');
+    if (!Number.isInteger(s.stepOrder) || s.stepOrder < 0 || s.stepOrder > MAX_STEP_ORDER) {
+      throw new Error(`stepOrder must be an integer from 0 to ${MAX_STEP_ORDER}`);
+    }
+    if (s.retryOf != null && !UUID_RE.test(s.retryOf)) throw new Error('retryOf must be a uuid');
+    if (s.errorCode != null && !ERROR_CODE_RE.test(s.errorCode)) {
+      throw new Error('errorCode must be a short lowercase code such as otp_timeout');
+    }
+    if (s.finishedAt != null && !Number.isFinite(Date.parse(s.finishedAt))) throw new Error('finishedAt must be an ISO timestamp');
+    if ((s.errorCode != null || s.finishedAt != null) && !['done', 'failed', 'skipped'].includes(s.status ?? 'pending')) {
+      throw new Error('errorCode and finishedAt are for a step created already ended (done, failed or skipped)');
+    }
     const row: Record<string, unknown> = {
       run_id: s.runId,
+      step_order: s.stepOrder,
+      retry_of: s.retryOf ?? null,
       bank_login_id: s.bankLoginId,
       bank_account_id: s.bankAccountId ?? null,
       kind: s.kind,
     };
     if (s.status !== undefined) row.status = s.status;
+    if (s.errorCode != null) row.error_code = s.errorCode;
+    if (s.finishedAt != null) row.finished_at = s.finishedAt;
     if (s.id !== undefined) row.id = s.id;
     return row;
   });
@@ -709,4 +799,71 @@ export async function updateRefreshStep(
     .single();
   if (error) throw error;
   return toRefreshStep(data as RefreshStepRow);
+}
+
+// ---- bank_logins: login cap ------------------------------------------------
+
+function toBankLoginPolicy(row: BankLoginPolicyRow): BankLoginPolicy {
+  return {
+    bankLoginId: row.id,
+    modeCap: row.login_mode_cap ?? null,
+    reason: row.login_cap_reason ?? null,
+    setAt: row.login_cap_set_at ?? null,
+    blockedUntil: row.login_cap_blocked_until ?? null,
+  };
+}
+
+const LOGIN_MODES: readonly (LoginMode | null)[] = ['user_types', 'autofill', 'auto', null];
+
+function checkPolicy(policy: Omit<BankLoginPolicy, 'bankLoginId'>): void {
+  if (!LOGIN_MODES.includes(policy.modeCap)) throw new Error('modeCap must be user_types, autofill, auto or null');
+  if (policy.reason !== null && policy.reason !== 'security_prompt') throw new Error('reason must be security_prompt or null');
+  if ((policy.reason === null) !== (policy.setAt === null)) throw new Error('reason and setAt go together');
+  for (const t of [policy.setAt, policy.blockedUntil]) {
+    if (t !== null && !Number.isFinite(Date.parse(t))) throw new Error('times must be ISO timestamps');
+  }
+}
+
+/** One login's cap, or null when the login does not exist or is not the caller's (RLS). */
+export async function getBankLoginPolicy(client: SupabaseClient, bankLoginId: string): Promise<BankLoginPolicy | null> {
+  checkId('bankLoginId', bankLoginId);
+  const { data, error } = await client
+    .from('bank_logins')
+    .select(BANK_LOGIN_POLICY_COLUMNS)
+    .eq('id', bankLoginId)
+    .maybeSingle();
+  if (error) throw error;
+  return data ? toBankLoginPolicy(data as BankLoginPolicyRow) : null;
+}
+
+function isCoolOffRefusal(e: unknown): boolean {
+  return typeof e === 'object' && e !== null && (e as { code?: unknown }).code === LOGIN_CAP_COOL_OFF_SQLSTATE;
+}
+
+/**
+ * Write one login's cap. The database lets any caller lower a cap or lengthen
+ * its cool-off, and refuses a raise (a higher mode, no cap, or a shorter
+ * cool-off) while the cool-off runs: that refusal is thrown as
+ * LoginCapCoolOffError. Other errors are thrown as-is.
+ */
+export async function setBankLoginPolicy(
+  client: SupabaseClient,
+  bankLoginId: string,
+  policy: Omit<BankLoginPolicy, 'bankLoginId'>,
+): Promise<BankLoginPolicy> {
+  checkId('bankLoginId', bankLoginId);
+  checkPolicy(policy);
+  const { data, error } = await client
+    .from('bank_logins')
+    .update({
+      login_mode_cap: policy.modeCap,
+      login_cap_reason: policy.reason,
+      login_cap_set_at: policy.setAt,
+      login_cap_blocked_until: policy.blockedUntil,
+    })
+    .eq('id', bankLoginId)
+    .select(BANK_LOGIN_POLICY_COLUMNS)
+    .single();
+  if (error) throw isCoolOffRefusal(error) ? new LoginCapCoolOffError() : error;
+  return toBankLoginPolicy(data as BankLoginPolicyRow);
 }

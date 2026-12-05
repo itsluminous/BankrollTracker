@@ -71,12 +71,12 @@ describe('refresh run and step additions', () => {
 
   it('sends caller-chosen step ids', async () => {
     const { client, calls } = fakeClient({ data: [], error: null });
-    await insertRefreshSteps(client, [{ id: STEP_ID, runId: RUN_ID, bankLoginId: LOGIN_ID, kind: 'login' }]);
+    await insertRefreshSteps(client, [{ id: STEP_ID, runId: RUN_ID, stepOrder: 0, bankLoginId: LOGIN_ID, kind: 'login' }]);
     expect(calls.find((c) => c.method === 'insert')?.args[0]).toEqual([
-      expect.objectContaining({ id: STEP_ID, run_id: RUN_ID, kind: 'login' }),
+      expect.objectContaining({ id: STEP_ID, run_id: RUN_ID, kind: 'login', step_order: 0, retry_of: null }),
     ]);
     await expect(
-      insertRefreshSteps(client, [{ id: 'x', runId: RUN_ID, bankLoginId: LOGIN_ID, kind: 'login' }]),
+      insertRefreshSteps(client, [{ id: 'x', runId: RUN_ID, stepOrder: 0, bankLoginId: LOGIN_ID, kind: 'login' }]),
     ).rejects.toThrow('id must be a uuid');
   });
 
@@ -98,10 +98,12 @@ describe('refresh run and step additions', () => {
     await expect(updateRefreshRun(client, 'nope', { status: 'done' })).rejects.toThrow('uuid');
   });
 
-  it('lists the steps of a run', async () => {
+  it('lists the steps of a run, in step_order', async () => {
     const row = {
       id: STEP_ID,
       run_id: RUN_ID,
+      step_order: 3,
+      retry_of: RUN_ID,
       bank_login_id: LOGIN_ID,
       bank_account_id: null,
       kind: 'login',
@@ -112,8 +114,9 @@ describe('refresh run and step additions', () => {
     };
     const { client, calls } = fakeClient({ data: [row], error: null });
     const steps = await listRefreshSteps(client, RUN_ID);
-    expect(steps).toEqual([expect.objectContaining({ id: STEP_ID, errorCode: 'otp_timeout', bankAccountId: null })]);
+    expect(steps).toEqual([expect.objectContaining({ id: STEP_ID, errorCode: 'otp_timeout', bankAccountId: null, stepOrder: 3, retryOf: RUN_ID })]);
     expect(calls).toContainEqual({ method: 'eq', args: ['run_id', RUN_ID] });
+    expect(calls).toContainEqual({ method: 'order', args: ['step_order', { ascending: true }] });
   });
 
   it('throws the Supabase error', async () => {

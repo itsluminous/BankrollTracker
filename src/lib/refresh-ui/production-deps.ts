@@ -57,24 +57,19 @@ export function productionRefreshDeps(o: {
   platform?: RefreshPlatform | null;
   getUnlockedVault?: GetUnlockedVault;
   sink?: ResultSink;
-  /** Per-login policies; defaults to the app's shared store, which Settings reads too. */
+  /** Per-login policies; defaults to the app's shared store (bank_logins caps), which Settings reads too. */
   policies?: PolicyStore;
 }): RefreshDeps {
-  let logins: LoginTarget[] = [];
   const platform = o.platform ?? null;
   return {
     platform,
     store: new SupabaseRefreshStore({
       client: o.client,
       device: platform?.device ?? 'Web app',
-      getLogins: () => logins,
-      policies: o.policies ?? appPolicyStore(),
+      policies: o.policies ?? appPolicyStore(o.client),
     }),
     sink: o.sink ?? unwiredSink,
-    loadLogins: async () => {
-      logins = await loadLoginTargets(o.client);
-      return logins;
-    },
+    loadLogins: () => loadLoginTargets(o.client),
     getUnlockedVault: o.getUnlockedVault ?? lockedVault,
     clock: systemClock,
     newId: uuidV4,

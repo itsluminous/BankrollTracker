@@ -47,15 +47,17 @@ export function modeForBank(bank: Bank, stored: LoginMode): LoginMode | undefine
  * Settings' view of the refresh engine's per-login policy (LoginPolicy in
  * src/lib/refresh/storage.ts, raiseLoginModeCap in src/lib/refresh/policy.ts).
  * After a bank's security prompt the engine caps a login at 'user_types' and
- * blocks raising it for a cool-off. RefreshPolicyProvider (in AppProviders)
- * supplies loginPolicySourceOver(appPolicyStore()), a pass-through over the
+ * blocks raising it for a cool-off; the cap lives on the login's bank_logins
+ * row. RefreshPolicyProvider (in AppProviders) supplies
+ * loginPolicySourceOver(appPolicyStore(client)), a pass-through over the
  * store the engine writes. Without a provider, Settings shows no cap.
  *
  * Settings is not the enforcement point. login_mode is the user's preference;
  * the engine runs min(login_mode, adapter maximum, modeCap) and refuses a
  * raise inside the cool-off itself (effectiveLoginMode in engine.ts and
- * raiseLoginModeCap). A stale or hand-edited row, or a Settings view that
- * could not read the policy, must not change what runs.
+ * raiseLoginModeCap); the database refuses a raise inside the cool-off for
+ * every client. A stale row, or a Settings view that could not read the
+ * policy, must not change what runs.
  */
 export interface LoginPolicyView {
   bankLoginId: string;
