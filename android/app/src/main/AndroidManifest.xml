@@ -36,6 +36,13 @@
         </provider>
     </application>
 
+    <!-- SMS User Consent: the consent Intent is launched only after checking it resolves to
+         Google Play services; on Android 11+ that lookup needs this one package visible.
+         No SMS permission is requested. -->
+    <queries>
+        <package android:name="com.google.android.gms" />
+    </queries>
+
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
