@@ -56,10 +56,10 @@ public class BankSessionsTest {
 
     /** A new BankSessions in a new app process (its own set of profiles loaded in the process). */
     private static BankSessions sessions(FakeStore store, String... ids) {
-        return inProcess(new BankSessions.Process(), store, ids);
+        return inProcess(new BankSessions.ProcessState(), store, ids);
     }
 
-    private static BankSessions inProcess(BankSessions.Process process, FakeStore store, String... ids) {
+    private static BankSessions inProcess(BankSessions.ProcessState process, FakeStore store, String... ids) {
         Deque<String> q = new ArrayDeque<>(Arrays.asList(ids));
         return new BankSessions(store, q::removeFirst, process);
     }
@@ -151,7 +151,7 @@ public class BankSessionsTest {
                 super.clear(name);
             }
         };
-        BankSessions.Process process = new BankSessions.Process();
+        BankSessions.ProcessState process = new BankSessions.ProcessState();
         BankSessions first = inProcess(process, store, "a");
         first.begin();
         assertFalse(first.end());
@@ -184,7 +184,7 @@ public class BankSessionsTest {
     @Test
     public void aSecondInstanceInTheSameProcessNeverClearsOrDeletesTheFirstOnesProfiles() {
         FakeStore store = new FakeStore();
-        BankSessions.Process process = new BankSessions.Process();
+        BankSessions.ProcessState process = new BankSessions.ProcessState();
         BankSessions first = inProcess(process, store, "a");
         first.begin();
         store.inUse.add("bank-session-a");

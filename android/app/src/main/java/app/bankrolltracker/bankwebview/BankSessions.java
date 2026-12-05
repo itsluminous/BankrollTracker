@@ -50,14 +50,14 @@ final class BankSessions {
     private final Supplier<String> ids;
     private final Set<String> retired = new LinkedHashSet<>();
     /** What one app process knows, shared by every instance in it. */
-    static final class Process {
+    static final class ProcessState {
         /** Profiles loaded in this process: WebView will not delete them, and they are never leftovers here. */
         final Set<String> loaded = new HashSet<>();
         /** Retired profiles whose cookies and web storage must still be cleared. */
         final Set<String> needsClear = new LinkedHashSet<>();
     }
 
-    private static final Process THIS_PROCESS = new Process();
+    private static final ProcessState THIS_PROCESS = new ProcessState();
 
     private final Set<String> loaded;
     private final Set<String> needsClear;
@@ -72,8 +72,8 @@ final class BankSessions {
         this(store, ids, THIS_PROCESS);
     }
 
-    /** Tests: a new Process is a new run of the app. */
-    BankSessions(Store store, Supplier<String> ids, Process process) {
+    /** Tests: a new ProcessState is a new run of the app. */
+    BankSessions(Store store, Supplier<String> ids, ProcessState process) {
         this.store = store;
         this.ids = ids;
         this.loaded = process.loaded;

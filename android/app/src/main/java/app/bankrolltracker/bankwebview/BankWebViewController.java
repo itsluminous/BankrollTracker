@@ -122,6 +122,8 @@ public final class BankWebViewController {
     private int waitGen;
     /** Login sessions, one WebView profile each; created on the first setScope. */
     private BankSessions sessions;
+    /** Bumped when a login session opens or ends; work started in an earlier session stops. */
+    private int sessionGen;
 
     private static final class Win {
         final WindowState state;
@@ -181,6 +183,7 @@ public final class BankWebViewController {
             r.fail(Codes.BAD_ARGUMENT);
             return;
         }
+        endSessionWork();
         closeAllWindows();
         scope = OriginPolicy.NONE;
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
@@ -262,10 +265,15 @@ public final class BankWebViewController {
     // ---- reading ----------------------------------------------------------------------
 
     public void snapshot(Result r) {
-        snapshotAttempt(r, 0);
+        snapshotAttempt(r, 0, sessionGen);
     }
 
-    private void snapshotAttempt(Result r, int attempt) {
+    private void snapshotAttempt(Result r, int attempt, int gen) {
+        if (gen != sessionGen) {
+            // A new login session opened (or the session ended) since this read began.
+            r.fail(Codes.PAGE_CHANGED);
+            return;
+        }
         final Win w = focused();
         if (w == null) {
             r.fail(Codes.NO_WINDOW);
@@ -277,7 +285,7 @@ public final class BankWebViewController {
         if (w.state.pending()) {
             // A navigation is in flight: getUrl() may already name the next page while the old one is
             // scripted. Wait for it (about 3 s), then refuse rather than pair one page's URL with another's HTML.
-            if (attempt < SNAPSHOT_TRIES) main.postDelayed(() -> snapshotAttempt(r, attempt + 1), 150);
+            if (attempt < SNAPSHOT_TRIES) main.postDelayed(() -> snapshotAttempt(r, attempt + 1, gen), 150);
             else r.fail(Codes.PAGE_CHANGED);
             return;
         }
@@ -292,7 +300,7 @@ public final class BankWebViewController {
                 if (!loadId.equals(w.state.loadId()) || navSeq != w.state.navSeq()) {
                     // The document changed while the script ran: the HTML may belong to either; read again.
                     if (attempt < SNAPSHOT_TRIES) {
-                        main.postDelayed(() -> snapshotAttempt(r, attempt + 1), 150);
+                        main.postDelayed(() -> snapshotAttempt(r, attempt + 1, gen), 150);
                     } else {
                         r.fail(Codes.PAGE_CHANGED);
                     }
@@ -602,6 +610,7 @@ public final class BankWebViewController {
 
     /** Closes every bank window, forgets the scope and ends the login session (clears its cookies and web storage). */
     public void close() {
+        endSessionWork();
         closeAllWindows();
         scope = OriginPolicy.NONE;
         endSession();
@@ -799,6 +808,12 @@ public final class BankWebViewController {
         w.view.stopLoading();
         w.view.destroy();
         if (events != null) events.onEvent("windowClosed", w.state.id);
+    }
+
+    /** Stops every wait and snapshot retry of the session that is ending, so none touches the next one. */
+    private void endSessionWork() {
+        sessionGen++;
+        waitGen++;
     }
 
     /** Ends the open login session, if any; its windows must already be destroyed. */
