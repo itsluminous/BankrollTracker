@@ -21,6 +21,7 @@ export type NativeErrorCode =
   | 'SCRIPT_ERROR'
   | 'BUSY'
   | 'CLOSED'
+  | 'ISOLATION_UNAVAILABLE'
   | 'SMS_UNAVAILABLE'
   | 'SMS_DECLINED'
   | 'SMS_TIMEOUT'
@@ -71,7 +72,15 @@ export interface BankViewBounds {
 }
 
 export interface BankWebViewPlugin {
-  /** The adapter's exact https origins. A different set closes every bank window. */
+  /**
+   * Opens a new login session limited to the adapter's exact https origins.
+   * Every call closes the previous session's windows and deletes its cookies
+   * and web storage (each session has its own WebView profile); it resolves
+   * only once the new, empty session is ready, so the first navigation sees
+   * nothing of an earlier login. The app's own WebView is never touched.
+   * Rejects ISOLATION_UNAVAILABLE, with no bank open, when the phone's
+   * WebView cannot keep sessions apart.
+   */
   setScope(o: { origins: string[] }): Promise<void>;
   navigate(o: { url: string; guard?: NativeGuard }): Promise<void>;
   snapshot(): Promise<NativeSnapshot>;
@@ -88,6 +97,7 @@ export interface BankWebViewPlugin {
   setVisible(o: { visible: boolean }): Promise<void>;
   setBounds(o: BankViewBounds | { reset: true }): Promise<void>;
   viewInfo(): Promise<ViewInfo>;
+  /** Closes every bank window and ends the login session (its cookies and web storage are deleted). */
   close(): Promise<void>;
   /** Resolves with the code after the person taps Allow on the SMS consent sheet. */
   startSmsConsent(): Promise<{ code: string }>;

@@ -448,6 +448,42 @@ public class BankWebViewInstrumentedTest {
         return out[0] == null ? "" : out[0];
     }
 
+    /** Waits until each retired session profile holds no cookie for ORIGIN and no web storage. */
+    @SuppressWarnings("unchecked")
+    private void assertProfilesEmptied(String... names) throws Exception {
+        long end = SystemClock.uptimeMillis() + 20_000;
+        String left = null;
+        while (SystemClock.uptimeMillis() < end) {
+            left = null;
+            for (String n : names) {
+                String[] cookie = new String[1];
+                Map<String, Object>[] origins = new Map[1];
+                CountDownLatch got = new CountDownLatch(1);
+                onMain(() -> {
+                    androidx.webkit.Profile p = androidx.webkit.ProfileStore.getInstance().getProfile(n);
+                    cookie[0] = p == null ? null : p.getCookieManager().getCookie(ORIGIN);
+                    if (p == null) got.countDown();
+                    else p.getWebStorage().getOrigins(m -> {
+                        origins[0] = m;
+                        got.countDown();
+                    });
+                });
+                assertTrue(got.await(5, TimeUnit.SECONDS));
+                StringBuilder held = new StringBuilder();
+                if (origins[0] != null) {
+                    for (Object o : origins[0].values()) {
+                        android.webkit.WebStorage.Origin w = (android.webkit.WebStorage.Origin) o;
+                        if (w.getUsage() > 0) held.append(w.getOrigin()).append(" usage=").append(w.getUsage()).append(' ');
+                    }
+                }
+                if (cookie[0] != null || held.length() > 0) left = n + " cookies=" + cookie[0] + " storage=[" + held.toString().trim() + "]";
+            }
+            if (left == null) return;
+            SystemClock.sleep(250);
+        }
+        throw new AssertionError("a retired session still holds data: " + left);
+    }
+
     /**
      * The review finding: a second login of the same bank must start with none
      * of the first login's cookies or web storage, and the app's own origin
@@ -473,8 +509,15 @@ public class BankWebViewInstrumentedTest {
         assertTrue("login one sees its localStorage", one.contains("localStorage=[login-one]"));
         assertTrue("login one sees its IndexedDB", one.contains("indexedDB=[bt_db_login-one]"));
 
+        String[] profileOne = new String[1];
+        onMain(() -> profileOne[0] = c.sessionProfile());
+
         // Login two of the same bank: the host opens a new session with the same origins.
         assertNull(call(r -> c.setScope(Collections.singletonList(ORIGIN), r)).code);
+        String[] profileTwo = new String[1];
+        onMain(() -> profileTwo[0] = c.sessionProfile());
+        assertNotNull(profileTwo[0]);
+        assertFalse("login two has its own profile", profileTwo[0].equals(profileOne[0]));
         open("session-read.html");
         String two = waitForReady("session-read.html");
         assertFalse("login two must not see login one's cookies: " + two, two.contains("login-one"));
@@ -485,8 +528,9 @@ public class BankWebViewInstrumentedTest {
         // Bank cookies never land in the app's own cookie jar.
         assertFalse(defaultCookie(ORIGIN).contains("bt_sid"));
 
-        // Ending the session leaves the app's own origin alone.
+        // Ending the session empties both logins' profiles and leaves the app's own origin alone.
         onMain(() -> c.close());
+        assertProfilesEmptied(profileOne[0], profileTwo[0]);
         assertTrue(defaultCookie(appUrl()).contains("bt_app=keep"));
         assertEquals("\"keep\"", appEval("return localStorage.getItem('bt-app-probe');"));
         setDefaultCookie(appUrl(), "bt_app=; Path=/; Secure; Max-Age=0");

@@ -5,6 +5,10 @@
  *   null). The host finds the adapter whose `origins` contain that URL's
  *   origin and locks the native scope to exactly those origins. A URL that
  *   matches no adapter is refused before anything reaches the plugin.
+ * - Login sessions: that same setScope opens a new native login session
+ *   (empty cookies and web storage, previous login's windows closed) before
+ *   the login page loads, so a second login of the same bank cannot reuse
+ *   the first login's bank session. Until it succeeds nothing is in scope.
  * - Credentials: a SecretRef is resolved here, after every check the host can
  *   make, and the plain value goes only into the one native fill call. It is
  *   never logged, returned or kept. Bridge logging is off in
@@ -30,7 +34,7 @@ export interface BankRefreshHost extends RefreshHost {
    * or aborted. Never throws for those: typing the code stays available.
    */
   smsCode(signal?: AbortSignal): Promise<string | null>;
-  /** Closes every bank window. */
+  /** Closes every bank window and ends the login session (its cookies and web storage are deleted). */
   close(): Promise<void>;
 }
 
@@ -199,6 +203,9 @@ export class CapacitorRefreshHost implements BankRefreshHost {
       // Opening a bank: the adapter that declares this origin decides the scope.
       const adapter = origin ? this.adapters.find((a) => a.origins.includes(origin)) : undefined;
       if (!adapter) throw new OutOfScopeError();
+      // The previous login's session is over from here on, even if the new one is refused.
+      this.scope = null;
+      this.blankSince.clear();
       await this.call(() => this.plugin.setScope({ origins: [...adapter.origins] }), signal);
       this.scope = [...adapter.origins];
       this.blankSince.clear();

@@ -1,0 +1,146 @@
+package app.bankrolltracker.bankwebview;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+public class BankSessionsTest {
+
+    /** An in-memory ProfileStore. A profile in `inUse` cannot be deleted, as with a live WebView. */
+    private static final class FakeStore implements BankSessions.Store {
+        final Set<String> profiles = new LinkedHashSet<>(Collections.singletonList("Default"));
+        final Set<String> inUse = new HashSet<>();
+        final Set<String> cleared = new HashSet<>();
+        final List<String> log = new ArrayList<>();
+
+        @Override
+        public List<String> names() {
+            return new ArrayList<>(profiles);
+        }
+
+        @Override
+        public void create(String name) {
+            log.add("create " + name);
+            assertTrue("a new session must get a profile that did not exist", profiles.add(name));
+        }
+
+        @Override
+        public void clear(String name) {
+            log.add("clear " + name);
+            assertTrue("only session profiles are ever cleared", name.startsWith(BankSessions.PREFIX));
+            cleared.add(name);
+        }
+
+        @Override
+        public boolean delete(String name) {
+            log.add("delete " + name);
+            assertTrue("only session profiles are ever deleted", name.startsWith(BankSessions.PREFIX));
+            if (inUse.contains(name)) return false;
+            profiles.remove(name);
+            return true;
+        }
+    }
+
+    private static BankSessions sessions(FakeStore store, String... ids) {
+        Deque<String> q = new ArrayDeque<>(Arrays.asList(ids));
+        return new BankSessions(store, q::removeFirst);
+    }
+
+    @Test
+    public void eachLoginGetsAProfileThatDidNotExistAndTheLastOneIsDeletedFirst() {
+        FakeStore store = new FakeStore();
+        BankSessions s = sessions(store, "a", "b");
+        assertEquals("bank-session-a", s.begin());
+        assertEquals("bank-session-b", s.begin());
+        assertEquals(Arrays.asList("create bank-session-a", "clear bank-session-a", "delete bank-session-a", "create bank-session-b"), store.log);
+        assertEquals(Arrays.asList("Default", "bank-session-b"), store.names());
+        assertEquals("bank-session-b", s.current());
+        assertTrue(s.pending().isEmpty());
+    }
+
+    @Test
+    public void aNameThatAlreadyExistsOrIsPendingIsNeverReused() {
+        FakeStore store = new FakeStore();
+        store.profiles.add("bank-session-x");
+        store.inUse.add("bank-session-x");
+        BankSessions s = sessions(store, "x", "y");
+        // "x" is taken (left by an earlier run and still held), so the next id is used.
+        assertEquals("bank-session-y", s.begin());
+        assertEquals(Collections.singletonList("bank-session-x"), s.pending());
+    }
+
+    @Test
+    public void theFirstLoginDeletesSessionProfilesLeftByAnEarlierRunButNothingElse() {
+        FakeStore store = new FakeStore();
+        store.profiles.addAll(Arrays.asList("bank-session-old1", "bank-session-old2", "SomethingElse"));
+        BankSessions s = sessions(store, "n");
+        s.begin();
+        assertEquals(Arrays.asList("Default", "SomethingElse", "bank-session-n"), store.names());
+        // Later logins do not list the store again for leftovers.
+        store.profiles.add("bank-session-late");
+        s.end();
+        assertTrue(store.profiles.contains("bank-session-late"));
+    }
+
+    @Test
+    public void aProfileWebViewWillNotDeleteYetIsClearedAtOnceAndDeletedNextRun() {
+        FakeStore store = new FakeStore();
+        BankSessions s = sessions(store, "a", "b");
+        s.begin();
+        // WebView keeps a profile it loaded in this process.
+        store.inUse.add("bank-session-a");
+        s.begin();
+        assertTrue("login one's cookies and storage are gone before login two opens", store.cleared.contains("bank-session-a"));
+        assertTrue(store.log.indexOf("clear bank-session-a") < store.log.indexOf("create bank-session-b"));
+        assertEquals(Collections.singletonList("bank-session-a"), s.pending());
+        // Next run: a new process, so the profile is no longer loaded.
+        store.inUse.clear();
+        BankSessions nextRun = sessions(store, "c");
+        nextRun.begin();
+        assertEquals(Arrays.asList("Default", "bank-session-c"), store.names());
+    }
+
+    @Test
+    public void aProfileStillHeldByAWebViewStaysPendingUntilASweepCanDeleteIt() {
+        FakeStore store = new FakeStore();
+        BankSessions s = sessions(store, "a", "b");
+        s.begin();
+        store.inUse.add("bank-session-a");
+        s.begin();
+        assertEquals(Collections.singletonList("bank-session-a"), s.pending());
+        assertTrue(store.profiles.contains("bank-session-a"));
+        // The new session never shares the held profile.
+        assertNotEquals("bank-session-a", s.current());
+        assertFalse(s.sweep());
+        store.inUse.clear();
+        assertTrue(s.sweep());
+        assertFalse(store.profiles.contains("bank-session-a"));
+    }
+
+    @Test
+    public void endingTheSessionDeletesItsProfileAndLeavesNoneOpen() {
+        FakeStore store = new FakeStore();
+        BankSessions s = sessions(store, "a");
+        s.begin();
+        assertTrue(s.end());
+        assertTrue(store.cleared.contains("bank-session-a"));
+        assertNull(s.current());
+        assertEquals(Collections.singletonList("Default"), store.names());
+        // Ending again is harmless.
+        assertTrue(s.end());
+    }
+}
