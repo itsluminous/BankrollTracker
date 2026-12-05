@@ -15,9 +15,9 @@ describe('RefreshEngine: security prompt (HDFC reset-password modal)', () => {
     const summary = await r.run();
     expect(stepCodes(summary)).toEqual([
       'login=failed(security_prompt)',
-      'balance:1234=skipped(login_failed)',
-      'fds:1234=skipped(login_failed)',
-      'balance:5678=skipped(login_failed)',
+      'balance:1234=skipped(security_prompt)',
+      'fds:1234=skipped(security_prompt)',
+      'balance:5678=skipped(security_prompt)',
     ]);
     // Only the login button was clicked, before the prompt appeared. Nothing after.
     expect(r.host.clicks()).toEqual(['#login-btn']);
@@ -39,7 +39,7 @@ describe('RefreshEngine: security prompt (HDFC reset-password modal)', () => {
     const careless = {
       ...exampleAdapter,
       next: (g: NextArgs[0], p: NextArgs[1], c: NextArgs[2]) =>
-        c.view === 'security_prompt' ? [{ type: 'click' as const, selector: '#modal-close', label: 'Close' }] : exampleAdapter.next(g, p, c),
+        c.view === 'security_prompt' ? { type: 'click' as const, selector: '#modal-close', label: 'Close' } : exampleAdapter.next(g, p, c),
     };
     const r = rig({ scenario: { captcha: false, otp: false, landing: '/app/welcome' }, adapter: careless });
     const summary = await r.run();
@@ -58,9 +58,10 @@ describe('RefreshEngine: security prompt (HDFC reset-password modal)', () => {
     expect(summary.status).toBe('done');
     expect(retry.events).toContainEqual(expect.objectContaining({ type: 'login_mode', requested: 'auto', used: 'user_types' }));
     expect(retry.events).toContainEqual(expect.objectContaining({ type: 'needs_user', kind: 'login', inApp: false }));
-    // Nothing was read from or typed into the login page: no snapshot, fill or click before the logged-in URL.
+    // Nothing was read from or typed into the login page: before the logged-in URL only native host calls ran
+    // (show the page, open the login URL, a native load wait), never a snapshot, fill, click or selector wait.
     const beforeLogin = retry.host.log.slice(0, retry.host.log.findIndex((a) => 'url' in a && a.url === `${D}/app/home`));
-    expect(beforeLogin.map((a) => a.op)).toEqual(['setVisible', 'navigate']);
+    expect(beforeLogin.map((a) => (a.op === 'waitFor' ? `waitFor:${a.kind}` : a.op))).toEqual(['setVisible', 'navigate', 'waitFor:idle']);
     expect(retry.host.log.filter((a) => a.op === 'fill')).toEqual([]);
   });
 

@@ -15,10 +15,12 @@ export type Goal =
   | { kind: 'fds'; account: AccountTarget };
 
 /**
- * Navigation the adapter may ask for. Adapters never fill fields: the engine
+ * Navigation the adapter may ask for, one per call: the engine performs it,
+ * re-reads the page and asks again, so a modal that appears after an action is
+ * seen before anything else happens. Adapters never fill fields: the engine
  * does every fill from the adapter's form descriptions, so adapters never see
- * a credential, OTP or CAPTCHA value. `label` is a short, value-free
- * description shown to kupraki ("Open Accounts").
+ * a credential, OTP or CAPTCHA value. `label` is a short, fixed, value-free
+ * description shown to kupraki ("Open Accounts"), never text from the page.
  */
 export type Action =
   | { type: 'click'; selector: string; label: string }
@@ -69,6 +71,8 @@ export interface BankAdapter {
   layouts: readonly Layout[];
   /** Views this adapter recognizes; must include 'unknown'. */
   views: readonly View[];
+  /** Per-layout override of `views`, for a site that has no such page in one layout. */
+  viewsByLayout?: Partial<Record<Layout, readonly View[]>>;
   /** Highest login mode the engine may use for this bank (HDFC: user_types). */
   maxLoginMode: LoginMode;
 
@@ -78,7 +82,7 @@ export interface BankAdapter {
    * finished without injecting anything into the login page.
    */
   urlState(url: string): UrlState;
-  next(goal: Goal, page: ParsedPage, c: Classification): Action[] | Stage;
+  next(goal: Goal, page: ParsedPage, c: Classification): Action | Stage;
   /**
    * A logged-in page to go back to when a read lands on a page the adapter
    * does not recognize (for example after an earlier read failed there).

@@ -56,16 +56,34 @@ export function parsePage(url: string, html: string, title = ''): ParsedPage {
   return { url, title, doc: new DOMParser().parseFromString(html, 'text/html') };
 }
 
-/** Every (view, layout) the adapter declares must have at least one saved page. */
+/** The views an adapter declares for one layout. */
+export function viewsFor(adapter: BankAdapter, layout: Layout): readonly View[] {
+  return adapter.viewsByLayout?.[layout] ?? adapter.views;
+}
+
+/**
+ * Every (view, layout) the adapter declares must have at least one saved page,
+ * and every adapter must declare 'unknown' and 'security_prompt' in each layout.
+ */
 export function missingFixtures(adapter: BankAdapter, set: FixtureSet): string[] {
   const missing: string[] = [];
-  if (!adapter.views.includes('unknown')) missing.push('adapter.views must include "unknown"');
-  for (const view of adapter.views) {
-    for (const layout of adapter.layouts) {
+  for (const layout of adapter.layouts) {
+    const views = viewsFor(adapter, layout);
+    for (const must of ['unknown', 'security_prompt'] as const) {
+      if (!views.includes(must)) missing.push(`views for ${layout} must include "${must}"`);
+    }
+    for (const view of views) {
       if (!set.fixtures.some((f) => f.view === view && f.layout === layout)) missing.push(`${view}/${layout}`);
     }
   }
   return missing;
+}
+
+/** Saved pages whose expected (view, layout) the adapter does not declare. */
+export function undeclaredFixtures(adapter: BankAdapter, set: FixtureSet): string[] {
+  return set.fixtures
+    .filter((f) => !adapter.layouts.includes(f.layout) || !viewsFor(adapter, f.layout).includes(f.view))
+    .map((f) => `${f.file}: ${f.view}/${f.layout}`);
 }
 
 /** Mismatches between what the adapter reads from a page and what the manifest says. Empty means pass. */
@@ -111,6 +129,9 @@ export function describeAdapterFixtures(adapter: BankAdapter, dir: string): void
     });
     it('has a saved page for every declared (view, layout)', () => {
       expect(missingFixtures(adapter, set)).toEqual([]);
+    });
+    it('declares every (view, layout) its saved pages show', () => {
+      expect(undeclaredFixtures(adapter, set)).toEqual([]);
     });
     for (const f of set.fixtures) {
       it(`${f.file} reads as ${f.view}/${f.layout}${f.notice ? ` (${f.notice})` : ''}`, () => {

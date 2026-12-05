@@ -109,7 +109,7 @@ describe('RefreshEngine: full refresh', () => {
     const stuck = {
       ...exampleAdapter,
       next: (goal: Parameters<typeof exampleAdapter.next>[0], page: Parameters<typeof exampleAdapter.next>[1], c: Parameters<typeof exampleAdapter.next>[2]) =>
-        goal.kind === 'login' ? exampleAdapter.next(goal, page, c) : [{ type: 'click' as const, selector: 'a#nav-home', label: 'Home' }],
+        goal.kind === 'login' ? exampleAdapter.next(goal, page, c) : { type: 'click' as const, selector: 'a#nav-home', label: 'Home' },
     };
     const r = rig({ scenario: { captcha: false, otp: false }, adapter: stuck, options: { maxRoundsPerStep: 5 } });
     const summary = await r.run();

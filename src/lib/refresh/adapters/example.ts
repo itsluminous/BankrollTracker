@@ -6,7 +6,7 @@
  *
  * The example bank serves a desktop site at bank.example and a mobile site at
  * m.bank.example. Desktop asks for the CAPTCHA on its own page; mobile puts it
- * inside the login form.
+ * inside the login form (so mobile declares no 'captcha' view).
  */
 import type { BankAdapter, CaptchaForm, CodeForm, Goal, LoginForm, ParsedPage, Stage, Action, UrlState } from '../adapter';
 import type { AccountKind, AccountRead, AccountTarget, Classification, FdRead, Layout, PageNotice, View } from '../types';
@@ -93,6 +93,8 @@ export const exampleAdapter: BankAdapter = {
   loginUrl: `${DESKTOP}/login`,
   layouts: ['desktop', 'mobile'],
   views: VIEWS,
+  // The mobile site asks for the CAPTCHA inside the login form, so it has no CAPTCHA page.
+  viewsByLayout: { mobile: VIEWS.filter((v) => v !== 'captcha') },
   maxLoginMode: 'auto',
 
   classify(page: ParsedPage): Classification {
@@ -114,7 +116,7 @@ export const exampleAdapter: BankAdapter = {
     return 'unknown';
   },
 
-  next(goal: Goal, _page: ParsedPage, c: Classification): Action[] | Stage {
+  next(goal: Goal, _page: ParsedPage, c: Classification): Action | Stage {
     switch (c.view) {
       case 'security_prompt':
         return { type: 'blocked', reason: 'security_prompt' };
@@ -131,9 +133,9 @@ export const exampleAdapter: BankAdapter = {
     const nav = NAV[c.layout];
     if (goal.kind === 'login') return { type: 'ready' };
     if (goal.kind === 'balance') {
-      return c.view === 'accounts' ? { type: 'ready' } : [{ type: 'click', selector: nav.accounts, label: 'Accounts' }];
+      return c.view === 'accounts' ? { type: 'ready' } : { type: 'click', selector: nav.accounts, label: 'Accounts' };
     }
-    return c.view === 'fds' ? { type: 'ready' } : [{ type: 'click', selector: nav.fds, label: 'Deposits' }];
+    return c.view === 'fds' ? { type: 'ready' } : { type: 'click', selector: nav.fds, label: 'Deposits' };
   },
 
   recoverUrl(layout: Layout): string | null {

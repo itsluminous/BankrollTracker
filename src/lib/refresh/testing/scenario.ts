@@ -38,6 +38,10 @@ export interface ExampleScenario {
   redirects?: Record<string, string>;
   /** The password the vault returns, to test a rejected login. */
   password?: string;
+  /** With newTabAfterLogin: the new tab sits on about:blank this long first. */
+  newTabDelayMs?: number;
+  /** Runs inside the vault when the host resolves a credential. */
+  onResolve?: (field: 'username' | 'password') => void;
 }
 
 export function exampleLogin(id = 'login-1', overrides: Partial<LoginTarget> = {}): LoginTarget {
@@ -61,8 +65,8 @@ export function exampleHost(clock: FakeClock, sc: ExampleScenario = {}, loginIds
   const useCaptcha = layout === 'desktop' && (sc.captcha ?? true);
   const useOtp = sc.otp ?? true;
   const landing = `${O}${sc.landing ?? '/app/home'}`;
-  const toLanding: Transition = sc.newTabAfterLogin ? { openWindow: landing } : { goto: landing };
-  const after = (target: string): { goto: string } | { openWindow: string } =>
+  const toLanding: Transition = sc.newTabAfterLogin ? { openWindow: landing, delayMs: sc.newTabDelayMs } : { goto: landing };
+  const after = (target: string): { goto: string } | { openWindow: string; delayMs?: number } =>
     target === landing ? toLanding : { goto: target };
 
   const credsOk = (f: ReadonlyMap<string, string>, u: string, p: string) =>
@@ -114,13 +118,33 @@ export function exampleHost(clock: FakeClock, sc: ExampleScenario = {}, loginIds
 
   const pages = fixturePages(set);
   for (const u of sc.missingPages ?? []) delete pages[u];
+  const vault = fixedSecrets(secrets);
   return new FakeHost({
     pages,
     clicks,
     redirects: { ...(layout === 'mobile' ? { [`${D}/login`]: `${M}/login` } : {}), ...(sc.redirects ?? {}) },
-    secrets: fixedSecrets(secrets),
+    secrets: {
+      resolve: async (ref, signal) => {
+        sc.onResolve?.(ref.field);
+        return vault.resolve(ref, signal);
+      },
+    },
     clock,
   });
+}
+
+/**
+ * kupraki in autofill mode: every `everyMs`, if something was typed into the
+ * focused page, taps the first of `buttons` that page has.
+ */
+export function tapWhenFilled(clock: FakeClock, host: FakeHost, buttons: string[], everyMs = 2000): void {
+  const loop = (): void => {
+    void clock.sleep(everyMs).then(() => {
+      if (host.hasFilledFields()) buttons.some((b) => host.userClick(b));
+      loop();
+    });
+  };
+  loop();
 }
 
 /**

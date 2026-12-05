@@ -125,12 +125,6 @@
       "notice": "wrong_captcha"
     },
     {
-      "file": "mobile/captcha.html",
-      "url": "https://m.bank.example/login/captcha",
-      "view": "captcha",
-      "layout": "mobile"
-    },
-    {
       "file": "mobile/otp.html",
       "url": "https://m.bank.example/login/otp",
       "view": "otp",

@@ -1,11 +1,11 @@
-import type { Action, BankAdapter, CodeForm, Goal, ParsedPage, Stage } from './adapter';
+import type { Action, BankAdapter, Goal, ParsedPage } from './adapter';
 import { abortError, isAbortError, systemClock, type Clock } from './clock';
 import type { NeedsUserKind, RefreshEvent, RefreshEventListener, RunSummary, StepView, AccountResult } from './events';
-import type { RefreshHost } from './host';
+import { PageChangedError, type ActGuard, type RefreshHost } from './host';
 import { capAfterSecurityPrompt, effectiveLoginMode, COOL_OFF_MS } from './policy';
 import { materialize, planFull, planRetry } from './plan';
 import type { PromptRequest, ResultSink, UserPrompter } from './prompter';
-import { secretRef } from './secrets';
+import { secretRef, type SecretRef } from './secrets';
 import type { RefreshRun, RefreshStep, RefreshStore } from './storage';
 import type {
   AccountTarget,
@@ -14,9 +14,11 @@ import type {
   FdRead,
   LoginMode,
   LoginTarget,
+  PageNotice,
   RunMode,
   RunStatus,
   StepStatus,
+  View,
 } from './types';
 
 export interface EngineDeps {
@@ -45,6 +47,8 @@ export interface EngineOptions {
   /** Navigation rounds before a step gives up as layout_changed. */
   maxRoundsPerStep: number;
   coolOffMs: number;
+  /** Attempts for one store write before the run stops. */
+  storeAttempts: number;
 }
 
 export const DEFAULT_ENGINE_OPTIONS: EngineOptions = {
@@ -55,6 +59,7 @@ export const DEFAULT_ENGINE_OPTIONS: EngineOptions = {
   maxCaptchaAttempts: 3,
   maxRoundsPerStep: 25,
   coolOffMs: COOL_OFF_MS,
+  storeAttempts: 3,
 };
 
 export interface RunInput {
@@ -76,6 +81,14 @@ class StepFailure extends Error {
   }
 }
 
+/** The store kept failing; the run cannot record what it does, so it stops. */
+export class RefreshStoreError extends Error {
+  constructor() {
+    super('Refresh status could not be saved');
+    this.name = 'RefreshStoreError';
+  }
+}
+
 const fail = (code: ErrorCode): never => {
   throw new StepFailure(code);
 };
@@ -88,9 +101,10 @@ interface AccountProgress {
   saved: boolean;
 }
 
-/** Per-step state for OTP / CAPTCHA handling. Lives only for one step. */
+/** Per-step state for OTP / CAPTCHA handling. Dropped when the step ends. */
 interface CodeState {
   deadline: number | null;
+  /** Submissions seen so far: by the app, or by kupraki on the bank page. */
   attempts: number;
   lastValue: string | null;
 }
@@ -116,9 +130,27 @@ interface RunState {
   signal: AbortSignal;
   knownWindows: Set<string>;
   accounts: Map<string, AccountProgress>;
+  /** Set when a bank showed its security prompt: nothing else runs, the page stays as it is. */
+  halted: boolean;
+}
+
+/** What identifies the page the engine last looked at. */
+interface PageState {
+  loadId: string;
+  view: View;
+  notice: PageNotice | undefined;
+  origin: string;
+}
+
+interface Read {
+  page: ParsedPage;
+  c: Classification;
+  state: PageState;
 }
 
 type WaitOutcome = { outcome: 'answered'; value: string } | { outcome: 'page_moved_on' } | { outcome: 'timeout' } | { outcome: 'skipped' };
+
+const SAME = (a: PageState, b: PageState) => a.loadId === b.loadId && a.view === b.view && a.notice === b.notice;
 
 export class RefreshEngine {
   private readonly host: RefreshHost;
@@ -178,7 +210,7 @@ export class RefreshEngine {
       finishedAt: null,
     };
     const steps = materialize(runId, planned, this.newId);
-    await this.store.createRun(run, steps);
+    await this.persist(() => this.store.createRun(run, steps));
 
     const rs: RunState = {
       run,
@@ -188,6 +220,7 @@ export class RefreshEngine {
       signal,
       knownWindows: new Set(),
       accounts: new Map(),
+      halted: false,
     };
     emit({
       type: 'run_started',
@@ -199,31 +232,39 @@ export class RefreshEngine {
       steps: steps.map((s) => this.view(rs, s)),
     });
 
+    let storeError: unknown = null;
     try {
-      for (const w of await this.host.windows(signal)) rs.knownWindows.add(w.id);
-      // kupraki watches everything automation does: the bank page is shown now and never hidden.
-      await this.host.setVisible(true);
-      emit({ type: 'bank_page', at: this.clock.now(), runId, visible: true, origin: null });
-    } catch {
-      // Without a visible host nothing can run; every step is skipped below.
-      await this.skipRemaining(rs, 0, 'host_error');
-    }
-
-    const groups = groupByLogin(steps);
-    for (let g = 0; g < groups.length; g++) {
-      if (signal.aborted) break;
-      const group = groups[g];
-      if (group.every((s) => s.status !== 'pending')) continue;
-      if (g > 0) {
-        try {
-          await this.clock.sleep(this.opts.betweenBanksMs, signal);
-        } catch {
-          break;
-        }
+      try {
+        for (const w of await this.host.windows(signal)) rs.knownWindows.add(w.id);
+        // kupraki watches everything automation does: the bank page is shown now and never hidden.
+        await this.host.setVisible(true);
+        emit({ type: 'bank_page', at: this.clock.now(), runId, visible: true, origin: null });
+      } catch (e) {
+        if (e instanceof RefreshStoreError) throw e;
+        // Without a visible host nothing can run; every step is skipped below.
+        await this.skipRemaining(rs, 'host_error');
       }
-      await this.runGroup(rs, group);
+
+      const groups = groupByLogin(steps);
+      for (let g = 0; g < groups.length; g++) {
+        if (signal.aborted || rs.halted) break;
+        const group = groups[g];
+        if (group.every((s) => s.status !== 'pending')) continue;
+        if (g > 0) {
+          try {
+            await this.clock.sleep(this.opts.betweenBanksMs, signal);
+          } catch {
+            break;
+          }
+        }
+        await this.runGroup(rs, group);
+      }
+      if (signal.aborted) await this.skipRemaining(rs, 'cancelled');
+      if (rs.halted) await this.skipRemaining(rs, 'security_prompt');
+    } catch (e) {
+      if (!(e instanceof RefreshStoreError)) throw e;
+      storeError = e;
     }
-    if (signal.aborted) await this.skipRemaining(rs, 0, 'cancelled');
 
     const status: RunStatus = signal.aborted
       ? 'cancelled'
@@ -233,10 +274,27 @@ export class RefreshEngine {
     const finishedAt = this.clock.now();
     run.status = status;
     run.finishedAt = finishedAt;
-    await this.store.updateRun(runId, { status, finishedAt });
+    try {
+      await this.persist(() => this.store.updateRun(runId, { status, finishedAt }));
+    } catch (e) {
+      storeError ??= e;
+    }
     const summary = this.summary(rs);
     emit({ type: 'run_finished', at: finishedAt, runId, summary });
+    if (storeError) throw storeError;
     return summary;
+  }
+
+  /** Retries one store write; when it keeps failing the run stops with RefreshStoreError. */
+  private async persist<T>(write: () => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await write();
+      } catch {
+        if (attempt >= this.opts.storeAttempts) throw new RefreshStoreError();
+        await this.clock.sleep(200 * attempt);
+      }
+    }
   }
 
   // ---- groups and steps -----------------------------------------------------
@@ -251,7 +309,7 @@ export class RefreshEngine {
       return;
     }
 
-    const policy = await this.store.getLoginPolicy(login.id);
+    const policy = await this.persist(() => this.store.getLoginPolicy(login.id));
     const mode = effectiveLoginMode(login.loginMode, adapter.maxLoginMode, policy);
     const loginCtx = this.newCtx(rs, loginStep, login, adapter, mode);
     rs.emit({
@@ -266,7 +324,7 @@ export class RefreshEngine {
 
     const loginCode = await this.runStep(loginCtx, () => this.doLogin(loginCtx));
     if (loginCode !== null) {
-      const skipCode: ErrorCode = loginCode === 'cancelled' ? 'cancelled' : 'login_failed';
+      const skipCode: ErrorCode = loginCode === 'cancelled' ? 'cancelled' : loginCode === 'security_prompt' ? 'security_prompt' : 'login_failed';
       for (const s of rest) await this.finishStep(rs, s, 'skipped', skipCode);
       return;
     }
@@ -286,7 +344,7 @@ export class RefreshEngine {
         if (isLastForAccount) await this.saveAccount(ctx, account);
       });
       if (code === 'session_lost' || code === 'security_prompt' || code === 'locked' || code === 'cancelled') {
-        const skipCode: ErrorCode = code === 'cancelled' ? 'cancelled' : 'login_failed';
+        const skipCode: ErrorCode = code === 'cancelled' ? 'cancelled' : code === 'security_prompt' ? 'security_prompt' : 'login_failed';
         for (const s of rest.slice(i + 1)) await this.finishStep(rs, s, 'skipped', skipCode);
         // Keep what this login already read: an account whose later step was cut off still saves its balance.
         for (const acc of login.accounts) await this.saveAccountQuietly(ctx, acc);
@@ -323,9 +381,14 @@ export class RefreshEngine {
     try {
       await body();
     } catch (e) {
+      if (e instanceof RefreshStoreError) throw e;
       if (rs.signal.aborted || (isAbortError(e) && rs.signal.aborted)) code = 'cancelled';
       else if (e instanceof StepFailure) code = e.code;
       else code = 'host_error';
+    } finally {
+      // The step's OTP / CAPTCHA values go now, whatever happened.
+      ctx.otp.lastValue = null;
+      ctx.captcha.lastValue = null;
     }
     if (code === 'security_prompt') await this.onSecurityPrompt(ctx);
     if (code === null) await this.finishStep(rs, step, 'done', null);
@@ -333,9 +396,16 @@ export class RefreshEngine {
     return code;
   }
 
+  /**
+   * The bank showed its security prompt (HDFC: "Please reset your password").
+   * Nothing on it is clicked. The run stops here so the page stays exactly as
+   * the bank left it for kupraki, the same bank session is not used again, and
+   * the login is capped at user_types for the cool-off.
+   */
   private async onSecurityPrompt(ctx: StepCtx): Promise<void> {
+    ctx.run.halted = true;
     const policy = capAfterSecurityPrompt(ctx.login.id, this.clock.now(), this.opts.coolOffMs);
-    await this.store.setLoginPolicy(policy);
+    await this.persist(() => this.store.setLoginPolicy(policy));
     ctx.run.emit({
       type: 'login_mode_lowered',
       at: this.clock.now(),
@@ -355,21 +425,22 @@ export class RefreshEngine {
     await this.host.navigate(adapter.loginUrl, ctx.run.signal);
     await this.settle(ctx);
     if (ctx.mode === 'user_types') {
-      // Nothing is injected into the login page: wait on the URL alone until the bank shows a logged-in page.
+      // Nothing is injected into the login page: wait on the native URL alone until the bank shows a logged-in page.
       await this.waitForPostLoginUrl(ctx);
     }
     await this.drive(ctx, { kind: 'login' });
   }
 
-  /** user_types: kupraki types and taps on the bank page. Only host.windows() is used, which injects nothing. */
+  /** user_types: kupraki types and taps on the bank page. Only host.windows() (native) is used. */
   private async waitForPostLoginUrl(ctx: StepCtx): Promise<void> {
-    const deadline = (ctx.loginDeadline ??= this.clock.now() + this.opts.userWaitMs);
+    const deadline = this.loginDeadline(ctx);
     await this.needsUser(ctx, 'login', false, 1, 1, deadline);
     for (;;) {
       const url = await this.focusedUrl(ctx);
       if (url && this.isAllowedUrl(ctx.adapter, url) && ctx.adapter.urlState(url) === 'post_login') {
         this.cleared(ctx, 'answered');
         await this.setStatus(ctx.run, ctx.step, { status: 'running' });
+        await this.settle(ctx);
         return;
       }
       const left = deadline - this.clock.now();
@@ -383,24 +454,25 @@ export class RefreshEngine {
 
   // ---- the navigation loop --------------------------------------------------
 
-  /** Classify, act, re-read, until the goal's page is reached. Returns that page. */
+  /** Classify, act once, re-read, until the goal's page is reached. Returns that page. */
   private async drive(ctx: StepCtx, goal: Goal): Promise<ParsedPage> {
     let recovered = false;
     for (let round = 0; round < this.opts.maxRoundsPerStep; round++) {
-      const { page, c } = await this.read(ctx);
+      const r = await this.read(ctx);
+      const { page, c } = r;
 
       // Defence in depth: the engine itself stops on a security prompt, whatever the adapter returns.
       if (c.view === 'security_prompt') fail('security_prompt');
       if (c.notice === 'locked') fail('locked');
       if (c.notice === 'bad_credentials') fail('login_rejected');
 
-      const next: Action[] | Stage = ctx.adapter.next(goal, page, c);
-      if (Array.isArray(next)) {
-        if (next.length === 0) fail('layout_changed');
-        for (const action of next) await this.perform(ctx, action);
-        continue;
-      }
+      const next = ctx.adapter.next(goal, page, c);
       switch (next.type) {
+        case 'click':
+        case 'navigate':
+        case 'waitFor':
+          await this.perform(ctx, next, r.state);
+          continue;
         case 'ready':
           return page;
         case 'blocked': {
@@ -410,15 +482,15 @@ export class RefreshEngine {
           const back = goal.kind !== 'login' && !recovered ? ctx.adapter.recoverUrl(c.layout) : null;
           if (!back) fail('layout_changed');
           recovered = true;
-          await this.perform(ctx, { type: 'navigate', url: back as string, label: `${ctx.adapter.displayName} home` });
+          await this.perform(ctx, { type: 'navigate', url: back as string, label: `${ctx.adapter.displayName} home` }, r.state);
           continue;
         }
         case 'needs_user':
           if (next.kind === 'login') {
             if (goal.kind !== 'login') fail('session_lost');
-            await this.handleLoginPage(ctx, page, c);
+            await this.handleLoginPage(ctx, r);
           } else {
-            await this.handleCode(ctx, next.kind, page, c);
+            await this.handleCode(ctx, next.kind, r);
           }
           continue;
       }
@@ -426,47 +498,53 @@ export class RefreshEngine {
     return fail('layout_changed');
   }
 
-  private async handleLoginPage(ctx: StepCtx, page: ParsedPage, c: Classification): Promise<void> {
+  private async handleLoginPage(ctx: StepCtx, r: Read): Promise<void> {
+    const { page, c } = r;
     const wrongCaptcha = c.notice === 'wrong_captcha';
     if (ctx.mode === 'user_types') {
-      await this.waitOnPage(ctx, 'login', c.view, this.loginDeadline(ctx));
+      await this.waitOnPage(ctx, 'login', r.state, this.loginDeadline(ctx));
       return;
     }
-    // Credentials are filled once per step. Seeing the login page again means the bank refused them,
-    // unless it says the CAPTCHA was wrong. Never re-submitting credentials avoids account lockouts.
-    if (ctx.credentialsFilled && !wrongCaptcha) fail('login_rejected');
     const form = ctx.adapter.loginForm(page, c);
     if (!form) return fail('layout_changed');
 
-    let captchaValue: string | null = null;
-    if (form.captcha) {
-      if (ctx.mode !== 'auto') {
-        // autofill: kupraki types the CAPTCHA and taps Login on the bank page.
-      } else {
-        const got = await this.askCode(ctx, 'captcha', c.view, form.captcha.image, wrongCaptcha);
-        if (got === null) return; // page moved on without us
-        captchaValue = got;
+    // Credentials are filled once per step. Seeing the login page again means the bank refused them,
+    // unless it says the CAPTCHA in the form was wrong. Never re-submitting refused credentials avoids lockouts.
+    if (ctx.credentialsFilled) {
+      if (!wrongCaptcha || !form.captcha) fail('login_rejected');
+      if (ctx.mode === 'autofill') {
+        // kupraki typed that CAPTCHA on the page; count it.
+        ctx.captcha.attempts += 1;
+        if (ctx.captcha.attempts >= this.opts.maxCaptchaAttempts) fail('captcha_wrong');
       }
-    } else if (wrongCaptcha) {
+    } else if (wrongCaptcha && !form.captcha) {
       fail('login_rejected');
     }
 
-    const fresh = await this.guardSameView(ctx, c.view, [form.username, form.password, ...(form.captcha ? [form.captcha.input] : [])]);
-    if (!fresh) return;
-    this.act(ctx, 'Fill username');
-    await this.host.fill(form.username, secretRef(ctx.login.id, 'username'), ctx.run.signal);
-    this.act(ctx, 'Fill password');
-    await this.host.fill(form.password, secretRef(ctx.login.id, 'password'), ctx.run.signal);
-    ctx.credentialsFilled = true;
-    if (form.captcha && captchaValue !== null) {
-      this.act(ctx, 'Fill CAPTCHA');
-      await this.host.fill(form.captcha.input, captchaValue, ctx.run.signal);
+    let captchaValue: string | null = null;
+    let state = r.state;
+    if (form.captcha && ctx.mode === 'auto') {
+      const got = await this.askCode(ctx, 'captcha', r, form.captcha.image, wrongCaptcha);
+      if (got === null) return; // kupraki submitted on the page
+      captchaValue = got.value;
+      state = got.state;
     }
+
+    const fields: Array<[string, string | SecretRef, string]> = [
+      [form.username, secretRef(ctx.login.id, 'username'), 'Fill username'],
+      [form.password, secretRef(ctx.login.id, 'password'), 'Fill password'],
+    ];
+    if (form.captcha && captchaValue !== null) fields.push([form.captcha.input, captchaValue, 'Fill CAPTCHA']);
+    for (const [selector, value, label] of fields) {
+      const ok = await this.fillOnSamePage(ctx, state, selector, value, label);
+      if (!ok) return; // the page changed under us; the next round looks at it again
+    }
+    ctx.credentialsFilled = true;
     if (ctx.mode === 'autofill') {
-      await this.waitOnPage(ctx, 'login', c.view, this.loginDeadline(ctx));
+      await this.waitOnPage(ctx, 'login', state, this.loginDeadline(ctx));
       return;
     }
-    await this.submitOnce(ctx, c.view, form.submit, 'Submit login');
+    await this.submitOnce(ctx, state, form.submit, 'Submit login');
   }
 
   private loginDeadline(ctx: StepCtx): number {
@@ -474,55 +552,59 @@ export class RefreshEngine {
   }
 
   /** OTP or CAPTCHA on its own page. */
-  private async handleCode(ctx: StepCtx, kind: 'otp' | 'captcha', page: ParsedPage, c: Classification): Promise<void> {
+  private async handleCode(ctx: StepCtx, kind: 'otp' | 'captcha', r: Read): Promise<void> {
+    const { page, c } = r;
+    const state = kind === 'otp' ? ctx.otp : ctx.captcha;
     if (ctx.mode === 'user_types') {
-      const state = kind === 'otp' ? ctx.otp : ctx.captcha;
       const deadline = (state.deadline ??= this.clock.now() + this.opts.userWaitMs);
-      await this.waitOnPage(ctx, kind, c.view, deadline);
+      await this.waitOnPage(ctx, kind, r.state, deadline);
       return;
     }
-    const form: CodeForm | null =
-      kind === 'otp' ? ctx.adapter.otpForm(page, c) : ctx.adapter.captchaForm(page, c);
+    const captcha = kind === 'captcha' ? ctx.adapter.captchaForm(page, c) : null;
+    const form = kind === 'otp' ? ctx.adapter.otpForm(page, c) : captcha;
     if (!form) return fail('layout_changed');
-    const image = kind === 'captcha' ? ctx.adapter.captchaForm(page, c)?.image : undefined;
     const wrong = kind === 'otp' ? c.notice === 'wrong_otp' : c.notice === 'wrong_captcha';
-    const value = await this.askCode(ctx, kind, c.view, image, wrong);
-    if (value === null) return;
+    const got = await this.askCode(ctx, kind, r, captcha?.image, wrong);
+    if (got === null) return;
 
-    const fresh = await this.guardSameView(ctx, c.view, [form.input]);
-    if (!fresh) return;
-    this.act(ctx, kind === 'otp' ? 'Fill OTP' : 'Fill CAPTCHA');
-    await this.host.fill(form.input, value, ctx.run.signal);
+    const ok = await this.fillOnSamePage(ctx, got.state, form.input, got.value, kind === 'otp' ? 'Fill OTP' : 'Fill CAPTCHA');
+    if (!ok) return;
     if (ctx.mode === 'autofill') {
-      const state = kind === 'otp' ? ctx.otp : ctx.captcha;
-      await this.waitOnPage(ctx, kind, c.view, state.deadline ?? this.clock.now() + this.opts.userWaitMs);
+      await this.waitOnPage(ctx, kind, got.state, state.deadline ?? this.clock.now() + this.opts.userWaitMs);
       return;
     }
-    await this.submitOnce(ctx, c.view, form.submit, kind === 'otp' ? 'Submit OTP' : 'Submit CAPTCHA');
+    await this.submitOnce(ctx, got.state, form.submit, kind === 'otp' ? 'Submit OTP' : 'Submit CAPTCHA');
   }
 
   /**
-   * Gets an OTP or CAPTCHA value from kupraki, or learns that the page moved
-   * on because kupraki entered it on the bank page (then returns null).
-   * OTP: one try; seeing the OTP page again after a submit, or a wrong-OTP
-   * notice, fails at once (otp_wrong). CAPTCHA: up to maxCaptchaAttempts in one
-   * 5-minute window. The window opens at the first prompt and is shared.
+   * Gets an OTP or CAPTCHA value from kupraki, with the page state it applies
+   * to, or null when kupraki submitted on the bank page instead (that counts as
+   * a submission). OTP: one submission; seeing the OTP page again after any
+   * submission, or a wrong-OTP notice, fails at once (otp_wrong). CAPTCHA: up
+   * to maxCaptchaAttempts submissions in one 5-minute window, which opens at
+   * the first prompt and is shared by every try.
    */
   private async askCode(
     ctx: StepCtx,
     kind: 'otp' | 'captcha',
-    view: Classification['view'],
+    r: Read,
     imageSelector: string | undefined,
     wrongNotice: boolean,
-  ): Promise<string | null> {
+  ): Promise<{ value: string; state: PageState } | null> {
     const state = kind === 'otp' ? ctx.otp : ctx.captcha;
     const max = kind === 'otp' ? 1 : this.opts.maxCaptchaAttempts;
     if (kind === 'otp' && (wrongNotice || state.attempts > 0)) fail('otp_wrong');
     if (kind === 'captcha' && state.attempts >= max) fail('captcha_wrong');
     const deadline = (state.deadline ??= this.clock.now() + this.opts.userWaitMs);
+    const timeoutCode: ErrorCode = kind === 'otp' ? 'otp_timeout' : 'captcha_timeout';
 
-    for (;;) {
-      if (this.clock.now() >= deadline) fail(kind === 'otp' ? 'otp_timeout' : 'captcha_timeout');
+    for (let ask = 0; ; ask++) {
+      if (this.clock.now() >= deadline) fail(timeoutCode);
+      if (ask > 0) {
+        // A blank or repeated answer: pause before asking again so a stuck autofill source cannot spin.
+        await this.clock.sleep(Math.min(this.opts.pollMs, Math.max(0, deadline - this.clock.now())), ctx.run.signal);
+        if (this.clock.now() >= deadline) fail(timeoutCode);
+      }
       const image = imageSelector ? await this.host.captureRect(imageSelector, ctx.run.signal) : undefined;
       const req: PromptRequest = {
         runId: ctx.run.run.id,
@@ -535,37 +617,45 @@ export class RefreshEngine {
         image,
       };
       await this.needsUser(ctx, kind, true, req.attempt, max, deadline, image);
-      const result = await this.raceUser(ctx, req, view);
+      const result = await this.raceUser(ctx, req, r.state);
       switch (result.outcome) {
         case 'timeout':
           this.cleared(ctx, 'timeout');
-          return fail(kind === 'otp' ? 'otp_timeout' : 'captcha_timeout');
+          return fail(timeoutCode);
         case 'skipped':
           this.cleared(ctx, 'skipped');
           return fail('user_skipped');
         case 'page_moved_on':
           this.cleared(ctx, 'page_moved_on');
+          state.attempts += 1; // kupraki submitted on the bank page
           await this.setStatus(ctx.run, ctx.step, { status: 'running' });
           return null;
         case 'answered': {
           const value = result.value.trim();
-          // The same value as the last submit, or an empty one, is never submitted again: ask again.
+          // The same value as the last submit, an empty one, or one with a line break is never submitted.
           if (!value || value === state.lastValue || /[\r\n]/.test(value)) continue;
           this.cleared(ctx, 'answered');
           await this.setStatus(ctx.run, ctx.step, { status: 'running' });
+          // Let any navigation kupraki started on the page finish, then make sure it is still the same page.
+          await this.settle(ctx);
+          const now = await this.read(ctx);
+          if (!SAME(now.state, r.state)) {
+            state.attempts += 1;
+            return null;
+          }
           state.attempts += 1;
           state.lastValue = value;
-          return value;
+          return { value, state: now.state };
         }
       }
     }
   }
 
   /**
-   * Races the in-app prompt (typed or SMS autofill), the page leaving `view`
-   * (kupraki answered on the bank page), the deadline, and a run cancel.
+   * Races the in-app prompt (typed or SMS autofill), the page changing (kupraki
+   * answered on the bank page), the deadline, and a run cancel.
    */
-  private async raceUser(ctx: StepCtx, req: PromptRequest, view: Classification['view']): Promise<WaitOutcome> {
+  private async raceUser(ctx: StepCtx, req: PromptRequest, start: PageState): Promise<WaitOutcome> {
     const ac = new AbortController();
     const runSignal = ctx.run.signal;
     const onRunAbort = () => ac.abort();
@@ -587,7 +677,7 @@ export class RefreshEngine {
           },
         ),
       );
-      const moved = quiet(this.pollUntilViewChanges(ctx, view, ac.signal).then((): WaitOutcome => ({ outcome: 'page_moved_on' })));
+      const moved = quiet(this.pollUntilPageChanges(ctx, start, ac.signal).then((): WaitOutcome => ({ outcome: 'page_moved_on' })));
       const timeout = quiet(
         this.clock.sleep(Math.max(0, req.deadline - this.clock.now()), ac.signal).then((): WaitOutcome => ({ outcome: 'timeout' })),
       );
@@ -604,12 +694,13 @@ export class RefreshEngine {
     }
   }
 
-  private async pollUntilViewChanges(ctx: StepCtx, view: Classification['view'], signal: AbortSignal): Promise<void> {
+  /** Resolves once the page is no longer `start`: a new document, another view, or a new notice. */
+  private async pollUntilPageChanges(ctx: StepCtx, start: PageState, signal: AbortSignal): Promise<void> {
     for (;;) {
       await this.clock.sleep(this.opts.pollMs, signal);
       try {
-        const { c } = await this.read(ctx, signal);
-        if (c.view !== view) return;
+        const now = await this.read(ctx, signal, false);
+        if (!SAME(now.state, start)) return;
       } catch (e) {
         if (signal.aborted) throw e;
         if (e instanceof StepFailure) return; // let the main loop see the new page and decide
@@ -619,10 +710,11 @@ export class RefreshEngine {
   }
 
   /**
-   * Waits for kupraki to act on the bank page (user_types and autofill modes).
-   * Before login only the URL is read, so nothing is injected into the page.
+   * Waits for kupraki to act on the bank page (user_types and autofill). It
+   * ends when the page is no longer `start`. Before login in user_types only
+   * the native URL and load id are read, so nothing is injected.
    */
-  private async waitOnPage(ctx: StepCtx, kind: NeedsUserKind, view: Classification['view'], deadline: number): Promise<void> {
+  private async waitOnPage(ctx: StepCtx, kind: NeedsUserKind, start: PageState, deadline: number): Promise<void> {
     await this.needsUser(ctx, kind, false, 1, 1, deadline);
     const startUrl = await this.focusedUrl(ctx);
     const urlOnly = ctx.mode === 'user_types' && (!startUrl || ctx.adapter.urlState(startUrl) !== 'post_login');
@@ -635,11 +727,11 @@ export class RefreshEngine {
       await this.clock.sleep(Math.min(this.opts.pollMs, left), ctx.run.signal);
       if (urlOnly) {
         const url = await this.focusedUrl(ctx);
-        if (url && url !== startUrl && this.isAllowedUrl(ctx.adapter, url) && ctx.adapter.urlState(url) === 'post_login') break;
+        if (url && this.isAllowedUrl(ctx.adapter, url) && ctx.adapter.urlState(url) === 'post_login') break;
       } else {
         try {
-          const { c } = await this.read(ctx);
-          if (c.view !== view || c.notice) break;
+          const now = await this.read(ctx, ctx.run.signal, false);
+          if (!SAME(now.state, start)) break;
         } catch (e) {
           if (e instanceof StepFailure) break;
           if (ctx.run.signal.aborted) throw e;
@@ -651,34 +743,54 @@ export class RefreshEngine {
   }
 
   /**
-   * Re-reads the page right before typing: if kupraki already submitted on the
-   * bank page (the accidental-Enter case from run.py), the view has changed and
-   * nothing is filled. Returns false in that case.
+   * Types into one field, but only on the page the engine decided on: it lets
+   * any navigation settle, re-reads, requires the same document, view and
+   * notice, and passes a guard so the host refuses if the page changes before
+   * it types (a redirect cannot receive a credential). Returns false, without
+   * typing, when the page changed (the accidental-Enter case).
    */
-  private async guardSameView(ctx: StepCtx, view: Classification['view'], selectors: string[]): Promise<boolean> {
-    const { page, c } = await this.read(ctx);
-    if (c.view !== view) return false;
-    for (const sel of selectors) if (!page.doc.querySelector(sel)) fail('layout_changed');
+  private async fillOnSamePage(ctx: StepCtx, expect: PageState, selector: string, value: string | SecretRef, label: string): Promise<boolean> {
+    await this.settle(ctx);
+    const now = await this.read(ctx);
+    if (!SAME(now.state, expect)) return false;
+    const el = now.page.doc.querySelector(selector);
+    if (!el || !isActionable(el)) fail('layout_changed');
+    this.act(ctx, label);
+    try {
+      await this.host.fill(selector, value, guardOf(now.state), ctx.run.signal);
+    } catch (e) {
+      if (e instanceof PageChangedError) return false;
+      throw e;
+    }
     return true;
   }
 
-  /** Clicks submit only if the same view is still showing and the button is present and enabled. */
-  private async submitOnce(ctx: StepCtx, view: Classification['view'], submit: string, label: string): Promise<void> {
-    const { page, c } = await this.read(ctx);
-    if (c.view !== view) return; // kupraki already submitted on the page
-    const btn = page.doc.querySelector(submit);
-    if (!btn) fail('layout_changed');
-    if (isDisabled(btn as Element)) fail('layout_changed');
+  /** Clicks submit only if the same page is still showing and the button is showing and enabled. */
+  private async submitOnce(ctx: StepCtx, expect: PageState, submit: string, label: string): Promise<void> {
+    await this.settle(ctx);
+    const now = await this.read(ctx);
+    if (!SAME(now.state, expect)) return; // kupraki already submitted on the page
+    const btn = now.page.doc.querySelector(submit);
+    if (!btn || !isActionable(btn)) fail('layout_changed');
     this.act(ctx, label);
-    await this.host.click(submit, ctx.run.signal);
+    try {
+      await this.host.click(submit, guardOf(now.state), ctx.run.signal);
+    } catch (e) {
+      if (e instanceof PageChangedError) return;
+      throw e;
+    }
     await this.settle(ctx);
   }
 
-  private async perform(ctx: StepCtx, action: Action): Promise<void> {
+  private async perform(ctx: StepCtx, action: Action, at: PageState): Promise<void> {
     switch (action.type) {
       case 'click':
         this.act(ctx, `Click "${action.label}"`);
-        await this.host.click(action.selector, ctx.run.signal);
+        try {
+          await this.host.click(action.selector, guardOf(at), ctx.run.signal);
+        } catch (e) {
+          if (!(e instanceof PageChangedError)) throw e;
+        }
         await this.settle(ctx);
         return;
       case 'navigate':
@@ -704,15 +816,12 @@ export class RefreshEngine {
     if (kind === 'balance') {
       const reads = ctx.adapter.extractAccounts(page);
       const match = reads.find((r) => r.last4 === account.last4 && (r.kind === null || r.kind === account.kind));
-      if (!match) fail('account_not_found');
-      if (!Number.isFinite(match!.balance)) fail('layout_changed');
-      progress.balance = match!.balance;
+      if (!match) return fail('account_not_found');
+      if (typeof match.balance !== 'number' || !Number.isFinite(match.balance)) fail('layout_changed');
+      progress.balance = match.balance;
     } else {
-      const fds = ctx.adapter.extractFds(page, account);
-      for (const fd of fds) {
-        if (!Number.isFinite(fd.principal) || fd.principal < 0 || !/^\d{4}-\d{2}-\d{2}$/.test(fd.maturityDate)) fail('layout_changed');
-      }
-      progress.fds = fds.map((f) => ({ ...f }));
+      // Rebuilt from known keys only, so nothing else an adapter returns (such as page text) reaches the sink.
+      progress.fds = ctx.adapter.extractFds(page, account).map(cleanFd);
     }
     progress.stepIds.push(ctx.step.id);
   }
@@ -760,46 +869,60 @@ export class RefreshEngine {
     if (p.saved || (p.balance === undefined && p.fds === undefined)) return;
     try {
       await this.saveAccount(ctx, account);
-    } catch {
+    } catch (e) {
+      if (e instanceof RefreshStoreError) throw e;
       // saveAccount already marked the reading steps failed.
     }
   }
 
   // ---- host helpers -----------------------------------------------------------
 
-  private async read(ctx: StepCtx, signal: AbortSignal = ctx.run.signal): Promise<{ page: ParsedPage; c: Classification }> {
-    await this.followNewWindows(ctx, signal);
-    const snap = await this.host.snapshot(signal);
+  /**
+   * Snapshots the focused window and classifies it. A new tab the bank opened
+   * is followed first. A tab still on about:blank is given time to load.
+   */
+  private async read(ctx: StepCtx, signal: AbortSignal = ctx.run.signal, follow = true): Promise<Read> {
+    if (follow) await this.followNewWindows(ctx, signal);
+    let snap = await this.host.snapshot(signal);
+    for (let i = 0; i < 3 && snap.url === 'about:blank'; i++) {
+      await this.host.waitFor({ kind: 'idle' }, this.opts.settleMs, signal);
+      snap = await this.host.snapshot(signal);
+    }
     if (!this.isAllowedUrl(ctx.adapter, snap.url)) fail('unexpected_origin');
     const page: ParsedPage = { url: snap.url, title: snap.title, doc: this.parseHtml(snap.html) };
-    return { page, c: ctx.adapter.classify(page) };
+    const c = ctx.adapter.classify(page);
+    return { page, c, state: { loadId: snap.loadId, view: c.view, notice: c.notice, origin: originOf(snap.url) as string } };
   }
 
-  /** The bank opened a new tab (PNB does after login): switch to the newest one. */
-  private async followNewWindows(ctx: StepCtx, signal: AbortSignal): Promise<void> {
+  /**
+   * The bank opened a new tab (PNB does after login): switch to the newest one
+   * on the bank's origins. A tab on any other site is left alone. A window is
+   * remembered as seen only once handled, so a failed switch is tried again.
+   */
+  private async followNewWindows(ctx: StepCtx, signal: AbortSignal): Promise<string | null> {
     const wins = await this.host.windows(signal);
     const fresh = wins.filter((w) => !ctx.run.knownWindows.has(w.id));
-    for (const w of wins) ctx.run.knownWindows.add(w.id);
-    const target = fresh.length ? fresh[fresh.length - 1] : wins.some((w) => w.focused) ? null : wins[wins.length - 1];
+    const bankTabs = fresh.filter((w) => w.url === 'about:blank' || this.isAllowedUrl(ctx.adapter, w.url));
+    for (const w of fresh) if (!bankTabs.includes(w)) ctx.run.knownWindows.add(w.id);
+    const target = bankTabs[bankTabs.length - 1];
     if (target) {
       this.act(ctx, 'Switch to the new bank tab');
       await this.host.focusWindow(target.id, signal);
-    }
-  }
-
-  private async focusedUrl(ctx: StepCtx): Promise<string | null> {
-    const wins = await this.host.windows(ctx.run.signal);
-    const fresh = wins.filter((w) => !ctx.run.knownWindows.has(w.id));
-    for (const w of wins) ctx.run.knownWindows.add(w.id);
-    if (fresh.length) {
-      const target = fresh[fresh.length - 1];
-      this.act(ctx, 'Switch to the new bank tab');
-      await this.host.focusWindow(target.id, ctx.run.signal);
+      for (const w of bankTabs) ctx.run.knownWindows.add(w.id);
+      await this.host.waitFor({ kind: 'idle' }, this.opts.settleMs, signal);
       return target.url;
     }
     return wins.find((w) => w.focused)?.url ?? null;
   }
 
+  /** The focused window's URL, read natively (no script). Follows a new bank tab first. */
+  private async focusedUrl(ctx: StepCtx): Promise<string | null> {
+    await this.followNewWindows(ctx, ctx.run.signal);
+    const wins = await this.host.windows(ctx.run.signal);
+    return wins.find((w) => w.focused)?.url ?? null;
+  }
+
+  /** Native wait until no navigation is in flight (see the host contract). */
   private async settle(ctx: StepCtx): Promise<void> {
     await this.host.waitFor({ kind: 'idle' }, this.opts.settleMs, ctx.run.signal);
   }
@@ -818,19 +941,19 @@ export class RefreshEngine {
   private async setStatus(rs: RunState, step: RefreshStep, patch: { status: StepStatus; startedAt?: number }): Promise<void> {
     if (step.status === patch.status && patch.startedAt === undefined) return;
     Object.assign(step, patch);
-    await this.store.updateStep(step.id, patch);
+    await this.persist(() => this.store.updateStep(step.id, patch));
     rs.emit({ type: 'step_changed', at: this.clock.now(), runId: rs.run.id, step: this.view(rs, step) });
   }
 
   private async finishStep(rs: RunState, step: RefreshStep, status: StepStatus, errorCode: ErrorCode | null): Promise<void> {
     const patch = { status, errorCode, finishedAt: this.clock.now() };
     Object.assign(step, patch);
-    await this.store.updateStep(step.id, patch);
+    await this.persist(() => this.store.updateStep(step.id, patch));
     rs.emit({ type: 'step_changed', at: this.clock.now(), runId: rs.run.id, step: this.view(rs, step) });
   }
 
-  private async skipRemaining(rs: RunState, from: number, code: ErrorCode): Promise<void> {
-    for (const s of rs.steps.slice(from)) {
+  private async skipRemaining(rs: RunState, code: ErrorCode): Promise<void> {
+    for (const s of rs.steps) {
       if (s.status === 'pending') await this.finishStep(rs, s, 'skipped', code);
     }
   }
@@ -943,8 +1066,35 @@ function groupByLogin(steps: RefreshStep[]): RefreshStep[][] {
   return groups;
 }
 
-function isDisabled(el: Element): boolean {
-  return el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true';
+/**
+ * A field or button the engine may act on: present, enabled and not hidden.
+ * Checked on the parsed snapshot, so only markup counts (inline styles and
+ * attributes); a host that can see layout should refuse an invisible target too.
+ */
+export function isActionable(el: Element): boolean {
+  if (el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true') return false;
+  for (let n: Element | null = el; n; n = n.parentElement) {
+    if (n.hasAttribute('hidden') || n.hasAttribute('inert') || n.getAttribute('aria-hidden') === 'true') return false;
+    const style = (n.getAttribute('style') ?? '').replace(/\s+/g, '').toLowerCase();
+    if (style.includes('display:none') || style.includes('visibility:hidden')) return false;
+    if (n !== el && n.tagName === 'FIELDSET' && n.hasAttribute('disabled')) return false;
+  }
+  return true;
+}
+
+function guardOf(s: PageState): ActGuard {
+  return { origin: s.origin, loadId: s.loadId };
+}
+
+const LAST4 = /^\d{4}$/;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function cleanFd(fd: FdRead): FdRead {
+  if (typeof fd.principal !== 'number' || !Number.isFinite(fd.principal) || fd.principal < 0) fail('layout_changed');
+  if (typeof fd.maturityDate !== 'string' || !ISO_DATE.test(fd.maturityDate)) fail('layout_changed');
+  const out: FdRead = { principal: fd.principal, maturityDate: fd.maturityDate };
+  if (typeof fd.linkedLast4 === 'string' && LAST4.test(fd.linkedLast4)) out.linkedLast4 = fd.linkedLast4;
+  return out;
 }
 
 export function originOf(url: string): string | null {

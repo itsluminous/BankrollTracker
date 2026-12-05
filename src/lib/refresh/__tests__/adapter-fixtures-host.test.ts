@@ -3,6 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { FakeClock } from '../clock';
 import { secretRef } from '../secrets';
+import { PageChangedError } from '../host';
 import { exampleAdapter, parseAmount, parseDate } from '../adapters/example';
 import {
   checkFixture,
@@ -10,6 +11,7 @@ import {
   loadFixtureSet,
   missingFixtures,
   parsePage,
+  undeclaredFixtures,
 } from '../testing/fixture-harness';
 import { blockNetwork, NetworkBlockedError } from '../testing/network-guard';
 import { EXAMPLE_FIXTURES, exampleHost, SENTINEL } from '../testing/scenario';
@@ -18,7 +20,30 @@ blockNetwork();
 
 describeAdapterFixtures(exampleAdapter, EXAMPLE_FIXTURES);
 
+describe('adapter registry', () => {
+  it('every adapter file has a saved-page set under __fixtures__ with the same name', () => {
+    const dir = path.join(__dirname, '..', 'adapters');
+    const names = fs.readdirSync(dir).filter((f) => f.endsWith('.ts')).map((f) => f.replace(/\.ts$/, ''));
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) {
+      expect(fs.existsSync(path.join(__dirname, '..', '__fixtures__', name, 'expected.json'))).toBe(true);
+    }
+  });
+});
+
 describe('fixture harness', () => {
+  it('reports a saved page whose view the adapter does not declare for that layout', () => {
+    const set = loadFixtureSet(EXAMPLE_FIXTURES);
+    const extra = { ...set, fixtures: [...set.fixtures, { ...set.fixtures[0], file: 'mobile/x.html', view: 'captcha' as const, layout: 'mobile' as const }] };
+    expect(undeclaredFixtures(exampleAdapter, extra)).toEqual(['mobile/x.html: captcha/mobile']);
+  });
+
+  it('requires every layout to declare the security prompt', () => {
+    const set = loadFixtureSet(EXAMPLE_FIXTURES);
+    const noPrompt = { ...exampleAdapter, viewsByLayout: { mobile: exampleAdapter.views.filter((v) => v !== 'security_prompt' && v !== 'captcha') } };
+    expect(missingFixtures(noPrompt, set)).toEqual(['views for mobile must include "security_prompt"']);
+  });
+
   it('fails when a declared (view, layout) has no saved page', () => {
     const set = loadFixtureSet(EXAMPLE_FIXTURES);
     const trimmed = { ...set, fixtures: set.fixtures.filter((f) => !(f.view === 'otp' && f.layout === 'mobile')) };
@@ -76,10 +101,11 @@ describe('FakeHost', () => {
     const snap = await host.snapshot();
     expect(snap.html).toContain('m-login');
 
-    await host.fill('input[name="uid"]', secretRef('login-1', 'username'));
-    await host.fill('input[name="pwd"]', secretRef('login-1', 'password'));
-    await host.fill('input[name="cap"]', SENTINEL.captcha);
-    await host.click('button.m-submit');
+    const g = { origin: 'https://m.bank.example', loadId: snap.loadId };
+    await host.fill('input[name="uid"]', secretRef('login-1', 'username'), g);
+    await host.fill('input[name="pwd"]', secretRef('login-1', 'password'), g);
+    await host.fill('input[name="cap"]', SENTINEL.captcha, g);
+    await host.click('button.m-submit', g);
     const wins = await host.windows();
     expect(wins).toHaveLength(2);
     expect(wins[1]).toMatchObject({ url: 'https://m.bank.example/app/home', focused: false });
@@ -91,17 +117,44 @@ describe('FakeHost', () => {
     const clock = new FakeClock();
     const host = exampleHost(clock);
     await host.navigate('https://bank.example/login');
-    await host.fill('#user', secretRef('login-1', 'username'));
-    await host.fill('#pass', secretRef('login-1', 'password'));
-    await host.fill('#user', 'typed-by-test');
+    const g = { origin: 'https://bank.example', loadId: (await host.snapshot()).loadId };
+    await host.fill('#user', secretRef('login-1', 'username'), g);
+    await host.fill('#pass', secretRef('login-1', 'password'), g);
+    await host.fill('#user', 'typed-by-test', g);
     expect(host.fieldValue('#pass')).toBe(SENTINEL.password);
     const log = JSON.stringify(host.log);
     expect(log).not.toContain(SENTINEL.password);
     expect(log).not.toContain(SENTINEL.username);
     expect(log).not.toContain('typed-by-test');
-    await expect(host.fill('#missing', secretRef('login-1', 'password'))).rejects.toThrow('element not found');
-    const err = await host.fill('#user', secretRef('nobody', 'password')).catch((e: Error) => e);
+    await expect(host.fill('#missing', secretRef('login-1', 'password'), g)).rejects.toThrow('element not found');
+    const err = await host.fill('#user', secretRef('nobody', 'password'), g).catch((e: Error) => e);
     expect(String((err as Error).message)).not.toContain(SENTINEL.password);
+  });
+
+  it('refuses to fill or click on a different document or origin than the guard names', async () => {
+    const clock = new FakeClock();
+    const host = exampleHost(clock);
+    await host.navigate('https://bank.example/login');
+    const g = { origin: 'https://bank.example', loadId: (await host.snapshot()).loadId };
+    host.userNavigate('https://bank.example/login'); // same URL, new document
+    await expect(host.fill('#user', secretRef('login-1', 'password'), g)).rejects.toBeInstanceOf(PageChangedError);
+    await expect(host.click('#login-btn', g)).rejects.toBeInstanceOf(PageChangedError);
+    await expect(host.fill('#user', 'x', { ...g, loadId: (await host.snapshot()).loadId, origin: 'https://evil.example' })).rejects.toBeInstanceOf(
+      PageChangedError,
+    );
+    expect(host.fieldValue('#user')).toBeUndefined();
+  });
+
+  it('keeps showing the old page while a submit started on the page is still loading', async () => {
+    const clock = new FakeClock();
+    const host = exampleHost(clock);
+    await host.navigate('https://bank.example/login/otp');
+    host.userSubmits('https://bank.example/app/home', 3000);
+    expect((await host.snapshot()).url).toBe('https://bank.example/login/otp');
+    const idle = host.waitFor({ kind: 'idle' }, 10_000);
+    clock.advance(3000);
+    await expect(idle).resolves.toBe(true);
+    expect((await host.snapshot()).url).toBe('https://bank.example/app/home');
   });
 
   it('waits for a URL on the fake clock and times out', async () => {

@@ -2,8 +2,9 @@
  * Shared types for the in-app bank refresh engine.
  *
  * Nothing in this module holds a secret. Credentials travel only as
- * SecretRef handles (see secrets.ts); OTP and CAPTCHA answers exist only
- * inside the engine for the length of one fill call.
+ * SecretRef handles (see secrets.ts); an OTP or CAPTCHA answer lives only in
+ * the engine's per-step context (to refuse submitting the same value twice)
+ * and is dropped when the step ends.
  */
 
 /** Which kind of bank page the host is showing. */
@@ -43,6 +44,12 @@ export interface Classification {
 /** What the host returns for the focused bank window. */
 export interface PageSnapshot {
   windowId: string;
+  /**
+   * Changes every time the window loads a new document. The engine uses it to
+   * tell that kupraki submitted something on the bank page, and passes it back
+   * on fill and click so the host refuses to act on a different page.
+   */
+  loadId: string;
   url: string;
   title: string;
   /** Serialized DOM. Parsed inertly; never stored, logged or sent anywhere. */
@@ -54,6 +61,8 @@ export interface WindowInfo {
   id: string;
   url: string;
   title: string;
+  /** Same as PageSnapshot.loadId, tracked natively from page-load callbacks. */
+  loadId: string;
   focused: boolean;
 }
 

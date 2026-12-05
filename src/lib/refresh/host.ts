@@ -1,6 +1,26 @@
 import type { CapturedImage, PageSnapshot, WindowInfo } from './types';
 import type { SecretRef } from './secrets';
 
+/**
+ * Passed with every fill and click: the host must refuse (throw
+ * PageChangedError, without typing or clicking) unless the focused window
+ * still shows this document from this origin. The check must be atomic with
+ * the action, inside the host, and for a fill it must come after the
+ * SecretRef is resolved, right before typing, so a redirect at any point
+ * before the keystrokes cannot receive a credential.
+ */
+export interface ActGuard {
+  origin: string;
+  loadId: string;
+}
+
+export class PageChangedError extends Error {
+  constructor() {
+    super('The bank page changed before the action');
+    this.name = 'PageChangedError';
+  }
+}
+
 export type WaitCondition =
   /** No navigation in flight in the focused window. */
   | { kind: 'idle' }
@@ -18,6 +38,10 @@ export type WaitCondition =
  *   script into the bank page. In `user_types` login mode the engine uses only
  *   these until the adapter sees a post-login URL, so the bank's login page
  *   sees an untouched browser.
+ * - `waitFor` with `idle` or `url` must also be native (page-load callbacks
+ *   and the WebView URL, no script). `idle` must report a navigation that has
+ *   started but not finished as not idle (the accidental-Enter case). Only
+ *   `selector` waits may run script.
  * - `snapshot`, `fill`, `click`, `captureRect` and `waitFor` may run script in
  *   the page. Selectors and values are DATA: pass them as arguments (for
  *   example JSON-encoded), never by splicing them into script source.
@@ -30,8 +54,8 @@ export type WaitCondition =
  */
 export interface RefreshHost {
   snapshot(signal?: AbortSignal): Promise<PageSnapshot>;
-  fill(selector: string, value: string | SecretRef, signal?: AbortSignal): Promise<void>;
-  click(selector: string, signal?: AbortSignal): Promise<void>;
+  fill(selector: string, value: string | SecretRef, guard: ActGuard, signal?: AbortSignal): Promise<void>;
+  click(selector: string, guard: ActGuard, signal?: AbortSignal): Promise<void>;
   navigate(url: string, signal?: AbortSignal): Promise<void>;
   /** Resolves true when the condition holds, false on timeout. */
   waitFor(condition: WaitCondition, timeoutMs: number, signal?: AbortSignal): Promise<boolean>;
