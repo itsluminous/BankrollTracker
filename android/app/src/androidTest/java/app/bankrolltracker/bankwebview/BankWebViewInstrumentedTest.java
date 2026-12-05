@@ -54,6 +54,8 @@ public class BankWebViewInstrumentedTest {
     private Activity activity;
     private BankWebViewController c;
     private final List<String> events = Collections.synchronizedList(new ArrayList<>());
+    /** Hosts of every main-frame request the controller let through to the network layer. */
+    private final List<String> passedOn = Collections.synchronizedList(new ArrayList<>());
 
     private interface Op {
         void run(BankWebViewController.Result r);
@@ -103,7 +105,10 @@ public class BankWebViewInstrumentedTest {
             .build();
         onMain(() -> {
             c = new BankWebViewController(activity, ((BridgeActivity) activity).getBridge().getWebView(),
-                (name, id) -> events.add(name + ":" + id), req -> loader.shouldInterceptRequest(req.getUrl()));
+                (name, id) -> events.add(name + ":" + id), req -> {
+                    if (req.isForMainFrame()) passedOn.add(req.getUrl().getHost());
+                    return loader.shouldInterceptRequest(req.getUrl());
+                });
             c.setVisible(true);
         });
         assertNull(call(r -> c.setScope(Collections.singletonList(ORIGIN), r)).code);
@@ -159,6 +164,9 @@ public class BankWebViewInstrumentedTest {
         assertTrue(html.contains("id=\"login\""));
         assertFalse("password default value stripped", html.contains("default-should-strip"));
         assertFalse("hidden value stripped", html.contains("hidden-token-should-strip"));
+        assertFalse("a text value mirrored into the attribute is stripped", html.contains("mirrored-should-strip"));
+        assertFalse("data-* on fields stripped", html.contains("data-should-strip"));
+        assertFalse("textarea text stripped", html.contains("textarea-should-strip"));
         assertEquals("Test Bank - Login", snap.get("title"));
 
         WindowState.Guard g = guardOf(snap, Collections.<String>emptyList());
@@ -214,15 +222,18 @@ public class BankWebViewInstrumentedTest {
         events.clear();
         Map<String, Object> fresh = waitFor("login.html");
         WindowState.Guard g2 = guardOf(fresh, Collections.<String>emptyList());
-        assertNull(call(r -> c.click("#extpost-btn", g2, r)).code);
+        // The engine never types into, or submits, a form that posts to another origin.
+        assertEquals(Codes.OUT_OF_SCOPE, call(r -> c.fill("#extpost-field", SECRET, g2, r)).code);
+        assertEquals(Codes.OUT_OF_SCOPE, call(r -> c.click("#extpost-btn", g2, r)).code);
+        // A page script that posts there anyway is stopped before the request leaves the phone,
+        // and the bank page stays where it was.
+        assertNull(call(r -> c.click("#script-post", g2, r)).code);
         SystemClock.sleep(2000);
         Map<String, Object> s2 = call(r -> c.snapshot(r)).data;
-        assertFalse("a form POST to another origin never commits there", String.valueOf(s2.get("url")).contains("example.com"));
+        assertTrue(String.valueOf(s2.get("url")).startsWith(BASE));
         assertTrue(events.contains("navigationBlocked:win-1"));
-        // Out of scope pages (about:blank here) are never scripted: the snapshot is the empty placeholder.
-        if (!String.valueOf(s2.get("url")).startsWith(BASE)) {
-            assertEquals("<html><head></head><body></body></html>", s2.get("html"));
-        }
+        assertFalse("no request to example.com reached the network layer", passedOn.contains("example.com"));
+        assertTrue(passedOn.contains("appassets.androidplatform.net"));
     }
 
     @Test
@@ -252,6 +263,7 @@ public class BankWebViewInstrumentedTest {
     public void otpTypedWhenSmsAutofillIsUnavailableAndCaptchaCrop() throws Exception {
         // This emulator image (AOSP) has no Google Play services, so SMS User Consent is unavailable.
         boolean sms = SmsConsent.isAvailable(activity);
+        org.junit.Assume.assumeFalse("this check is for phones without Play services", sms);
         Res smsRes = call(r -> new SmsConsent(activity).start(new SmsConsent.Listener() {
             @Override
             public void onConsentIntent(android.content.Intent consent) {
@@ -263,7 +275,9 @@ public class BankWebViewInstrumentedTest {
                 r.fail(code);
             }
         }));
-        if (!sms) assertEquals(Codes.SMS_UNAVAILABLE, smsRes.code);
+        if (!sms) {
+            assertEquals(Codes.SMS_UNAVAILABLE, smsRes.code);
+        }
 
         open("otp.html");
         Map<String, Object> snap = waitFor("otp.html");
@@ -279,6 +293,7 @@ public class BankWebViewInstrumentedTest {
         assertNotNull(bmp);
         assertTrue(bmp.getWidth() > 50 && bmp.getHeight() > 20);
         assertTrue("the crop is not blank", distinctColors(bmp) > 2);
+        assertTrue("the crop is the CAPTCHA (its stripe colours)", hasColourNear(bmp, 0xffe082) && hasColourNear(bmp, 0xffd54f));
         screenshot("plugin-otp-manual");
     }
 
@@ -304,6 +319,71 @@ public class BankWebViewInstrumentedTest {
     }
 
     @Test
+    public void refusesToActWhileTheBankPageIsHiddenOrTiny() throws Exception {
+        open("login.html");
+        Map<String, Object> snap = waitFor("login.html");
+        WindowState.Guard g = guardOf(snap, Collections.<String>emptyList());
+        onMain(() -> c.setVisible(false));
+        assertEquals(Codes.NOT_VISIBLE, call(r -> c.fill("#user", SECRET, g, r)).code);
+        assertEquals(Codes.NOT_VISIBLE, call(r -> c.click("#submit", g, r)).code);
+        onMain(() -> {
+            c.setVisible(true);
+            c.setBounds(new int[] {0, 0, 40, 40});
+        });
+        SystemClock.sleep(300);
+        assertEquals(Codes.NOT_VISIBLE, call(r -> c.fill("#user", SECRET, g, r)).code);
+        onMain(() -> c.setBounds(null));
+        SystemClock.sleep(300);
+        assertNull(call(r -> c.fill("#user", "demo-user", g, r)).code);
+    }
+
+    @Test
+    public void guardedNavigateWorksWithoutAnySnapshotWhenThereAreNoBlockers() throws Exception {
+        open("login.html");
+        waitFor("login.html");
+        // A fresh document the engine never read (user_types): build the guard from windows() only.
+        assertNull(call(r -> c.navigate(BASE + "otp.html", null, r)).code);
+        long end = SystemClock.uptimeMillis() + 10_000;
+        Map<?, ?> win = null;
+        while (SystemClock.uptimeMillis() < end) {
+            call(r -> c.waitIdle(5000, r));
+            win = (Map<?, ?>) ((List<?>) call(r -> c.windows(r)).data.get("windows")).get(0);
+            if (String.valueOf(win.get("url")).endsWith("otp.html")) break;
+            SystemClock.sleep(150);
+        }
+        WindowState.Guard g = new WindowState.Guard(ORIGIN, (String) win.get("loadId"), ((Number) win.get("navSeq")).intValue(),
+            Collections.<String>emptyList());
+        assertNull(call(r -> c.navigate(BASE + "home.html", g, r)).code);
+        waitFor("home.html");
+        WindowState.Guard withBlockers = new WindowState.Guard(ORIGIN, "unread-load", 0, Collections.singletonList("#banner"));
+        assertEquals(Codes.PAGE_CHANGED, call(r -> c.navigate(BASE + "login.html", withBlockers, r)).code);
+    }
+
+    @Test
+    public void aPopupThatClosesItselfHandsFocusBackToTheBankWindow() throws Exception {
+        open("login.html");
+        Map<String, Object> snap = waitFor("login.html");
+        assertNull(call(r -> c.click("#newwin", guardOf(snap, Collections.<String>emptyList()), r)).code);
+        long end = SystemClock.uptimeMillis() + 10_000;
+        while (SystemClock.uptimeMillis() < end && ((List<?>) call(r -> c.windows(r)).data.get("windows")).size() < 2) {
+            SystemClock.sleep(200);
+        }
+        assertNull(call(r -> c.focusWindow("win-2", r)).code);
+        Map<String, Object> child = waitFor("child.html");
+        assertNull(call(r -> c.click("#close", guardOf(child, Collections.<String>emptyList()), r)).code);
+        end = SystemClock.uptimeMillis() + 10_000;
+        List<?> wins = null;
+        while (SystemClock.uptimeMillis() < end) {
+            wins = (List<?>) call(r -> c.windows(r)).data.get("windows");
+            if (wins.size() == 1) break;
+            SystemClock.sleep(200);
+        }
+        assertEquals(1, wins.size());
+        assertEquals(Boolean.TRUE, ((Map<?, ?>) wins.get(0)).get("focused"));
+        assertTrue(events.contains("windowClosed:win-2"));
+    }
+
+    @Test
     public void aDifferentScopeClosesTheOldBanksWindows() throws Exception {
         open("login.html");
         waitFor("login.html");
@@ -311,6 +391,19 @@ public class BankWebViewInstrumentedTest {
         assertNull(call(r -> c.setScope(Arrays.asList("https://example.com"), r)).code);
         assertEquals(0, ((List<?>) call(r -> c.windows(r)).data.get("windows")).size());
         assertEquals(Codes.BAD_ARGUMENT, call(r -> c.setScope(Arrays.asList("http://example.com"), r)).code);
+    }
+
+    private static boolean hasColourNear(Bitmap b, int rgb) {
+        for (int y = 0; y < b.getHeight(); y += 2) {
+            for (int x = 0; x < b.getWidth(); x += 2) {
+                int p = b.getPixel(x, y);
+                int dr = Math.abs(((p >> 16) & 0xff) - ((rgb >> 16) & 0xff));
+                int dg = Math.abs(((p >> 8) & 0xff) - ((rgb >> 8) & 0xff));
+                int db = Math.abs((p & 0xff) - (rgb & 0xff));
+                if (dr + dg + db < 12) return true;
+            }
+        }
+        return false;
     }
 
     private static int distinctColors(Bitmap b) {

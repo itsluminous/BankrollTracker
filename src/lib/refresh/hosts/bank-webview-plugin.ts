@@ -15,6 +15,7 @@ export type NativeErrorCode =
   | 'BAD_SELECTOR'
   | 'BAD_ARGUMENT'
   | 'NO_WINDOW'
+  | 'NOT_VISIBLE'
   | 'TOO_LARGE'
   | 'CAPTURE_FAILED'
   | 'SCRIPT_ERROR'
@@ -78,6 +79,8 @@ export interface BankWebViewPlugin {
   click(o: { selector: string; guard: NativeGuard }): Promise<void>;
   waitIdle(o: { timeoutMs: number }): Promise<{ ok: boolean }>;
   waitSelector(o: { selector: string; timeoutMs: number }): Promise<{ ok: boolean }>;
+  /** Ends every running idle or selector wait (each resolves {ok:false}), so an aborted wait stops scripting the page. */
+  cancelWaits(): Promise<void>;
   captureRect(o: { selector: string }): Promise<{ mime: string; base64: string; width: number; height: number }>;
   windows(): Promise<{ windows: NativeWindow[] }>;
   focusWindow(o: { windowId: string }): Promise<void>;

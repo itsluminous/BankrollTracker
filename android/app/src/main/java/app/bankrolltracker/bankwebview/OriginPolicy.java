@@ -52,6 +52,10 @@ public final class OriginPolicy {
         return origin != null && origins.contains(origin);
     }
 
+    public List<String> origins() {
+        return new java.util.ArrayList<>(origins);
+    }
+
     public boolean isEmpty() {
         return origins.isEmpty();
     }

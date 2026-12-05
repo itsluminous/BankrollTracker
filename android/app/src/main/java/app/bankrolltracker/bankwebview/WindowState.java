@@ -13,9 +13,13 @@ import java.util.UUID;
  *   (shouldInterceptRequest, which also sees POST submits) and again when a
  *   document commits (onPageStarted).
  * - loadId changes on every committed document.
- * - pending is true from the start of a main-frame navigation until it
- *   finishes, so an Enter the person pressed is noticed before the new page
- *   arrives.
+ * - pending is true from the start of a main-frame navigation until the
+ *   document it committed finishes, so an Enter the person pressed is noticed
+ *   before the new page arrives. A late "finished" of an earlier document
+ *   does not clear a navigation requested after that document started. A
+ *   request that never commits a document (a download, a 204, a refused
+ *   redirect) is ended by its own callback, or after STALE_MS once the view
+ *   reports loading complete.
  * - docToken is the document's performance.timeOrigin, learned from the
  *   first snapshot of this load; fill, click and captureRect scripts compare
  *   it in the page, so a document that replaced the one the engine read is
@@ -29,6 +33,13 @@ public final class WindowState {
     private boolean pending;
     private String docToken;
     private String docTokenLoadId;
+    /** Main-frame requests seen, and how many had been seen when the current document started. */
+    private int requests;
+    private int requestsAtStart;
+    private long requestedAtMs;
+
+    /** A request older than this with nothing loading is treated as ended. */
+    public static final long STALE_MS = 10_000;
 
     public WindowState(String id) {
         this.id = id;
@@ -39,26 +50,38 @@ public final class WindowState {
         return "load-" + UUID.randomUUID();
     }
 
-    public synchronized void navigationRequested() {
+    public synchronized void navigationRequested(long nowMs) {
         navSeq++;
+        requests++;
+        requestedAtMs = nowMs;
         pending = true;
     }
 
     public synchronized void documentStarted() {
         navSeq++;
         pending = true;
+        requestsAtStart = requests;
         loadId = newLoadId();
         docToken = null;
         docTokenLoadId = null;
     }
 
+    /** The current document finished; a navigation requested after it started keeps the window busy. */
     public synchronized void documentFinished() {
+        if (requests == requestsAtStart) pending = false;
+    }
+
+    /** A main-frame load was refused, failed or became a download: nothing is in flight any more. */
+    public synchronized void navigationEnded() {
+        requestsAtStart = requests;
         pending = false;
     }
 
-    /** A main-frame load was refused or failed: nothing is in flight any more. */
-    public synchronized void navigationEnded() {
-        pending = false;
+    /** Ends a request that never produced a document, once the view has finished loading for STALE_MS. */
+    public synchronized void expireStale(long nowMs, boolean viewIdle) {
+        if (pending && viewIdle && requests != requestsAtStart && nowMs - requestedAtMs >= STALE_MS) {
+            navigationEnded();
+        }
     }
 
     public synchronized String loadId() {
@@ -107,13 +130,20 @@ public final class WindowState {
      * scope. The page-side half (blockers, same document) runs in the script.
      */
     public synchronized boolean matches(Guard g, String currentUrl, OriginPolicy scope) {
+        return matchesNative(g, currentUrl, scope) && docToken(g.loadId) != null;
+    }
+
+    /**
+     * The same checks without the document token, for a guarded navigate,
+     * which must work (without script) on a page the engine never snapshotted.
+     */
+    public synchronized boolean matchesNative(Guard g, String currentUrl, OriginPolicy scope) {
         if (g == null || g.origin == null || g.loadId == null) return false;
         String origin = OriginPolicy.originOf(currentUrl);
         return !pending
             && g.loadId.equals(loadId)
             && g.navSeq == navSeq
             && g.origin.equals(origin)
-            && scope.allows(currentUrl)
-            && docToken(g.loadId) != null;
+            && scope.allows(currentUrl);
     }
 }

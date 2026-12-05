@@ -15,6 +15,7 @@ import org.junit.Test;
 
 public class BankWebViewCoreTest {
 
+    private static final List<String> ORIGINS = Arrays.asList("https://bank.example", "https://m.bank.example");
     private static final OriginPolicy BANK = OriginPolicy.of(Arrays.asList("https://bank.example", "https://m.bank.example"));
 
     // ---- OriginPolicy -------------------------------------------------------------
@@ -111,8 +112,8 @@ public class BankWebViewCoreTest {
         List<String> blockers = Collections.singletonList("[data-modal=\"reset\"]");
         String[] scripts = {
             ScriptBuilder.snapshot("https://bank.example"),
-            ScriptBuilder.fill("https://bank.example", "123.4", sel, val, blockers),
-            ScriptBuilder.click("https://bank.example", "123.4", sel, blockers),
+            ScriptBuilder.fill("https://bank.example", "123.4", sel, val, blockers, ORIGINS),
+            ScriptBuilder.click("https://bank.example", "123.4", sel, blockers, ORIGINS),
             ScriptBuilder.blockers("https://bank.example", "123.4", blockers),
             ScriptBuilder.hasSelector("https://bank.example", sel),
             ScriptBuilder.rect("https://bank.example", "123.4", sel),
@@ -138,23 +139,33 @@ public class BankWebViewCoreTest {
     public void actingScriptsCheckTheDocumentAndBlockers() {
         List<String> b = Collections.singletonList(".modal");
         for (String s : new String[] {
-            ScriptBuilder.fill("https://bank.example", "1", "#a", "v", b),
-            ScriptBuilder.click("https://bank.example", "1", "#a", b),
+            ScriptBuilder.fill("https://bank.example", "1", "#a", "v", b, ORIGINS),
+            ScriptBuilder.click("https://bank.example", "1", "#a", b, ORIGINS),
         }) {
             assertTrue(s.contains("String(performance.timeOrigin)!==A.d"));
             assertTrue(s.contains("A.b.length"));
             assertTrue(s.contains("getComputedStyle"));
         }
-        assertTrue(ScriptBuilder.fill("https://bank.example", "1", "#a", "v", b).contains("A.v=null"));
+        String fill = ScriptBuilder.fill("https://bank.example", "1", "#a", "v", b, ORIGINS);
+        assertTrue(fill.contains("A.v=null"));
+        // The form the field belongs to must post to an allowed origin; read through Element.prototype
+        // so a field named "action" or "getAttribute" cannot change the answer.
+        for (String s : new String[] {fill, ScriptBuilder.click("https://bank.example", "1", "#a", b, ORIGINS)}) {
+            assertTrue(s.contains("if(!formOk(el))return {e:'OUT_OF_SCOPE'}"));
+            assertTrue(s.contains("Element.prototype.getAttribute"));
+            assertTrue(s.contains("\"a\":[\"https://bank.example\",\"https://m.bank.example\"]"));
+        }
     }
 
     @Test
     public void snapshotStripsScriptsAndSensitiveValues() {
         String s = ScriptBuilder.snapshot("https://bank.example");
         assertTrue(s.contains("querySelectorAll('script')"));
-        assertTrue(s.contains("t==='password'||t==='hidden'"));
-        assertTrue(s.contains("one-time-code"));
-        assertTrue(s.contains("removeAttribute('value')"));
+        // Every field value is dropped (not only password and hidden), plus textarea text and data-* on fields.
+        assertTrue(s.contains("querySelectorAll('input,textarea,select')"));
+        assertTrue(s.contains("keep.indexOf(t)<0)el.removeAttribute('value')"));
+        assertTrue(s.contains("el.textContent=''"));
+        assertTrue(s.contains("indexOf('data-')===0"));
         assertFalse(s.contains("addEventListener"));
         assertFalse(s.contains("XMLHttpRequest"));
         assertFalse(s.contains("fetch("));
@@ -162,8 +173,8 @@ public class BankWebViewCoreTest {
 
     @Test
     public void noScriptUsesAnAppBridge() {
-        String all = ScriptBuilder.snapshot("https://a.b") + ScriptBuilder.fill("https://a.b", "1", "#a", "v", Collections.<String>emptyList())
-            + ScriptBuilder.click("https://a.b", "1", "#a", Collections.<String>emptyList()) + ScriptBuilder.rect("https://a.b", "1", "#a");
+        String all = ScriptBuilder.snapshot("https://a.b") + ScriptBuilder.fill("https://a.b", "1", "#a", "v", Collections.<String>emptyList(), ORIGINS)
+            + ScriptBuilder.click("https://a.b", "1", "#a", Collections.<String>emptyList(), ORIGINS) + ScriptBuilder.rect("https://a.b", "1", "#a");
         for (String banned : new String[] {"Capacitor", "androidBridge", "postMessage", "window.open", "localStorage", "document.cookie"}) {
             assertFalse(banned, all.contains(banned));
         }
@@ -174,7 +185,7 @@ public class BankWebViewCoreTest {
     @Test
     public void guardMatchesOnlyTheSameSettledDocument() {
         WindowState w = new WindowState("win-1");
-        w.navigationRequested();
+        w.navigationRequested(0);
         w.documentStarted();
         w.documentFinished();
         String load = w.loadId();
@@ -189,7 +200,7 @@ public class BankWebViewCoreTest {
         assertFalse(w.matches(new WindowState.Guard("https://bank.example", load, w.navSeq() - 1, null), url, BANK));
         assertFalse(w.matches(null, url, BANK));
 
-        w.navigationRequested(); // the person pressed Enter
+        w.navigationRequested(0); // the person pressed Enter
         assertTrue(w.pending());
         assertFalse(w.matches(new WindowState.Guard("https://bank.example", load, w.navSeq(), null), url, BANK));
         w.documentStarted();
@@ -197,6 +208,52 @@ public class BankWebViewCoreTest {
         assertNull(w.docToken(w.loadId()));
         w.learnDocToken(load, "stale"); // a late result for the old load is ignored
         assertNull(w.docToken(w.loadId()));
+    }
+
+    @Test
+    public void aLateFinishOfTheOldDocumentDoesNotClearANewerNavigation() {
+        WindowState w = new WindowState("win-1");
+        w.navigationRequested(0);
+        w.documentStarted();      // A commits
+        w.navigationRequested(5); // B requested (the person pressed Enter)
+        w.documentFinished();     // A's late onPageFinished
+        assertTrue("B is still in flight", w.pending());
+        w.documentStarted();      // B commits
+        w.documentFinished();
+        assertFalse(w.pending());
+    }
+
+    @Test
+    public void aRequestThatNeverCommitsEndsByCallbackOrGoesStale() {
+        WindowState w = new WindowState("win-1");
+        w.navigationRequested(0);
+        w.documentStarted();
+        w.documentFinished();
+        w.navigationRequested(1000); // a download, a 204 or a refused redirect: no document follows
+        assertTrue(w.pending());
+        w.expireStale(1000 + WindowState.STALE_MS - 1, true);
+        assertTrue("not stale yet", w.pending());
+        w.expireStale(1000 + WindowState.STALE_MS, false);
+        assertTrue("the view is still loading", w.pending());
+        w.expireStale(1000 + WindowState.STALE_MS, true);
+        assertFalse(w.pending());
+        w.navigationRequested(2000);
+        w.navigationEnded(); // download listener or refused redirect
+        assertFalse(w.pending());
+    }
+
+    @Test
+    public void guardedNavigateNeedsOnlyTheNativeHalfOfTheGuard() {
+        WindowState w = new WindowState("win-1");
+        w.navigationRequested(0);
+        w.documentStarted();
+        w.documentFinished();
+        WindowState.Guard g = new WindowState.Guard("https://bank.example", w.loadId(), w.navSeq(), null);
+        // Built from windows() on a page never snapshotted (user_types login): no document token.
+        assertFalse(w.matches(g, "https://bank.example/login", BANK));
+        assertTrue(w.matchesNative(g, "https://bank.example/login", BANK));
+        w.navigationRequested(1);
+        assertFalse(w.matchesNative(g, "https://bank.example/login", BANK));
     }
 
     // ---- LayoutInfo, Args ------------------------------------------------------------
@@ -266,7 +323,12 @@ public class BankWebViewCoreTest {
         assertEquals("482915", OtpExtractor.extract("482915 is your OTP for login. Do not share it. -Bank"));
         assertEquals("4829", OtpExtractor.extract("Your one time password is 4829"));
         assertEquals("123456", OtpExtractor.extract("OTP 123456. Repeat: 123456"));
-        assertNull(OtpExtractor.extract("OTP 482915 for txn of Rs 25000 on a/c XX1234"));
+        assertEquals("482915", OtpExtractor.extract("OTP 482915 for txn of Rs 25000 on a/c XX1234"));
+        assertEquals("482915", OtpExtractor.extract("Dear customer, 482915 is the OTP. A/c ending 4321. Call 18001234 for help"));
+        assertNull("the code is not numeric; the account ending must not be used",
+            OtpExtractor.extract("Your OTP is AB12CD. A/c XX 4321"));
+        assertNull("two plain numbers, no keyword", OtpExtractor.extract("482915 and 731402"));
+        assertEquals("731402", OtpExtractor.extract("Ref 482915. Your one-time password is 731402"));
         assertNull(OtpExtractor.extract("No code here"));
         assertNull(OtpExtractor.extract("123"));
         assertNull(OtpExtractor.extract("call 1800123456789"));

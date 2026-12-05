@@ -53,9 +53,12 @@ public class BankWebViewPlugin extends Plugin {
         if (controller != null) controller.dispose();
     }
 
-    private void onMain(Runnable r) {
+    private void onMain(PluginCall call, Runnable r) {
         Activity a = getActivity();
-        if (a == null) return;
+        if (a == null || controller == null) {
+            call.reject(Codes.CLOSED, Codes.CLOSED);
+            return;
+        }
         a.runOnUiThread(r);
     }
 
@@ -84,7 +87,7 @@ public class BankWebViewPlugin extends Plugin {
             call.reject(Codes.BAD_ARGUMENT, Codes.BAD_ARGUMENT);
             return;
         }
-        onMain(() -> controller.setScope(origins, reply(call)));
+        onMain(call, () -> controller.setScope(origins, reply(call)));
     }
 
     @PluginMethod
@@ -101,12 +104,12 @@ public class BankWebViewPlugin extends Plugin {
             call.reject(Codes.BAD_ARGUMENT, Codes.BAD_ARGUMENT);
             return;
         }
-        onMain(() -> controller.navigate(url, guard, reply(call)));
+        onMain(call, () -> controller.navigate(url, guard, reply(call)));
     }
 
     @PluginMethod
     public void snapshot(PluginCall call) {
-        onMain(() -> controller.snapshot(reply(call)));
+        onMain(call, () -> controller.snapshot(reply(call)));
     }
 
     @PluginMethod
@@ -129,7 +132,7 @@ public class BankWebViewPlugin extends Plugin {
             call.reject(Codes.BAD_ARGUMENT, Codes.BAD_ARGUMENT);
             return;
         }
-        onMain(() -> controller.fill(selector, value, guard, reply(call)));
+        onMain(call, () -> controller.fill(selector, value, guard, reply(call)));
     }
 
     @PluginMethod
@@ -147,13 +150,13 @@ public class BankWebViewPlugin extends Plugin {
             call.reject(Codes.BAD_ARGUMENT, Codes.BAD_ARGUMENT);
             return;
         }
-        onMain(() -> controller.click(selector, guard, reply(call)));
+        onMain(call, () -> controller.click(selector, guard, reply(call)));
     }
 
     @PluginMethod
     public void waitIdle(PluginCall call) {
         final long timeout = timeout(call);
-        onMain(() -> controller.waitIdle(timeout, reply(call)));
+        onMain(call, () -> controller.waitIdle(timeout, reply(call)));
     }
 
     @PluginMethod
@@ -166,7 +169,15 @@ public class BankWebViewPlugin extends Plugin {
             return;
         }
         final long timeout = timeout(call);
-        onMain(() -> controller.waitSelector(selector, timeout, reply(call)));
+        onMain(call, () -> controller.waitSelector(selector, timeout, reply(call)));
+    }
+
+    @PluginMethod
+    public void cancelWaits(PluginCall call) {
+        onMain(call, () -> {
+            controller.cancelWaits();
+            call.resolve();
+        });
     }
 
     @PluginMethod
@@ -178,30 +189,30 @@ public class BankWebViewPlugin extends Plugin {
             call.reject(Codes.BAD_ARGUMENT, Codes.BAD_ARGUMENT);
             return;
         }
-        onMain(() -> controller.captureRect(selector, reply(call)));
+        onMain(call, () -> controller.captureRect(selector, reply(call)));
     }
 
     @PluginMethod
     public void windows(PluginCall call) {
-        onMain(() -> controller.windows(reply(call)));
+        onMain(call, () -> controller.windows(reply(call)));
     }
 
     @PluginMethod
     public void focusWindow(PluginCall call) {
         final String id = call.getString("windowId");
-        onMain(() -> controller.focusWindow(id, reply(call)));
+        onMain(call, () -> controller.focusWindow(id, reply(call)));
     }
 
     @PluginMethod
     public void closeWindow(PluginCall call) {
         final String id = call.getString("windowId");
-        onMain(() -> controller.closeWindow(id, reply(call)));
+        onMain(call, () -> controller.closeWindow(id, reply(call)));
     }
 
     @PluginMethod
     public void setVisible(PluginCall call) {
         final boolean visible = Boolean.TRUE.equals(call.getBoolean("visible", false));
-        onMain(() -> {
+        onMain(call, () -> {
             controller.setVisible(visible);
             call.resolve();
         });
@@ -220,7 +231,7 @@ public class BankWebViewPlugin extends Plugin {
                 return;
             }
         }
-        onMain(() -> {
+        onMain(call, () -> {
             controller.setBounds(rect);
             call.resolve();
         });
@@ -228,12 +239,12 @@ public class BankWebViewPlugin extends Plugin {
 
     @PluginMethod
     public void viewInfo(PluginCall call) {
-        onMain(() -> controller.viewInfo(reply(call)));
+        onMain(call, () -> controller.viewInfo(reply(call)));
     }
 
     @PluginMethod
     public void close(PluginCall call) {
-        onMain(() -> {
+        onMain(call, () -> {
             if (sms != null) sms.stop();
             controller.close();
             call.resolve();
@@ -246,7 +257,7 @@ public class BankWebViewPlugin extends Plugin {
 
     @PluginMethod
     public void startSmsConsent(PluginCall call) {
-        onMain(() -> {
+        onMain(call, () -> {
             if (smsCall != null || sms.isListening()) {
                 call.reject(Codes.BUSY, Codes.BUSY);
                 return;
@@ -290,7 +301,7 @@ public class BankWebViewPlugin extends Plugin {
 
     @PluginMethod
     public void cancelSmsConsent(PluginCall call) {
-        onMain(() -> {
+        onMain(call, () -> {
             sms.stop();
             PluginCall c = smsCall;
             smsCall = null;

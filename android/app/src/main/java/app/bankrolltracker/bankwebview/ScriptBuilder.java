@@ -27,6 +27,16 @@ public final class ScriptBuilder {
             + "if(s.display==='none'||s.visibility==='hidden'||s.visibility==='collapse'||parseFloat(s.opacity)===0)return false;}"
             + "var r=el.getBoundingClientRect();return r.width>=1&&r.height>=1;}";
 
+    /**
+     * The form the target would submit must post to an allowed origin, so a
+     * credential never goes into a form whose action points elsewhere (and a
+     * 307 redirect cannot be relied on to stop it). A.a holds the allowed origins.
+     */
+    private static final String FORM_SCOPE =
+        "function formOk(el){var g=Element.prototype.getAttribute,h=Element.prototype.hasAttribute,f=el.form;if(!f)return true;"
+            + "var a=h.call(el,'formaction')?g.call(el,'formaction'):g.call(f,'action');if(!a)return true;"
+            + "var o;try{o=new URL(a,location.href).origin;}catch(x){return false;}return A.a.indexOf(o)>=0;}";
+
     private static final String BLOCKERS =
         "for(var i=0;i<A.b.length;i++){if(document.querySelector(A.b[i]))return {e:'PAGE_CHANGED'};}";
 
@@ -45,24 +55,30 @@ public final class ScriptBuilder {
         String body =
             "var c=document.documentElement.cloneNode(true);"
                 + "var k=c.querySelectorAll('script');for(var i=0;i<k.length;i++)k[i].remove();"
-                + "var n=c.querySelectorAll('input');for(var j=0;j<n.length;j++){var t=(n[j].getAttribute('type')||'').toLowerCase();"
-                + "var a=(n[j].getAttribute('autocomplete')||'').toLowerCase();"
-                + "if(t==='password'||t==='hidden'||a.indexOf('one-time-code')>=0||a.indexOf('password')>=0)n[j].removeAttribute('value');}"
+                // Field values are never sent: every value attribute except on buttons and toggles, textarea
+                // contents, and data-* attributes of form fields (pages sometimes mirror typed values there).
+                + "var keep=['button','submit','reset','image','checkbox','radio'];"
+                + "var n=c.querySelectorAll('input,textarea,select');for(var j=0;j<n.length;j++){var el=n[j];"
+                + "var t=(el.getAttribute('type')||'').toLowerCase();"
+                + "if(el.tagName==='TEXTAREA')el.textContent='';else if(el.tagName==='INPUT'&&keep.indexOf(t)<0)el.removeAttribute('value');"
+                + "for(var q=el.attributes.length-1;q>=0;q--){var nm=el.attributes[q].name;if(nm.indexOf('data-')===0)el.removeAttribute(nm);}}"
                 + "var h='<!DOCTYPE html>'+c.outerHTML;if(h.length>A.m)return {e:'TOO_LARGE'};"
                 + "return {h:h,t:String(document.title||''),d:String(performance.timeOrigin)};";
         return wrap(args, false, body);
     }
 
     /** Sets the value of one text field through the native setter and fires input and change. */
-    public static String fill(String origin, String docToken, String selector, String value, List<String> blockers) {
+    public static String fill(String origin, String docToken, String selector, String value, List<String> blockers,
+                              List<String> allowedOrigins) {
         String args = "{\"o\":" + Json.quote(origin) + ",\"d\":" + Json.quote(docToken) + ",\"s\":" + Json.quote(selector)
-            + ",\"b\":" + Json.array(blockers) + ",\"v\":" + Json.quote(value) + "}";
+            + ",\"b\":" + Json.array(blockers) + ",\"a\":" + Json.array(allowedOrigins) + ",\"v\":" + Json.quote(value) + "}";
         String body =
-            ACTIONABLE + BLOCKERS
+            ACTIONABLE + FORM_SCOPE + BLOCKERS
                 + "var el=document.querySelector(A.s);if(!el)return {e:'NOT_FOUND'};"
                 + "var tag=el.tagName,t=(el.getAttribute('type')||'text').toLowerCase();"
                 + "var ok=tag==='TEXTAREA'||(tag==='INPUT'&&['text','password','tel','number','email','search','url',''].indexOf(t)>=0);"
                 + "if(!ok||el.readOnly||!act(el))return {e:'NOT_ACTIONABLE'};"
+                + "if(!formOk(el))return {e:'OUT_OF_SCOPE'};"
                 + "var p=tag==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;"
                 + "var set=Object.getOwnPropertyDescriptor(p,'value').set;"
                 + "el.focus();set.call(el,A.v);A.v=null;"
@@ -71,13 +87,15 @@ public final class ScriptBuilder {
         return wrap(args, true, body);
     }
 
-    public static String click(String origin, String docToken, String selector, List<String> blockers) {
+    public static String click(String origin, String docToken, String selector, List<String> blockers,
+                               List<String> allowedOrigins) {
         String args = "{\"o\":" + Json.quote(origin) + ",\"d\":" + Json.quote(docToken) + ",\"s\":" + Json.quote(selector)
-            + ",\"b\":" + Json.array(blockers) + "}";
+            + ",\"b\":" + Json.array(blockers) + ",\"a\":" + Json.array(allowedOrigins) + "}";
         String body =
-            ACTIONABLE + BLOCKERS
+            ACTIONABLE + FORM_SCOPE + BLOCKERS
                 + "var el=document.querySelector(A.s);if(!el)return {e:'NOT_FOUND'};"
                 + "if(!act(el))return {e:'NOT_ACTIONABLE'};"
+                + "if(!formOk(el))return {e:'OUT_OF_SCOPE'};"
                 + "el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});el.click();return {ok:true};";
         return wrap(args, true, body);
     }

@@ -14,6 +14,7 @@ public final class Codes {
     public static final String BAD_SELECTOR = "BAD_SELECTOR";
     public static final String BAD_ARGUMENT = "BAD_ARGUMENT";
     public static final String NO_WINDOW = "NO_WINDOW";
+    public static final String NOT_VISIBLE = "NOT_VISIBLE";
     public static final String TOO_LARGE = "TOO_LARGE";
     public static final String CAPTURE_FAILED = "CAPTURE_FAILED";
     public static final String SCRIPT_ERROR = "SCRIPT_ERROR";
@@ -25,7 +26,7 @@ public final class Codes {
     public static final String SMS_NO_CODE = "SMS_NO_CODE";
     public static final String SMS_CANCELLED = "SMS_CANCELLED";
 
-    private static final String[] SCRIPT_CODES = {PAGE_CHANGED, NOT_FOUND, NOT_ACTIONABLE, BAD_SELECTOR, TOO_LARGE, SCRIPT_ERROR};
+    private static final String[] SCRIPT_CODES = {PAGE_CHANGED, OUT_OF_SCOPE, NOT_FOUND, NOT_ACTIONABLE, BAD_SELECTOR, TOO_LARGE, SCRIPT_ERROR};
 
     /** Maps a code a script returned to one of ours; anything else becomes SCRIPT_ERROR. */
     public static String fromScript(String e) {

@@ -185,13 +185,26 @@ export class CapacitorRefreshHost implements BankRefreshHost {
     await this.call(() => this.plugin.navigate({ url, guard: toNative(guard) }), signal);
   }
 
+  /** A native wait that is ended natively too when `signal` aborts, so it stops polling the page. */
+  private async nativeWait(fn: () => Promise<{ ok: boolean }>, signal?: AbortSignal): Promise<boolean> {
+    const onAbort = () => {
+      void this.plugin.cancelWaits().catch(() => undefined);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      return (await this.call(fn, signal)).ok;
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+    }
+  }
+
   async waitFor(condition: WaitCondition, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
     const timeout = Math.max(0, timeoutMs);
     if (condition.kind === 'idle') {
-      return (await this.call(() => this.plugin.waitIdle({ timeoutMs: timeout }), signal)).ok;
+      return this.nativeWait(() => this.plugin.waitIdle({ timeoutMs: timeout }), signal);
     }
     if (condition.kind === 'selector') {
-      return (await this.call(() => this.plugin.waitSelector({ selector: condition.selector, timeoutMs: timeout }), signal)).ok;
+      return this.nativeWait(() => this.plugin.waitSelector({ selector: condition.selector, timeoutMs: timeout }), signal);
     }
     // URL waits read only the native window URL (no script), so they are safe before login.
     const end = this.clock.now() + timeout;

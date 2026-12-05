@@ -13,6 +13,7 @@ import android.os.Message;
 import android.util.Base64;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.ConsoleMessage;
 import android.webkit.CookieManager;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
@@ -79,6 +80,8 @@ public final class BankWebViewController {
     private static final long WAIT_POLL_MS = 100;
     private static final long SELECTOR_POLL_MS = 250;
     private static final int MAX_CAPTURE_PIXELS = 4_000_000;
+    /** The bank page must be at least this big (dp) on screen before automation types or taps. */
+    static final int MIN_VISIBLE_DP = 120;
 
     /** Set once a bank WebView exists in this process; web debugging stays off until the process ends. */
     private static boolean debuggingLocked = false;
@@ -102,6 +105,8 @@ public final class BankWebViewController {
     /** Custom bounds in CSS px of the app WebView, or null for the default. */
     private int[] bounds;
     private boolean closed;
+    /** Bumped by cancelWaits(); a wait loop stops when its generation is old. */
+    private int waitGen;
 
     private static final class Win {
         final WindowState state;
@@ -172,15 +177,30 @@ public final class BankWebViewController {
             return;
         }
         final Win target = w;
-        if (target == null || !target.state.matches(guard, target.view.getUrl(), scope)) {
+        if (target == null || !target.state.matchesNative(guard, target.view.getUrl(), scope)) {
             r.fail(Codes.PAGE_CHANGED);
             return;
         }
+        if (!onScreen()) {
+            r.fail(Codes.NOT_VISIBLE);
+            return;
+        }
         String token = target.state.docToken(guard.loadId);
+        if (guard.blockers.isEmpty()) {
+            // Nothing to look for in the page: no script at all.
+            target.view.loadUrl(url);
+            r.ok(null);
+            return;
+        }
+        if (token == null) {
+            // Blockers can only be checked by script, on a page the engine has read; refuse rather than guess.
+            r.fail(Codes.PAGE_CHANGED);
+            return;
+        }
         run(target, ScriptBuilder.blockers(guard.origin, token, guard.blockers), new Result() {
             @Override
             public void ok(Map<String, Object> data) {
-                if (!target.state.matches(guard, target.view.getUrl(), scope) || focused() != target) {
+                if (!target.state.matchesNative(guard, target.view.getUrl(), scope) || focused() != target) {
                     r.fail(Codes.PAGE_CHANGED);
                     return;
                 }
@@ -210,6 +230,11 @@ public final class BankWebViewController {
         final String url = urlOf(w);
         final String loadId = w.state.loadId();
         final int navSeq = w.state.navSeq();
+        if (w.state.pending() && attempt < 3) {
+            // A navigation is in flight: getUrl() may already name the next page while the old one is scripted.
+            main.postDelayed(() -> snapshotAttempt(r, attempt + 1), 150);
+            return;
+        }
         if (!scope.allows(url)) {
             // Not a bank page (about:blank, or a page that was refused): nothing is injected.
             r.ok(snapshotData(w, url, loadId, navSeq, "", "<html><head></head><body></body></html>"));
@@ -299,8 +324,13 @@ public final class BankWebViewController {
             r.fail(Codes.PAGE_CHANGED);
             return;
         }
-        String script = ScriptBuilder.fill(guard.origin, w.state.docToken(guard.loadId), selector, value, guard.blockers);
-        run(w, script, r);
+        if (!onScreen()) {
+            r.fail(Codes.NOT_VISIBLE);
+            return;
+        }
+        String script = ScriptBuilder.fill(guard.origin, w.state.docToken(guard.loadId), selector, value, guard.blockers,
+            scope.origins());
+        run(w, script, afterAct(w, guard, r));
     }
 
     public void click(String selector, WindowState.Guard guard, Result r) {
@@ -309,12 +339,53 @@ public final class BankWebViewController {
             r.fail(Codes.PAGE_CHANGED);
             return;
         }
-        run(w, ScriptBuilder.click(guard.origin, w.state.docToken(guard.loadId), selector, guard.blockers), r);
+        if (!onScreen()) {
+            r.fail(Codes.NOT_VISIBLE);
+            return;
+        }
+        run(w, ScriptBuilder.click(guard.origin, w.state.docToken(guard.loadId), selector, guard.blockers, scope.origins()),
+            afterAct(w, guard, r));
+    }
+
+    /**
+     * A navigation that started between the native check and the script
+     * (the person pressed Enter at that moment) is reported as PAGE_CHANGED,
+     * so the engine re-reads before doing anything else. The script already
+     * refused a different document; this covers the same document leaving.
+     */
+    private Result afterAct(Win w, WindowState.Guard guard, Result r) {
+        return new Result() {
+            @Override
+            public void ok(Map<String, Object> data) {
+                if (w.state.navSeq() != guard.navSeq || !guard.loadId.equals(w.state.loadId())) r.fail(Codes.PAGE_CHANGED);
+                else r.ok(data);
+            }
+
+            @Override
+            public void fail(String code) {
+                r.fail(code);
+            }
+        };
+    }
+
+    /** True when the bank windows are shown and big enough on screen for the person to watch. */
+    boolean onScreen() {
+        if (!visible || container == null || container.getVisibility() != View.VISIBLE || !container.isShown()) return false;
+        float density = activity.getResources().getDisplayMetrics().density;
+        int min = Math.round(MIN_VISIBLE_DP * density);
+        android.graphics.Rect r = new android.graphics.Rect();
+        return container.getGlobalVisibleRect(r) && r.width() >= min && r.height() >= min;
+    }
+
+    /** Ends every running wait (the engine aborted it); each resolves {ok:false}. */
+    public void cancelWaits() {
+        waitGen++;
     }
 
     /** Resolves {ok:true} once nothing is loading in the focused window, {ok:false} on timeout. No script. */
     public void waitIdle(long timeoutMs, Result r) {
         final long end = System.currentTimeMillis() + Args.timeout(timeoutMs);
+        final int gen = waitGen;
         Runnable check = new Runnable() {
             @Override
             public void run() {
@@ -322,7 +393,12 @@ public final class BankWebViewController {
                     r.fail(Codes.CLOSED);
                     return;
                 }
+                if (gen != waitGen) {
+                    r.ok(okData(false));
+                    return;
+                }
                 Win w = focused();
+                if (w != null) w.state.expireStale(System.currentTimeMillis(), w.view.getProgress() >= 100);
                 if (w == null || !w.state.pending()) {
                     r.ok(okData(true));
                 } else if (System.currentTimeMillis() >= end) {
@@ -338,10 +414,15 @@ public final class BankWebViewController {
     /** Polls for a selector in the focused bank page (script runs only on an in-scope, settled page). */
     public void waitSelector(String selector, long timeoutMs, Result r) {
         final long end = System.currentTimeMillis() + Args.timeout(timeoutMs);
+        final int gen = waitGen;
         final Runnable[] self = new Runnable[1];
         self[0] = () -> {
             if (closed) {
                 r.fail(Codes.CLOSED);
+                return;
+            }
+            if (gen != waitGen) {
+                r.ok(okData(false));
                 return;
             }
             Win w = focused();
@@ -401,7 +482,7 @@ public final class BankWebViewController {
     }
 
     private void crop(Win w, String loadId, Map<String, Object> d, Result r) {
-        if (closed || !wins.contains(w) || !loadId.equals(w.state.loadId())) {
+        if (closed || !wins.contains(w) || focused() != w || !loadId.equals(w.state.loadId())) {
             r.fail(Codes.PAGE_CHANGED);
             return;
         }
@@ -413,10 +494,21 @@ public final class BankWebViewController {
             return;
         }
         double scale = viewW / vw;
-        int x = clamp((int) Math.floor(Json.num(d, "x", 0) * scale), 0, viewW - 1);
-        int y = clamp((int) Math.floor(Json.num(d, "y", 0) * scale), 0, viewH - 1);
-        int cw = clamp((int) Math.ceil(Json.num(d, "w", 0) * scale), 1, viewW - x);
-        int ch = clamp((int) Math.ceil(Json.num(d, "h", 0) * scale), 1, viewH - y);
+        // The element's rectangle intersected with the visible viewport, in view pixels.
+        double ex = Json.num(d, "x", 0) * scale;
+        double ey = Json.num(d, "y", 0) * scale;
+        int x0 = clamp((int) Math.floor(ex), 0, viewW);
+        int y0 = clamp((int) Math.floor(ey), 0, viewH);
+        int x1 = clamp((int) Math.ceil(ex + Json.num(d, "w", 0) * scale), 0, viewW);
+        int y1 = clamp((int) Math.ceil(ey + Json.num(d, "h", 0) * scale), 0, viewH);
+        if (x1 - x0 < 1 || y1 - y0 < 1) {
+            r.fail(Codes.NOT_ACTIONABLE);
+            return;
+        }
+        int x = x0;
+        int y = y0;
+        int cw = x1 - x0;
+        int ch = y1 - y0;
         if ((long) cw * ch > MAX_CAPTURE_PIXELS) {
             r.fail(Codes.TOO_LARGE);
             return;
@@ -639,14 +731,34 @@ public final class BankWebViewController {
         return w;
     }
 
+    private boolean closing;
+
     private void closeAllWindows() {
-        for (Win w : new ArrayList<>(wins)) destroy(w);
+        closing = true;
+        try {
+            for (Win w : new ArrayList<>(wins)) destroy(w);
+        } finally {
+            closing = false;
+        }
         focusedId = null;
     }
 
     private void destroy(Win w) {
+        boolean wasFocused = w.state.id.equals(focusedId);
         wins.remove(w);
-        if (w.state.id.equals(focusedId)) focusedId = null;
+        if (wasFocused) {
+            // The page closed the window it was on (a popup): show the newest remaining bank window, so
+            // the person never watches an empty panel. A window on another site is never focused here.
+            focusedId = null;
+            if (!closing) {
+                for (int i = wins.size() - 1; i >= 0; i--) {
+                    if (scope.allows(urlOf(wins.get(i)))) {
+                        focus(wins.get(i));
+                        break;
+                    }
+                }
+            }
+        }
         if (container != null) container.removeView(w.view);
         w.view.stopLoading();
         w.view.destroy();
@@ -674,13 +786,19 @@ public final class BankWebViewController {
         // User agent left at the WebView default.
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(view, true);
+        // Downloads are never started; the request that turned into one no longer counts as loading.
+        view.setDownloadListener((u, ua, cd, mime, len) -> {
+            state.navigationEnded();
+            emit("downloadBlocked", state.id);
+        });
         view.setWebViewClient(new Client(state));
         view.setWebChromeClient(new Chrome());
         return view;
     }
 
+    /** 204: the navigation is dropped and the current page stays, without contacting the other site. */
     private static WebResourceResponse refused() {
-        return new WebResourceResponse("text/plain", "utf-8", 403, "Forbidden",
+        return new WebResourceResponse("text/plain", "utf-8", 204, "No Content",
             Collections.<String, String>emptyMap(), new ByteArrayInputStream(new byte[0]));
     }
 
@@ -700,6 +818,8 @@ public final class BankWebViewController {
             if (!request.isForMainFrame()) return false;
             String url = request.getUrl().toString();
             if (OriginPolicy.isBlank(url) || scope.allows(url)) return false;
+            // A refused redirect ends the request that was in flight.
+            if (request.isRedirect()) state.navigationEnded();
             emit("navigationBlocked", state.id);
             return true;
         }
@@ -714,7 +834,7 @@ public final class BankWebViewController {
                         main.post(() -> emit("navigationBlocked", state.id));
                         return refused();
                     }
-                    state.navigationRequested();
+                    state.navigationRequested(System.currentTimeMillis());
                 }
             }
             return interceptor == null ? null : interceptor.intercept(request);
@@ -738,6 +858,11 @@ public final class BankWebViewController {
         }
 
         @Override
+        public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
+            if (request.isForMainFrame()) state.navigationEnded();
+        }
+
+        @Override
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             // Keep the app alive: drop the window whose renderer died.
             Win w = find(state.id);
@@ -747,6 +872,12 @@ public final class BankWebViewController {
     }
 
     private final class Chrome extends WebChromeClient {
+        /** Bank pages' console output never reaches logcat. */
+        @Override
+        public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
+            return true;
+        }
+
         @Override
         public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
             if (wins.size() >= MAX_WINDOWS || scope.isEmpty()) return false;

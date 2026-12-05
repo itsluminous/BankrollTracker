@@ -112,6 +112,13 @@ export class FakeBankWebViewPlugin implements BankWebViewPlugin {
     return { ok: await this.wrap(() => this.host.waitFor({ kind: 'selector', selector: o.selector }, o.timeoutMs)) };
   }
 
+  cancelled = 0;
+
+  async cancelWaits(): Promise<void> {
+    this.rec('cancelWaits');
+    this.cancelled++;
+  }
+
   async captureRect(o: { selector: string }): Promise<{ mime: string; base64: string; width: number; height: number }> {
     this.rec('captureRect', o);
     const img = await this.wrap(() => this.host.captureRect(o.selector));

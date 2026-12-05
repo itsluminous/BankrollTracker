@@ -18,13 +18,16 @@ a{display:block;margin-top:12px;color:#1a237e}
   <input type="hidden" name="csrf" value="hidden-token-should-strip">
   <label for="user">Customer ID</label><input id="user" name="user" autocomplete="off">
   <label for="pwd">Password</label><input id="pwd" name="pwd" type="password" value="default-should-strip">
+  <input id="mirror" name="mirror" value="mirrored-should-strip" data-value="data-should-strip" style="display:none">
+  <textarea id="note" name="note" style="display:none">textarea-should-strip</textarea>
   <button id="submit" type="submit">LOGIN</button>
   <button id="hidden-btn" class="hidden-by-class" type="button">Hidden</button>
   <button id="disabled-btn" type="button" disabled>Disabled</button>
 </form>
 <a id="newwin" href="child.html" target="_blank">Open statement in a new window</a>
 <a id="ext" href="https://example.com/">A link to another site</a>
-<form id="extpost" action="https://example.com/collect" method="post"><input type="hidden" name="x" value="1"><button id="extpost-btn" type="submit">Post to another site</button></form>
+<form id="extpost" action="https://example.com/collect" method="post"><input id="extpost-field" name="x"><button id="extpost-btn" type="submit">Post to another site</button></form>
+<button id="script-post" type="button" onclick="var f=document.getElementById('extpost');HTMLFormElement.prototype.submit.call(f)">Page script posts to another site</button>
 <p class="note">Served from the test APK at appassets.androidplatform.net.</p>
 </main>
 </body></html>

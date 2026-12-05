@@ -14,6 +14,7 @@ import {
   BankWebViewError,
   CapacitorRefreshHost,
   createRefreshHost,
+  isRefreshAvailable,
   isRefreshNeedsAndroidAppError,
   NEEDS_ANDROID_APP_MESSAGE,
   OutOfScopeError,
@@ -208,6 +209,22 @@ describe('CapacitorRefreshHost: waits, windows, capture', () => {
     await expect(host.snapshot(ac.signal)).rejects.toMatchObject({ name: 'AbortError' });
   });
 
+  it('an aborted native wait is also ended natively, so it stops polling the page', async () => {
+    const { host, plugin } = setup();
+    await host.navigate(`${D}/login`, null);
+    let release: (v: { ok: boolean }) => void = () => undefined;
+    jest.spyOn(plugin, 'waitSelector').mockImplementationOnce(() => new Promise((r) => (release = r)));
+    const ac = new AbortController();
+    const p = host.waitFor({ kind: 'selector', selector: '#never' }, 300_000, ac.signal);
+    ac.abort();
+    await expect(p).rejects.toMatchObject({ name: 'AbortError' });
+    expect(plugin.cancelled).toBe(1);
+    release({ ok: false });
+    // A wait that ends normally cancels nothing.
+    await host.waitFor({ kind: 'idle' }, 10, new AbortController().signal);
+    expect(plugin.cancelled).toBe(1);
+  });
+
   it('maps windows, focus, capture, visibility, bounds and view info', async () => {
     const { host, plugin, fake } = setup();
     await host.navigate(`${D}/login`, null);
@@ -339,6 +356,7 @@ describe('web fallback', () => {
 
   it('the factory gives the web host outside the app and the native host inside it', () => {
     const secrets = fixedSecrets({});
+    expect(isRefreshAvailable()).toBe(false);
     expect(createRefreshHost({ adapters: [exampleAdapter], secrets })).toBeInstanceOf(UnsupportedRefreshHost);
     const plugin = new FakeBankWebViewPlugin(exampleHost(new FakeClock()));
     expect(createRefreshHost({ adapters: [exampleAdapter], secrets, plugin, native: true })).toBeInstanceOf(CapacitorRefreshHost);

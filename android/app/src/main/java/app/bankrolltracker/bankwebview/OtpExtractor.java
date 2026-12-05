@@ -9,28 +9,40 @@ import java.util.regex.Pattern;
  */
 public final class OtpExtractor {
 
-    private static final Pattern CODE = Pattern.compile("(?<![0-9])([0-9]{4,8})(?![0-9])");
+    private static final Pattern CODE = Pattern.compile("(?<![0-9A-Za-z])([0-9]{4,8})(?![0-9A-Za-z])");
+    /** Words just before a number that mark it as an account ending, amount or phone number. */
+    private static final Pattern NOT_A_CODE = Pattern.compile(
+        "(x{2,}|\\*{2,}|a/c|acct|account|ending|ends with|rs\\.?|inr|\u20b9|amount|amt|call|tel|ph)\\W{0,3}$",
+        Pattern.CASE_INSENSITIVE);
+    /** Words that introduce the code. */
+    private static final Pattern KEYWORD = Pattern.compile("(otp|one[- ]time|code|passcode|password|pin)", Pattern.CASE_INSENSITIVE);
 
     private OtpExtractor() {}
 
     /**
-     * The single 4-8 digit run in the message, or null when there is none or
-     * more than one distinct candidate (amounts, account endings), so a wrong
-     * number is never filled; the person types it instead.
+     * The one-time code in the message, or null when it is not clear which
+     * number it is, so a wrong number is never filled; the person types it
+     * instead. Numbers that follow "XX", "a/c", "ending", "Rs", "call" and
+     * similar are skipped. If several distinct numbers remain, the one that
+     * follows an OTP keyword within 30 characters wins; otherwise null.
      */
     public static String extract(CharSequence message) {
         if (message == null || message.length() > 2000) return null;
-        Matcher m = CODE.matcher(message);
-        String found = null;
+        String text = message.toString();
+        Matcher m = CODE.matcher(text);
+        java.util.LinkedHashSet<String> all = new java.util.LinkedHashSet<>();
+        java.util.LinkedHashSet<String> nearKeyword = new java.util.LinkedHashSet<>();
         while (m.find()) {
+            String before = text.substring(Math.max(0, m.start() - 16), m.start());
+            if (NOT_A_CODE.matcher(before).find()) continue;
             String c = m.group(1);
-            if (found == null) {
-                found = c;
-            } else if (!found.equals(c)) {
-                return null;
-            }
+            all.add(c);
+            String lead = text.substring(Math.max(0, m.start() - 30), m.start());
+            if (KEYWORD.matcher(lead).find()) nearKeyword.add(c);
         }
-        return found;
+        if (all.size() == 1) return all.iterator().next();
+        if (nearKeyword.size() == 1) return nearKeyword.iterator().next();
+        return null;
     }
 
     /** Google Play services: the only package allowed to answer the consent request. */
