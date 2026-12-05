@@ -438,8 +438,10 @@ export class RefreshEngine {
     this.act(ctx, `Open ${adapter.displayName} login page`);
     // A fresh login replaces whatever the window showed, so this one navigation is unguarded.
     await this.host.navigate(adapter.loginUrl, null, ctx.run.signal);
-    // Each login opens in a new native session, so its own window is new; it is not a tab the bank opened.
-    for (const w of await this.host.windows(ctx.run.signal)) ctx.run.knownWindows.add(w.id);
+    // Each login opens in a new native session, so the window it just used is new; it is not a tab the
+    // bank opened. Only that window: a popup the login page opens while loading must still be followed.
+    const own = (await this.host.windows(ctx.run.signal)).find((w) => w.focused);
+    if (own) ctx.run.knownWindows.add(own.id);
     await this.settle(ctx);
     if (ctx.mode === 'user_types') {
       // Nothing is injected into the login page: wait on the native URL alone until the bank shows a logged-in page.

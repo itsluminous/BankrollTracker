@@ -174,7 +174,7 @@ export class FakeBankWebViewPlugin implements BankWebViewPlugin {
   }
 
   async closeWindow(o: { windowId: string }): Promise<void> {
-    this.rec('closeWindow', o);
+    this.rec('closeWindow', { windowId: this.hostWid(o.windowId) });
   }
 
   async setVisible(o: { visible: boolean }): Promise<void> {

@@ -99,8 +99,9 @@ public class BankWebViewInstrumentedTest {
 
     @Before
     public void setUp() throws Exception {
-        // Bank sessions need separate WebView profiles; without them no bank opens at all.
-        org.junit.Assume.assumeTrue(androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE));
+        // Bank sessions need separate WebView profiles; without them no bank opens. Fail loudly, never skip.
+        assertTrue("this device's WebView lacks MULTI_PROFILE; run on a WebView that has it",
+            androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE));
         scenario = ActivityScenario.launch(MainActivity.class);
         scenario.onActivity(a -> activity = a);
         WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
@@ -560,9 +561,13 @@ public class BankWebViewInstrumentedTest {
             assertTrue(defaultCookie(appUrl()).contains("bt_app=keep"));
             assertEquals("\"keep\"", appEval("return localStorage.getItem('bt-app-probe');"));
         } finally {
-            // The app's probe data goes whatever happened.
-            setDefaultCookie(appUrl(), "bt_app=; Path=/; Secure; Max-Age=0");
-            appEval("localStorage.removeItem('bt-app-probe');return 'ok';");
+            // The app's probe data goes whatever happened, without hiding the real failure.
+            try {
+                setDefaultCookie(appUrl(), "bt_app=; Path=/; Secure; Max-Age=0");
+                appEval("localStorage.removeItem('bt-app-probe');return 'ok';");
+            } catch (Throwable cleanup) {
+                android.util.Log.w("BankWebViewTest", "probe clean-up failed: " + cleanup);
+            }
         }
     }
 

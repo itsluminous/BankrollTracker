@@ -22,8 +22,8 @@ import java.util.function.Supplier;
  * destroyed), so this instance never tries to delete a profile it created;
  * retired profiles stay pending and are deleted by the first {@link #begin()}
  * of a later run, which deletes every session profile it finds left on disk.
- * A leftover that cannot be deleted stays pending and never stops a new
- * session. Only names with {@link #PREFIX} are ever cleared or deleted.
+ * A leftover that cannot be deleted is cleared instead, stays pending and
+ * never stops a new session. Only names with {@link #PREFIX} are ever cleared or deleted.
  *
  * Pure Java (no android.*), so it runs in JVM unit tests. Main thread only.
  */
@@ -49,6 +49,8 @@ final class BankSessions {
     private final Set<String> retired = new LinkedHashSet<>();
     /** Profiles this instance created: loaded in this process, so WebView will not delete them. */
     private final Set<String> loaded = new HashSet<>();
+    /** Leftovers from an earlier run that could not be deleted and were cleared instead. */
+    private final Set<String> clearedLeftovers = new HashSet<>();
     private String current;
     private boolean sweptEarlierRuns;
 
@@ -90,7 +92,13 @@ final class BankSessions {
             name = PREFIX + ids.get();
         } while (taken.contains(name));
         loaded.add(name);
-        store.create(name);
+        try {
+            store.create(name);
+        } catch (RuntimeException e) {
+            // It may exist half made: retired, so a later run deletes it.
+            retired.add(name);
+            throw e;
+        }
         current = name;
         return name;
     }
@@ -120,8 +128,19 @@ final class BankSessions {
             } catch (RuntimeException e) {
                 deleted = false;
             }
-            if (deleted) retired.remove(n);
-            else done = false;
+            if (deleted) {
+                retired.remove(n);
+                continue;
+            }
+            done = false;
+            if (clearedLeftovers.add(n)) {
+                // It may still hold an earlier login's data; empty it while it waits.
+                try {
+                    store.clear(n);
+                } catch (RuntimeException e) {
+                    // Deleted by a later run.
+                }
+            }
         }
         return done;
     }

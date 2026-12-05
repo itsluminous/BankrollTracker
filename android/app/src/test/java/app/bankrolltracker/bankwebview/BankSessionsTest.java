@@ -143,6 +143,28 @@ public class BankSessionsTest {
         assertEquals("bank-session-b", s.begin());
         assertFalse(store.profiles.contains("bank-session-ok"));
         assertTrue(s.pending().contains("bank-session-bad"));
+        // It may hold an earlier login's data, so it is emptied, once.
+        assertEquals(1, store.log.stream().filter("clear bank-session-bad"::equals).count());
+    }
+
+    @Test
+    public void aProfileWhoseCreationFailsIsRetiredAndNoSessionIsOpen() {
+        FakeStore store = new FakeStore() {
+            @Override
+            public void create(String name) {
+                super.create(name);
+                throw new RuntimeException("half made");
+            }
+        };
+        BankSessions s = sessions(store, "a");
+        try {
+            s.begin();
+            org.junit.Assert.fail("begin must fail");
+        } catch (RuntimeException expected) {
+            // fine
+        }
+        assertNull(s.current());
+        assertEquals(Collections.singletonList("bank-session-a"), s.pending());
     }
 
     @Test

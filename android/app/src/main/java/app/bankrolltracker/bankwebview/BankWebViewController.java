@@ -184,6 +184,7 @@ public final class BankWebViewController {
         closeAllWindows();
         scope = OriginPolicy.NONE;
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            endSession();
             r.fail(Codes.ISOLATION_UNAVAILABLE);
             return;
         }
@@ -208,8 +209,10 @@ public final class BankWebViewController {
         if (guard == null) {
             if (w == null) w = wins.isEmpty() ? newWindow(null) : wins.get(0);
             if (w == null) {
-                // No session profile, or WebView refused to put the window in it.
-                r.fail(Codes.ISOLATION_UNAVAILABLE);
+                // No session open, or WebView refused to put the window in its profile: end it, open nothing.
+                endSession();
+                scope = OriginPolicy.NONE;
+                r.fail(Codes.SESSION_FAILED);
                 return;
             }
             focus(w);
