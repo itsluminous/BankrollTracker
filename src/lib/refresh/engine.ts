@@ -262,10 +262,31 @@ export class RefreshEngine {
       if (!inRun.has(login.id) || !adapter || attemptLimitOf(adapter) === null) continue;
       const policy = await this.persist(() => this.store.getLoginPolicy(login.id));
       const st = attemptState(adapter, login.id, policy, history, this.opts.maxCaptchaAttempts);
-      if (st) attempts.set(login.id, { ...st, bankLabel: login.label, bankName: adapter.displayName, cause: st.blocked });
+      if (!st) continue;
+      const a: LoginAttemptRun = { ...st, bankLabel: login.label, bankName: adapter.displayName, cause: st.blocked };
+      // Steps found in the history that this device did not run (another phone) join this device's
+      // record, so a block or count seen once is kept on later days too.
+      a.ledger.refusedSubmits = a.blocked ? Math.max(a.refused, a.limit - 1) : a.refused;
+      a.refused = a.ledger.refusedSubmits;
+      a.ledger.stepIds = [...a.ledger.stepIds, ...a.unknownStepIds].slice(-MAX_LEDGER_STEPS);
+      a.unknownStepIds = [];
+      if (a.blocked && a.blocked !== 'attempts_used') a.ledger.refusedWith ??= a.blocked;
+      attempts.set(login.id, a);
+    }
+    // A blocked login's steps are stored already skipped, so the block is on record for other
+    // devices even if this run is stopped, halted or cut off before it reaches that login.
+    const blockedAt = this.clock.now();
+    for (const s of steps) {
+      if (!attempts.get(s.bankLoginId)?.blocked) continue;
+      s.status = 'skipped';
+      s.errorCode = s.kind === 'login' ? 'login_blocked' : 'login_failed';
+      s.finishedAt = blockedAt;
     }
 
     await this.persist(() => this.store.createRun(run, steps));
+    for (const [bankLoginId, a] of attempts) {
+      if (a.blocked) await this.writeAttemptsTo(bankLoginId, a);
+    }
 
     const rs: RunState = {
       run,
@@ -368,18 +389,10 @@ export class RefreshEngine {
 
     const policy = await this.persist(() => this.store.getLoginPolicy(login.id));
     const attempts = rs.attempts.get(login.id) ?? null;
-    if (attempts) {
-      // Steps found in the history that this device did not run (another phone) join this device's
-      // record, so a block or count seen once is kept on later days too.
-      attempts.ledger.refusedSubmits = attempts.refused;
-      attempts.ledger.stepIds = [...attempts.ledger.stepIds, ...attempts.unknownStepIds].slice(-MAX_LEDGER_STEPS);
-      attempts.unknownStepIds = [];
-      if (attempts.blocked && attempts.blocked !== 'attempts_used') attempts.ledger.refusedWith ??= attempts.blocked;
-    }
     if (attempts?.blocked) {
-      // The bank refused this login before, or the tries the app allows itself are used: the
-      // password is not submitted again, whatever the run mode, until the user clears the login.
-      await this.writeAttempts(rs, login.id);
+      // Stored skipped at run start; kept here as a second guard. The bank refused this login before,
+      // or the tries the app allows itself are used: the password is not submitted again, whatever
+      // the run mode, until the user clears the login.
       await this.finishStep(rs, loginStep, 'skipped', 'login_blocked');
       for (const s of rest) await this.finishStep(rs, s, 'skipped', 'login_failed');
       return;
@@ -496,7 +509,10 @@ export class RefreshEngine {
 
   private async writeAttempts(rs: RunState, bankLoginId: string): Promise<void> {
     const a = rs.attempts.get(bankLoginId);
-    if (!a) return;
+    if (a) await this.writeAttemptsTo(bankLoginId, a);
+  }
+
+  private async writeAttemptsTo(bankLoginId: string, a: LoginAttemptRun): Promise<void> {
     const loginAttempts = copyLedger(a.ledger);
     await this.persist(async () => {
       const cur = await this.store.getLoginPolicy(bankLoginId);

@@ -80,6 +80,8 @@ export class LocalPolicyStore implements PolicyStore {
       modeCap: 'user_types',
       raiseBlockedUntil: this.clock.now() + COOL_OFF_MS,
       lastSecurityPromptAt: null,
+      // Password submits unknown: a bank with an attempt-lock limit is not logged in to (attempts.ts).
+      loginAttempts: { refusedSubmits: 1000, stepIds: [], settledStepId: null, refusedWith: null },
     };
   }
 }

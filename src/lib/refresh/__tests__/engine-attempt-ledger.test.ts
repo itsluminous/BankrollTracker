@@ -15,6 +15,7 @@ import { rig, stepCodes } from '../testing/rig';
 import { SENTINEL, type Answer } from '../testing/scenario';
 import type { FakeHost } from '../testing/fake-host';
 import { MemoryRefreshStore, validatePolicy, type LoginPolicy, type RefreshStep, type RefreshStore } from '../storage';
+import { LocalPolicyStore } from '@/lib/refresh-ui/local-policy-store';
 
 blockNetwork();
 
@@ -39,7 +40,7 @@ const loginSubmits = (host: FakeHost) => host.clicks().filter((s) => s === SEL.l
 class DeviceStore implements RefreshStore {
   constructor(
     private readonly runs: MemoryRefreshStore,
-    private readonly policies = new MemoryRefreshStore(),
+    private readonly policies: Pick<RefreshStore, 'getLoginPolicy' | 'setLoginPolicy'> = new MemoryRefreshStore(),
   ) {}
   createRun: RefreshStore['createRun'] = (r, s) => this.runs.createRun(r, s);
   updateRun: RefreshStore['updateRun'] = (id, p) => this.runs.updateRun(id, p);
@@ -203,6 +204,47 @@ describe('review round 1 (code-review.md)', () => {
     clearInterval(watch);
     expect(retry.steps[0]).toMatchObject({ status: 'done' });
     expect((await r.store.getLoginPolicy(LOGIN))?.loginAttempts).toMatchObject({ refusedSubmits: 0, refusedWith: null });
+  });
+});
+
+describe('review round 2 (code-review.md)', () => {
+  it('R2-1: a full refresh stopped before the blocked login still leaves the block on record for another phone', async () => {
+    const runs = new MemoryRefreshStore();
+    const a = pnbRig({ store: new DeviceStore(runs), scenario: { password: 'WRONG-PASS' }, answers: [{ value: SENTINEL.captcha }] });
+    await a.run();
+    const ac = new AbortController();
+    ac.abort();
+    const stopped = await a.run({ mode: 'full', signal: ac.signal });
+    expect(stopped.steps[0]).toMatchObject({ status: 'skipped', errorCode: 'login_blocked' });
+    // The other phone sees only the stopped run (a full refresh has no parent run).
+    const b = pnbRig({ store: new DeviceStore(runs), answers: [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }] });
+    const full = await b.run({ mode: 'full' });
+    expect(full.steps[0]).toMatchObject({ status: 'skipped', errorCode: 'login_blocked' });
+    expect(passwordFills(b.host)).toBe(0);
+  });
+
+  it('R2-2: a block seen only as another phone\'s skip marker is kept in this phone\'s record past the history window', async () => {
+    const runs = new MemoryRefreshStore();
+    const a = pnbRig({ store: new DeviceStore(runs), scenario: { password: 'WRONG-PASS' }, answers: [{ value: SENTINEL.captcha }] });
+    await a.run({ recordDate: '2026-12-05' });
+    await a.run({ recordDate: '2026-12-06', mode: 'full' });
+    const bStore = new DeviceStore(runs);
+    const b = pnbRig({ store: bStore, answers: [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }] });
+    // On 2026-12-12 the 7-day window starts at 2026-12-06: B sees A's skip marker, not the refusal itself.
+    const seen = await b.run({ recordDate: '2026-12-12', mode: 'full' });
+    expect(seen.steps[0]).toMatchObject({ status: 'skipped', errorCode: 'login_blocked' });
+    expect((await bStore.getLoginPolicy(LOGIN))?.loginAttempts?.refusedSubmits).toBeGreaterThanOrEqual(2);
+    const later = await b.run({ recordDate: '2026-12-30', mode: 'full' });
+    expect(later.steps[0]).toMatchObject({ status: 'skipped', errorCode: 'login_blocked' });
+    expect(passwordFills(b.host)).toBe(0);
+  });
+
+  it('R2-3: unreadable device policy storage blocks the login instead of counting from zero', async () => {
+    const policies = new LocalPolicyStore({ getItem: () => '{not json', setItem: () => undefined });
+    const r = pnbRig({ store: new DeviceStore(new MemoryRefreshStore(), policies), answers: [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }] });
+    const summary = await r.run();
+    expect(summary.steps[0]).toMatchObject({ status: 'skipped', errorCode: 'login_blocked' });
+    expect(passwordFills(r.host)).toBe(0);
   });
 });
 
