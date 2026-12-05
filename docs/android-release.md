@@ -1,9 +1,10 @@
 # Android release
 
 The release workflow (`.github/workflows/release.yml`) builds a signed APK and AAB.
-It runs on a pushed `v*` tag or from **Actions > Release > Run workflow**. It only
-runs once this branch is pushed to GitHub, and it fails until the six secrets
-below exist. CI (`ci.yml`) needs no secrets: it builds an unsigned release
+It runs on a pushed `v*` tag (from the tagged commit) or from **Actions > Release
+> Run workflow**, which GitHub shows only once `release.yml` is on `master`. Neither
+workflow runs until the change is pushed, and a release fails until the six
+secrets below exist. CI (`ci.yml`) needs no secrets: it builds an unsigned release
 APK with placeholder Supabase values and checks that it contains no debug probe.
 
 ## Environment to create
@@ -12,9 +13,12 @@ The release job runs in a GitHub environment named `android-release`, so only
 allowed refs can use the signing key. In **Settings > Environments > New
 environment**, create `android-release`, and under **Deployment branches and
 tags** choose **Selected branches and tags** and add the branch `master` and the
-tag pattern `v*`. Optionally add yourself as a required reviewer, so each
-release waits for your approval. Without this setup GitHub creates the
-environment on the first run with no restrictions.
+tag pattern `v*`, and add yourself as a required reviewer, so each release
+waits for your approval before it can read the signing key. A `v*` tag on any
+commit matches the tag rule, so also restrict who may create `v*` tags with a
+tag ruleset (**Settings > Rules > Rulesets > New tag ruleset**, target `v*`,
+restrict creations). Without this setup GitHub creates the environment on the
+first run with no restrictions.
 
 ## Secrets to create
 
@@ -42,15 +46,16 @@ writing the base64 or a password to a file; each `gh secret set` without a pipe
 prompts for the value:
 
 ```bash
-KS=~/keys/bankrolltracker.keystore
-GH="-e android-release -R itsluminous/BankrollTracker"
-base64 -i "$KS" | tr -d '\n' | gh secret set SIGNING_KEYSTORE_BASE64 $GH   # Linux: base64 -w0 "$KS" | gh secret set ...
-gh secret set SIGNING_KEYSTORE_PASSWORD $GH
-gh secret set SIGNING_KEY_ALIAS $GH
-gh secret set SIGNING_KEY_PASSWORD $GH
-gh secret set NEXT_PUBLIC_SUPABASE_URL $GH
-gh secret set NEXT_PUBLIC_SUPABASE_ANON_KEY $GH
+base64 -i ~/keys/bankrolltracker.keystore | tr -d '\n' \
+  | gh secret set SIGNING_KEYSTORE_BASE64 --env android-release --repo itsluminous/BankrollTracker
+gh secret set SIGNING_KEYSTORE_PASSWORD --env android-release --repo itsluminous/BankrollTracker
+gh secret set SIGNING_KEY_ALIAS --env android-release --repo itsluminous/BankrollTracker
+gh secret set SIGNING_KEY_PASSWORD --env android-release --repo itsluminous/BankrollTracker
+gh secret set NEXT_PUBLIC_SUPABASE_URL --env android-release --repo itsluminous/BankrollTracker
+gh secret set NEXT_PUBLIC_SUPABASE_ANON_KEY --env android-release --repo itsluminous/BankrollTracker
 ```
+
+On Linux, replace `base64 -i FILE | tr -d '\n'` with `base64 -w0 FILE`.
 
 ## No certificate yet?
 

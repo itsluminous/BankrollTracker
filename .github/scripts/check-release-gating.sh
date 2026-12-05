@@ -9,8 +9,9 @@
 # CI builds with placeholder Supabase values, so by default any supabase.co URL
 # or JWT-shaped string in the web assets fails the check. The release workflow
 # builds with the real public URL and anon key and passes --allow-real-supabase.
-# Without that flag, if NEXT_PUBLIC_SUPABASE_URL is set (CI sets the placeholder),
-# its host must appear in the assets, proving the placeholder build was checked.
+# In both modes, if NEXT_PUBLIC_SUPABASE_URL is set, its host must appear in the
+# assets, proving the build that was checked used that value (the host is
+# printed only for the CI placeholder, never for the real project).
 #
 # Needs ANDROID_HOME with build-tools (dexdump, aapt2) and unzip.
 set -euo pipefail
@@ -63,7 +64,7 @@ trap 'rm -rf "$work"' EXIT
 dex_counts() {
   local archive=$1 pattern=$2 dir dex dump n total=0 probe=0 files=0
   dir=$(mktemp -d "$work/dex.XXXXXX")
-  unzip -q -o "$archive" "$pattern" -d "$dir"
+  unzip -q -o "$archive" "$pattern" -d "$dir" || return 1
   while IFS= read -r dex; do
     files=$((files + 1))
     dump="$dex.txt"
@@ -128,16 +129,22 @@ echo "asset files: $rel_assets, files with a Supabase project URL: $rel_supabase
 if [ "$allow_real_supabase" -eq 0 ]; then
   [ "$rel_supabase" -eq 0 ] || fail "release assets contain a Supabase project URL (real project values?)"
   [ "$rel_jwt" -eq 0 ] || fail "release assets contain a JWT-shaped string"
-  # Positive proof the build used the placeholder: CI sets NEXT_PUBLIC_SUPABASE_URL.
-  if [ -n "${NEXT_PUBLIC_SUPABASE_URL-}" ]; then
-    placeholder_host=${NEXT_PUBLIC_SUPABASE_URL#*://}
-    placeholder_host=${placeholder_host%%/*}
-    rel_placeholder=$({ grep -r -l -I -F "$placeholder_host" "$assets_dir" || true; } | wc -l | tr -d ' ')
-    echo "files with the placeholder host $placeholder_host: $rel_placeholder"
-    [ "$rel_placeholder" -gt 0 ] || fail "release assets do not contain the placeholder Supabase host"
-  fi
 else
-  echo "supabase asset checks skipped (--allow-real-supabase)"
+  echo "placeholder-only asset checks skipped (--allow-real-supabase)"
+fi
+# Positive proof the build used the expected Supabase URL.
+if [ -n "${NEXT_PUBLIC_SUPABASE_URL-}" ]; then
+  expected_host=${NEXT_PUBLIC_SUPABASE_URL#*://}
+  expected_host=${expected_host%%/*}
+  rel_expected=$({ grep -r -l -I -F "$expected_host" "$assets_dir" || true; } | wc -l | tr -d ' ')
+  if [ "$allow_real_supabase" -eq 0 ]; then
+    echo "files with the placeholder host $expected_host: $rel_expected"
+  else
+    echo "files with the NEXT_PUBLIC_SUPABASE_URL host: $rel_expected"
+  fi
+  [ "$rel_expected" -gt 0 ] || fail "release assets do not contain the NEXT_PUBLIC_SUPABASE_URL host"
+elif [ "$allow_real_supabase" -eq 1 ]; then
+  fail "--allow-real-supabase needs NEXT_PUBLIC_SUPABASE_URL set to check the build used it"
 fi
 
 if [ -n "$release_aab" ]; then

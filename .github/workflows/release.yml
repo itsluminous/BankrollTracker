@@ -1,7 +1,8 @@
 name: Release
 
 # Builds a signed release APK and AAB from a v* tag or a manual run.
-# Signing and Supabase values come only from repository secrets; see
+# Signing and Supabase values come only from Actions secrets (environment
+# android-release, or repository secrets); see
 # docs/android-release.md. The run fails if any of them is missing, so it never
 # produces an unsigned or debug-signed release.
 on:
@@ -69,14 +70,15 @@ jobs:
           missing=0
           for name in SIGNING_KEYSTORE_BASE64 SIGNING_KEYSTORE_PASSWORD SIGNING_KEY_ALIAS SIGNING_KEY_PASSWORD NEXT_PUBLIC_SUPABASE_URL NEXT_PUBLIC_SUPABASE_ANON_KEY; do
             if [ -z "${!name}" ]; then
-              echo "::error::Repository secret $name is not set (see docs/android-release.md)"
+              echo "::error::Secret $name is not set in environment android-release or the repository (see docs/android-release.md)"
               missing=1
             fi
           done
           exit "$missing"
 
+      # No dependency install scripts run in the job that later holds the keystore.
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
       - name: Build web assets and sync Capacitor
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
@@ -109,6 +111,8 @@ jobs:
         run: rm -f "$RUNNER_TEMP/release.keystore"
 
       - name: Check the release APK has no debug probe
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
         run: >-
           .github/scripts/check-release-gating.sh --allow-real-supabase
           --aab android/app/build/outputs/bundle/release/app-release.aab
@@ -130,6 +134,13 @@ jobs:
           # jarsigner exits 0 for an unsigned file, so require its "verified" line.
           jar_out=$(jarsigner -verify "$aab")
           grep -q '^jar verified\.' <<<"$jar_out" || { echo "::error::AAB is not signed"; exit 1; }
+          # The AAB must be signed by the same certificate as the APK.
+          apk_digest=$(grep -m1 'certificate SHA-256 digest:' <<<"$certs" | awk '{print $NF}')
+          aab_digest=$(keytool -printcert -jarfile "$aab" | grep -m1 'SHA256:' | awk '{print $2}' | tr -d ':' | tr 'A-F' 'a-f')
+          if [ -z "$apk_digest" ] || [ "$apk_digest" != "$aab_digest" ]; then
+            echo "::error::AAB and APK are not signed by the same certificate"
+            exit 1
+          fi
           mkdir -p release-out
           cp "$apk" "release-out/bankrolltracker-${ANDROID_VERSION_NAME}.apk"
           cp "$aab" "release-out/bankrolltracker-${ANDROID_VERSION_NAME}.aab"

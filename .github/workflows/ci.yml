@@ -19,9 +19,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  NEXT_PUBLIC_SUPABASE_URL: https://ci-placeholder.invalid
+  # Distinct hosts, so the gating check can tell the Supabase URL was inlined.
+  NEXT_PUBLIC_SUPABASE_URL: https://supabase-ci-placeholder.invalid
   NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-anon-key
-  NEXT_PUBLIC_APP_URL: https://ci-placeholder.invalid
+  NEXT_PUBLIC_APP_URL: https://app-ci-placeholder.invalid
   NEXT_TELEMETRY_DISABLED: '1'
 
 jobs:
