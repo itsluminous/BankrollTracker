@@ -14,17 +14,13 @@ import {
   LOGIN_MODE_ORDER,
   lowerMode,
   offeredModes,
-  type LoginPolicySource,
   type LoginPolicyView,
 } from '@/lib/settings/login-mode';
 import type { LoginWithAccounts } from './use-bank-logins';
 
-/**
- * Where Settings reads the refresh engine's per-login cap. The app provides
- * it with RefreshPolicyProvider (components/refresh-policy-provider.tsx);
- * with no provider (null) Settings shows no cap.
- */
-export const LoginPolicyContext = React.createContext<LoginPolicySource | null>(null);
+import { LoginPolicyContext } from './login-policy-context';
+
+export { LoginPolicyContext };
 
 function formatDate(ms: number, language: string): string {
   try {

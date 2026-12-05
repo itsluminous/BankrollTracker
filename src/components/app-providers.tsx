@@ -12,8 +12,10 @@ export const DEV_PREVIEW_PREFIX = '/dev/';
 
 /**
  * One vault for the whole app, keyed to the signed-in user, so it stays
- * unlocked between the dashboard (where the refresh dialog asks for it) and
- * Settings. Signing out or switching user locks it.
+ * unlocked across routes. Signing out or switching user locks it. The refresh
+ * dialog does not read it yet: production has no refresh platform, and its
+ * deps use lockedVault until the platform task wires a credential resolver.
+ * RefreshPolicyProvider gives Settings the refresh engine's login cap.
  */
 function RealProviders({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
