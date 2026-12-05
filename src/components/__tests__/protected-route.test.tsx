@@ -45,13 +45,12 @@ describe('normalizePathname', () => {
 describe('ProtectedRoute', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it.each(['/auth/login', '/auth/login/', '/auth/update-password/'])(
-    'renders a public path %p without a user and does not redirect',
+  it.each(['/auth/login', '/auth/login/', '/auth/update-password'])(
+    'never renders protected content without a user, even under %p (Capacitor serves the root page for any path)',
     (path) => {
       setup({ path });
-      expect(screen.getByText('protected-content')).toBeInTheDocument();
-      expect(push).not.toHaveBeenCalled();
-      expect(replace).not.toHaveBeenCalled();
+      expect(screen.queryByText('protected-content')).not.toBeInTheDocument();
+      expect(push).toHaveBeenCalledWith('/auth/login');
     },
   );
 
@@ -65,6 +64,11 @@ describe('ProtectedRoute', () => {
     setup({ path: '/', query: 'code=abc' });
     expect(replace).toHaveBeenCalledWith('/auth/update-password');
     expect(push).not.toHaveBeenCalled();
+  });
+
+  it('routes the reset callback when the root path arrives with extra slashes', () => {
+    setup({ path: '//', query: 'code=abc' });
+    expect(replace).toHaveBeenCalledWith('/auth/update-password');
   });
 
   it('renders protected content for a signed-in user', () => {

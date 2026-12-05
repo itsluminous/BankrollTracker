@@ -40,10 +40,10 @@ describe('getPasswordResetRedirect', () => {
     expect(getPasswordResetRedirect()).toBe('https://my-balance-tracker.vercel.app');
   });
 
-  it('uses NEXT_PUBLIC_APP_URL inside the app too', () => {
+  it('returns null inside the app even when NEXT_PUBLIC_APP_URL is set (PKCE verifier lives in the app)', () => {
     process.env.NEXT_PUBLIC_APP_URL = 'https://my-balance-tracker.vercel.app';
     isNativePlatform.mockReturnValue(true);
-    expect(getPasswordResetRedirect()).toBe('https://my-balance-tracker.vercel.app');
+    expect(getPasswordResetRedirect()).toBeNull();
   });
 
   it('falls back to the page origin on the web when unset', () => {
