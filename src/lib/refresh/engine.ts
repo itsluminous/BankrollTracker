@@ -11,8 +11,6 @@ import {
   copyLedger,
   isRefusal,
   loginStepHistory,
-  MAX_LEDGER_STEPS,
-  MAX_REFUSED_SUBMITS,
   type AttemptState,
   type BlockCause,
   type LoginBlock,
@@ -20,7 +18,7 @@ import {
 import { materialize, planFull, planRetry } from './plan';
 import type { PromptRequest, ResultSink, UserPrompter } from './prompter';
 import { secretRef, type SecretRef } from './secrets';
-import type { RefreshRun, RefreshStep, RefreshStore } from './storage';
+import { MAX_LEDGER_STEPS, MAX_REFUSED_SUBMITS, type RefreshRun, type RefreshStep, type RefreshStore } from './storage';
 import type {
   AccountTarget,
   Classification,
@@ -396,6 +394,7 @@ export class RefreshEngine {
 
     const policy = await this.persist(() => this.store.getLoginPolicy(login.id));
     const attempts = rs.attempts.get(login.id) ?? null;
+    if (attempts && !attempts.blocked) await this.refreshAttempts(rs, login, adapter, attempts);
     if (attempts?.blocked) {
       // Stored skipped at run start; kept here as a second guard. The bank refused this login before,
       // or the tries the app allows itself are used: the password is not submitted again, whatever
@@ -512,6 +511,27 @@ export class RefreshEngine {
     a.refused = 0;
     a.cause = null;
     await this.writeAttempts(ctx.run, ctx.login.id);
+  }
+
+  /**
+   * Reads the history again right before the login: another device may have run (and been refused
+   * by) this bank since this run started. Only ever makes the state stricter.
+   */
+  private async refreshAttempts(rs: RunState, login: LoginTarget, adapter: BankAdapter, a: LoginAttemptRun): Promise<void> {
+    const history = await this.persist(() => loginStepHistory(this.store, rs.run.recordDate, rs.run.parentRunId));
+    const policy = await this.persist(() => this.store.getLoginPolicy(login.id));
+    const own = new Set(rs.steps.map((s) => s.id));
+    const fresh = attemptState(adapter, login.id, policy, history.filter((s) => !own.has(s.id)), this.opts.maxCaptchaAttempts);
+    if (!fresh || (!fresh.blocked && fresh.refused <= a.refused)) return;
+    a.ledger.stepIds = [...new Set([...a.ledger.stepIds, ...fresh.unknownStepIds])].slice(-MAX_LEDGER_STEPS);
+    a.refused = Math.min(MAX_REFUSED_SUBMITS, Math.max(a.refused, fresh.refused, fresh.blocked ? a.limit - 1 : 0));
+    a.ledger.refusedSubmits = a.refused;
+    if (fresh.blocked) {
+      a.blocked = fresh.blocked;
+      a.cause = fresh.blocked;
+      if (fresh.blocked !== 'attempts_used') a.ledger.refusedWith ??= fresh.blocked;
+    }
+    await this.writeAttemptsTo(login.id, a);
   }
 
   private async writeAttempts(rs: RunState, bankLoginId: string): Promise<void> {

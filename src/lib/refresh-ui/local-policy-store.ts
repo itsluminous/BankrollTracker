@@ -51,7 +51,9 @@ export class LocalPolicyStore implements PolicyStore {
     this.memory.set(policy.bankLoginId, { ...policy });
     if (!this.storage) throw new Error('Device storage is unavailable');
     const read = this.readAll();
-    const all = read === 'unreadable' ? {} : read;
+    // Never replace unreadable data: writing one login would drop every other login's fail-closed policy.
+    if (read === 'unreadable') throw new Error('Device policy storage is unreadable');
+    const all = read;
     all[policy.bankLoginId] = { ...policy };
     this.storage.setItem(POLICY_STORAGE_KEY, JSON.stringify(all));
   }

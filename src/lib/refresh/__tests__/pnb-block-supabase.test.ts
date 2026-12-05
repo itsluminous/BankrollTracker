@@ -5,7 +5,8 @@
  * only the status of a new step, so a step stored already skipped must carry
  * its reason through an update. No network: blockNetwork() fails any attempt.
  */
-import { MemoryRefreshStore, RefreshEngine, type RefreshStore, type RunInput } from '@/lib/refresh';
+import { MAX_REFUSED_SUBMITS, MemoryRefreshStore, RefreshEngine, type RefreshStore, type RunInput } from '@/lib/refresh';
+import { RefreshStoreError } from '../engine';
 import { blockNetwork } from '../testing/network-guard';
 import { SEL } from '../testing/pnb-scenario';
 import { ScriptedPrompter, SENTINEL, settle, type Answer } from '../testing/scenario';
@@ -61,18 +62,20 @@ describe('PNB block over the Supabase run store, two devices', () => {
     expect(a.hosts.slice(before).reduce((n, h) => n + passwordFills(h), 0)).toBe(0);
   });
 
-  it('R3-2: unreadable policy storage plus an earlier PNB step still starts the run, blocked, with no password typed', async () => {
+  it('R3-2 / R4-3: unreadable policy storage plus an earlier PNB step: the run is stored with the login blocked, stops, and types no password', async () => {
     const a = pnbProductionDeps({ policies: memory() });
     const first = await runOn(a, a, [{ value: 'AAAA' }, { never: true }]);
     expect(first.steps[0]).toMatchObject({ errorCode: 'captcha_timeout' });
     const broken = new LocalPolicyStore({ getItem: () => '{not json', setItem: () => undefined });
     const c = secondDevice(a, broken);
     const before = a.hosts.length;
-    const summary = await runOn(c, a, [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }]);
-    expect(summary.steps[0]).toMatchObject({ status: 'skipped', errorCode: 'login_blocked' });
-    expect(summary.blockedLogins.map((x) => x.bankLoginId)).toEqual([PNB_LOGIN_ID]);
+    await expect(runOn(c, a, [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }])).rejects.toBeInstanceOf(RefreshStoreError);
+    const latest = a.sb.tables.refresh_runs[a.sb.tables.refresh_runs.length - 1];
+    const stored = a.sb.tables.refresh_steps.filter((s) => s.run_id === latest.id && s.kind === 'login');
+    expect(stored.map((s) => [s.status, s.error_code])).toEqual([['skipped', 'login_blocked']]);
+    expect(latest.status).toBe('partial');
     expect(a.hosts.slice(before).reduce((n, h) => n + passwordFills(h), 0)).toBe(0);
     const policy = await broken.getLoginPolicy(PNB_LOGIN_ID);
-    expect(policy?.loginAttempts?.refusedSubmits).toBe(1000);
+    expect(policy?.loginAttempts?.refusedSubmits).toBe(MAX_REFUSED_SUBMITS);
   });
 });

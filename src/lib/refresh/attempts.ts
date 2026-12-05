@@ -29,7 +29,6 @@ const ACCEPTED_CODES: readonly ErrorCode[] = ['otp_timeout', 'otp_wrong'];
 export const MAX_HISTORY_RUNS = 20;
 /** Days of run history looked at: the record date and the days before it. */
 export const HISTORY_DAYS = 7;
-export { MAX_LEDGER_STEPS, MAX_REFUSED_SUBMITS };
 
 /** YYYY-MM-DD `n` days before `date`. */
 function daysBefore(date: string, n: number): string | null {
@@ -42,7 +41,7 @@ export const isRefusal = (code: ErrorCode | null): code is RefusalCode => code !
 /** The adapter's attempt-lock limit, or null when the bank declares none. */
 export function attemptLimitOf(adapter: BankAdapter): number | null {
   const n = adapter.loginAttemptLimit;
-  return typeof n === 'number' && Number.isInteger(n) && n >= 1 ? n : null;
+  return typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= MAX_REFUSED_SUBMITS ? n : null;
 }
 
 /** The most password submits one login step can make: one per CAPTCHA try (the engine's cap, lowered by the adapter). */

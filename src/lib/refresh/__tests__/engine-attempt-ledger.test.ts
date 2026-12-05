@@ -239,11 +239,37 @@ describe('review round 2 (code-review.md)', () => {
     expect(passwordFills(b.host)).toBe(0);
   });
 
-  it('R2-3: unreadable device policy storage blocks the login instead of counting from zero', async () => {
-    const policies = new LocalPolicyStore({ getItem: () => '{not json', setItem: () => undefined });
-    const r = pnbRig({ store: new DeviceStore(new MemoryRefreshStore(), policies), answers: [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }] });
+  it('R2-3 / R4-3: unreadable device policy storage blocks the login, is never overwritten, and the run stops', async () => {
+    let writes = 0;
+    const policies = new LocalPolicyStore({ getItem: () => '{not json', setItem: () => void writes++ });
+    const runs = new MemoryRefreshStore();
+    const r = pnbRig({ store: new DeviceStore(runs, policies), answers: [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }] });
+    await expect(r.run()).rejects.toBeInstanceOf(RefreshStoreError);
+    expect(passwordFills(r.host)).toBe(0);
+    expect(writes).toBe(0);
+    const run = await runs.latestRun('2026-12-05');
+    expect((await runs.listSteps(run!.id))[0]).toMatchObject({ status: 'skipped', errorCode: 'login_blocked' });
+  });
+});
+
+describe('review round 4 (code-review.md)', () => {
+  it('R4-1: a refusal stored by another phone after this run started blocks the login before it is reached', async () => {
+    const runs = new MemoryRefreshStore();
+    const clock = new FakeClock();
+    const store = new DeviceStore(runs);
+    const create = store.createRun;
+    store.createRun = async (run, steps) => {
+      await create(run, steps);
+      // Phone B, meanwhile: PNB refused its login.
+      await runs.createRun(
+        { id: 'b-run', recordDate: run.recordDate, mode: 'full', parentRunId: null, status: 'partial', startedAt: clock.now(), finishedAt: clock.now() },
+        [{ id: 'b-login', runId: 'b-run', order: 0, bankLoginId: LOGIN, accountId: null, kind: 'login', status: 'failed', errorCode: 'login_rejected', retryOf: null, startedAt: clock.now(), finishedAt: clock.now() }],
+      );
+    };
+    const r = pnbRig({ store, clock, answers: [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }] });
     const summary = await r.run();
     expect(summary.steps[0]).toMatchObject({ status: 'skipped', errorCode: 'login_blocked' });
+    expect(summary.blockedLogins.map((b) => b.cause)).toEqual(['login_rejected']);
     expect(passwordFills(r.host)).toBe(0);
   });
 });
