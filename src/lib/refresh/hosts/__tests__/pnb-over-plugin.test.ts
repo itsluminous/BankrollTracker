@@ -134,8 +134,18 @@ describe('PNB new tab that never loads', () => {
     const start = r.clock.now();
     const summary = await r.run();
     expect(stepCodes(summary)[0]).toBe('login=failed(unexpected_origin)');
-    // Default newTabBlankMs is 10 s; the engine's own waits (settleMs 15 s each) would add up to a minute.
-    expect(r.clock.now() - start).toBeLessThan(30_000);
+    // Default newTabBlankMs is 45 s, the engine's own about:blank tolerance; without it the waits add up to 60 s.
+    expect(r.clock.now() - start).toBeLessThan(50_000);
+  });
+
+  it('a slow but legitimate tab (blank for 30 s) still logs in', async () => {
+    const r = pnbOverPlugin({
+      scenario: { newTabDelayMs: 30_000 },
+      answers: [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }],
+      nativeIdle: true,
+    });
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual(['login=done', 'balance:1234=done', 'fds:1234=done', 'balance:5678=done']);
   });
 });
 
@@ -166,17 +176,42 @@ describe('CapacitorRefreshHost snapshot during a navigation', () => {
     expect(r.plugin.calls.slice(before).map((c) => c.method)).toEqual(['snapshot', 'waitIdle', 'windows', 'snapshot']);
   });
 
-  it('an abort while waiting to read again rejects as an abort, not a page change', async () => {
+  it('an abort while waiting to read again ends the native wait and rejects as an abort', async () => {
     const r = pnbOverPlugin({ answers: [] });
     await r.host.navigate(`${PNB}/`, null);
     const ac = new AbortController();
     r.plugin.failNext.snapshot = 'PAGE_CHANGED';
-    const realWait = r.plugin.waitIdle.bind(r.plugin);
-    r.plugin.waitIdle = async (o) => {
-      ac.abort();
-      return realWait(o);
+    let waiting = false;
+    // A native wait that only ends when cancelled, like a page that keeps loading.
+    r.plugin.waitIdle = () => {
+      waiting = true;
+      return new Promise<{ ok: boolean }>(() => undefined);
     };
-    const err = await r.host.snapshot(ac.signal).catch((e: unknown) => e);
+    const p = r.host.snapshot(ac.signal).catch((e: unknown) => e);
+    for (let i = 0; i < 20 && !waiting; i++) await Promise.resolve();
+    expect(waiting).toBe(true);
+    ac.abort();
+    const err = await p;
     expect((err as Error).name).toBe('AbortError');
+    expect(r.plugin.cancelled).toBe(1);
+  });
+
+  it('after a blank tab loads, the idle wait asks native for idle once more', async () => {
+    const r = pnbOverPlugin({ answers: [] });
+    await r.host.navigate(`${PNB}/`, null);
+    const seq: string[] = [];
+    const realWindows = r.plugin.windows.bind(r.plugin);
+    let blank = 2;
+    r.plugin.windows = async () => {
+      const w = await realWindows();
+      seq.push(blank > 0 ? 'windows:blank' : 'windows:page');
+      return blank-- > 0 ? { windows: w.windows.map((x) => (x.focused ? { ...x, url: 'about:blank' } : x)) } : w;
+    };
+    r.plugin.waitIdle = async () => {
+      seq.push('waitIdle');
+      return { ok: true };
+    };
+    expect(await settle(r.clock, r.host.waitFor({ kind: 'idle' }, 15_000))).toBe(true);
+    expect(seq).toEqual(['waitIdle', 'windows:blank', 'waitIdle', 'windows:blank', 'waitIdle', 'windows:page', 'waitIdle']);
   });
 });

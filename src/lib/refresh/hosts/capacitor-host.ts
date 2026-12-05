@@ -137,8 +137,10 @@ export class CapacitorRefreshHost implements BankRefreshHost {
     this.secrets = o.secrets;
     this.clock = o.clock ?? systemClock;
     this.urlPollMs = o.urlPollMs ?? 250;
-    this.snapshotSettleMs = o.snapshotSettleMs ?? 5_000;
-    this.newTabBlankMs = o.newTabBlankMs ?? 10_000;
+    // Both match the engine's defaults: one settleMs (15 s) to read again, and
+    // the engine's own about:blank tolerance of three settle waits (45 s).
+    this.snapshotSettleMs = o.snapshotSettleMs ?? 15_000;
+    this.newTabBlankMs = o.newTabBlankMs ?? 45_000;
   }
 
   private async call<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
