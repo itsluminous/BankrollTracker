@@ -183,6 +183,8 @@ export interface RefreshRun {
 }
 
 export interface NewRefreshRun {
+  /** Optional caller-chosen uuid, so a client can know the id before the insert returns. */
+  id?: string;
   recordDate: string;
   mode: RefreshMode;
   parentRunId?: string | null;
@@ -202,11 +204,18 @@ export interface RefreshStep {
 }
 
 export interface NewRefreshStep {
+  /** Optional caller-chosen uuid. */
+  id?: string;
   runId: string;
   bankLoginId: string;
   bankAccountId?: string | null;
   kind: RefreshStepKind;
   status?: RefreshStepStatus;
+}
+
+export interface RefreshRunUpdate {
+  status?: RefreshRunStatus;
+  finishedAt?: string | null;
 }
 
 export interface RefreshStepUpdate {

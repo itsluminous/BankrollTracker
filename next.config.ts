@@ -1,20 +1,8 @@
 import type {NextConfig} from 'next';
-import {PHASE_DEVELOPMENT_SERVER} from 'next/constants';
+import {pageExtensionsFor} from './src/lib/dev-preview/page-extensions';
 require('dotenv').config();
 
-const DEFAULT_PAGE_EXTENSIONS = ['tsx', 'ts', 'jsx', 'js'];
-
-/**
- * `*.dev.tsx` files under src/app are dev-only preview routes (mock data,
- * no Supabase). Only `next dev` treats them as pages; `next build` and a
- * static export never route or bundle them. Keep `dev.tsx` first so
- * `page.dev.tsx` reads as `page` + `dev.tsx`.
- */
-export function pageExtensionsFor(phase: string): string[] {
-  return phase === PHASE_DEVELOPMENT_SERVER
-    ? ['dev.tsx', ...DEFAULT_PAGE_EXTENSIONS]
-    : DEFAULT_PAGE_EXTENSIONS;
-}
+export {pageExtensionsFor};
 
 export default function nextConfig(phase: string): NextConfig {
   return {
@@ -22,6 +10,7 @@ export default function nextConfig(phase: string): NextConfig {
     // the Capacitor Android app (webDir 'out'). The app is client-only Supabase,
     // so it needs no server runtime.
     output: 'export',
+    // Dev-only preview pages (page.dev.tsx) exist only under `next dev`.
     pageExtensions: pageExtensionsFor(phase),
     typescript: {
       ignoreBuildErrors: true,
