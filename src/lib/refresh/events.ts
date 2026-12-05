@@ -1,3 +1,4 @@
+import type { LoginBlock } from './attempts';
 import type { AccountKind, CapturedImage, ErrorCode, LoginMode, RunMode, RunStatus, StepKind, StepStatus } from './types';
 
 /**
@@ -50,6 +51,11 @@ export interface RunSummary {
   counts: { total: number; done: number; failed: number; skipped: number };
   /** Steps a later "Retry failed only" would run again (every step not done). */
   retryableStepIds: string[];
+  /**
+   * Logins whose password the next run, retry or full, will not submit: the bank refused them, or
+   * the app used the tries it allows itself on a bank that locks after a few (attempts.ts).
+   */
+  blockedLogins: LoginBlock[];
 }
 
 export type NeedsUserKind = 'login' | 'otp' | 'captcha';

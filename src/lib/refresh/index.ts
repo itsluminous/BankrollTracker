@@ -9,6 +9,7 @@ export * from './events';
 export * from './storage';
 export * from './plan';
 export * from './policy';
+export * from './attempts';
 export * from './prompter';
 export { secretRef, isSecretRef, type SecretRef, type SecretResolver, type SecretField } from './secrets';
 export { systemClock, FakeClock, type Clock } from './clock';

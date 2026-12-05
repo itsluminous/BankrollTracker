@@ -361,9 +361,26 @@
       "user_skipped": "Skipped.",
       "cancelled": "Stopped before it ran.",
       "security_halted_other": "Not run: the refresh stopped after another bank's security prompt.",
-      "fd_owner_ambiguous": "The bank does not say which account its FDs belong to. Add them by hand."
+      "fd_owner_ambiguous": "The bank does not say which account its FDs belong to. Add them by hand.",
+      "login_blocked": "Not run, so the password was not entered again."
     },
     "startFailed": "The refresh could not start. Try again.",
-    "starting": "Starting the refresh..."
+    "starting": "Starting the refresh...",
+    "block": {
+      "title": "{{label}} is skipped",
+      "titleCleared": "{{label}} will be tried again",
+      "login_rejected": "{{bank}} refused the login. To keep {{bank}} from locking the account, the app will not enter the password again. Check the password in Settings, or log in to {{bank}} yourself to make sure the account is not locked.",
+      "captcha_wrong": "{{bank}} did not accept the CAPTCHA, and each try sends the password again. To keep {{bank}} from locking the account, the app will not try again. Log in to {{bank}} yourself to make sure the account is not locked.",
+      "locked": "{{bank}} says this login is locked. The app will not enter the password again. Unlock it with {{bank}}, then log in to {{bank}} yourself once.",
+      "attempts_used": "The app already entered the {{bank}} password without getting in, and {{bank}} locks a login after {{limit}} wrong tries. The app will not try again until you check. Log in to {{bank}} yourself to make sure the account is not locked, or check the password in Settings.",
+      "offerNote": "Retry failed only and Full refresh both skip this login.",
+      "summaryNote": "The next refresh, retry or full, skips this login.",
+      "check": "I checked, try this login again",
+      "confirmText": "Only do this after you logged in to {{bank}} yourself, or fixed the password in Settings. The app then enters the password again, at most {{tries}} times before {{bank}} accepts it.",
+      "confirm": "Try this login again",
+      "keep": "Keep it skipped",
+      "clearedText": "The next refresh logs in to {{bank}} again.",
+      "clearFailed": "This could not be saved. Try again."
+    }
   }
 }

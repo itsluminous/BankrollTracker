@@ -302,6 +302,9 @@ export const pnbAdapter: BankAdapter = {
   // Each CAPTCHA try re-submits the password, and PNB warns it locks the User ID after 3 invalid
   // attempts; whether a wrong CAPTCHA counts is not known, so stay below that.
   maxCaptchaAttempts: 2,
+  // PNB warns it locks the User ID after 3 invalid attempts: the engine keeps the password submits
+  // since PNB last accepted the password at 2 across runs, and does not retry a refused login.
+  loginAttemptLimit: 3,
   blockers: BLOCKERS,
   fdsUnlinked: true,
 

@@ -100,6 +100,11 @@ export const ERROR_CODES = [
   /** The bank's FDs name no account, and more than one account of the login is marked as having FDs. */
   'fd_owner_ambiguous',
   'login_failed',
+  /**
+   * Not run: the bank refused this login before (or the app used the password tries it allows
+   * itself on a bank that locks after a few), so the password is not submitted again until the user clears it.
+   */
+  'login_blocked',
   'save_failed',
   'host_error',
   'no_adapter',

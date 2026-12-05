@@ -89,6 +89,14 @@ export interface BankAdapter {
    */
   maxCaptchaAttempts?: number;
   /**
+   * Refused password tries after which the bank locks the login (PNB warns of 3).
+   * When set, the engine keeps the password submits made since the bank last
+   * accepted the password below this number, counted across a run and all its
+   * retries, and a login the bank refused (login_rejected, captcha_wrong,
+   * locked) is not run again automatically until the user clears it (attempts.ts).
+   */
+  loginAttemptLimit?: number;
+  /**
    * Selectors that match the bank's security prompt. Sent with every action so
    * the host refuses to act if the prompt appeared after the engine's read.
    */

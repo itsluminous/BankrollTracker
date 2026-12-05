@@ -39,6 +39,23 @@ export interface LoginPolicy {
   /** Until this time (ms) the cap must not be raised. */
   raiseBlockedUntil: number | null;
   lastSecurityPromptAt: number | null;
+  /** Password submits for a bank that locks after a few refused tries (attempts.ts). Absent: none recorded. */
+  loginAttempts?: LoginAttempts;
+}
+
+/**
+ * This device's record of password submits for one login, for banks that
+ * declare an attempt-lock limit. Holds counts and step ids only, never a value.
+ */
+export interface LoginAttempts {
+  /** Password submits since the bank last accepted the password or the user cleared the login. */
+  refusedSubmits: number;
+  /** Login steps this device ran since then; their submits are in refusedSubmits. Newest last. */
+  stepIds: string[];
+  /** Login step at which the count was last settled (the bank accepted the password, or the user cleared it). */
+  settledStepId: string | null;
+  /** The bank refused the login: no automatic password submit until the user clears it. */
+  refusedWith: 'login_rejected' | 'captcha_wrong' | 'locked' | null;
 }
 
 export type StepPatch = Partial<Pick<RefreshStep, 'status' | 'errorCode' | 'startedAt' | 'finishedAt'>>;
@@ -130,11 +147,19 @@ const STEP_SHAPE: Record<keyof RefreshStep, Check> = {
   finishedAt: isNullableTime,
 };
 
-const POLICY_SHAPE: Record<keyof LoginPolicy, Check> = {
+const POLICY_SHAPE: Record<Exclude<keyof LoginPolicy, 'loginAttempts'>, Check> = {
   bankLoginId: isId,
   modeCap: oneOf(LOGIN_MODES, true),
   raiseBlockedUntil: isNullableTime,
   lastSecurityPromptAt: isNullableTime,
+};
+
+const MAX_ATTEMPT_STEPS = 20;
+const ATTEMPTS_SHAPE: Record<keyof LoginAttempts, Check> = {
+  refusedSubmits: (v) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 1000,
+  stepIds: (v) => Array.isArray(v) && v.length <= MAX_ATTEMPT_STEPS && v.every((x) => isId(x)),
+  settledStepId: isNullableId,
+  refusedWith: oneOf(['login_rejected', 'captcha_wrong', 'locked'] as const, true),
 };
 
 const STEP_PATCH_KEYS: ReadonlyArray<keyof StepPatch> = ['status', 'errorCode', 'startedAt', 'finishedAt'];
@@ -161,10 +186,20 @@ export function validateRunPatch(patch: unknown): asserts patch is RunPatch {
   checkShape('run patch', patch, pick(RUN_SHAPE, RUN_PATCH_KEYS), true);
 }
 export function validatePolicy(policy: unknown): asserts policy is LoginPolicy {
-  checkShape('login policy', policy, POLICY_SHAPE, false);
+  if (typeof policy !== 'object' || policy === null || Array.isArray(policy)) throw new StoreValidationError('login policy');
+  const { loginAttempts, ...rest } = policy as Record<string, unknown>;
+  checkShape('login policy', rest, POLICY_SHAPE, false);
+  if ('loginAttempts' in (policy as object)) checkShape('login policy.loginAttempts', loginAttempts, ATTEMPTS_SHAPE, false);
 }
 
 // ---- in-memory implementation ----------------------------------------------
+
+/** A copy that shares no nested object with the original. */
+function copyPolicy(p: LoginPolicy): LoginPolicy {
+  const out: LoginPolicy = { ...p };
+  if (p.loginAttempts) out.loginAttempts = { ...p.loginAttempts, stepIds: [...p.loginAttempts.stepIds] };
+  return out;
+}
 
 export class MemoryRefreshStore implements RefreshStore {
   private runs = new Map<string, RefreshRun>();
@@ -218,12 +253,12 @@ export class MemoryRefreshStore implements RefreshStore {
 
   async getLoginPolicy(bankLoginId: string): Promise<LoginPolicy | null> {
     const p = this.policies.get(bankLoginId);
-    return p ? { ...p } : null;
+    return p ? copyPolicy(p) : null;
   }
 
   async setLoginPolicy(policy: LoginPolicy): Promise<void> {
     validatePolicy(policy);
-    this.policies.set(policy.bankLoginId, { ...policy });
+    this.policies.set(policy.bankLoginId, copyPolicy(policy));
   }
 
   /** Test helper: a JSON dump of everything stored, for leak checks. */
