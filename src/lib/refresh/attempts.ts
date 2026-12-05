@@ -280,7 +280,8 @@ export async function clearLoginBlock(
       if (!run || run.status !== 'running' || now - Math.max(run.startedAt, s.startedAt ?? run.startedAt) >= STALE_RUN_MS) {
         // Cut off (or its run ended without it): it submits nothing more, but it may still be stored
         // as refused later. Known to the record rather than the settle point, so that is still read.
-        cutOff.add(s.id);
+        // A pending step submitted nothing and is not counted anyway; only a running one is kept.
+        if (s.status === 'running') cutOff.add(s.id);
       }
     }
     above.push(s);
