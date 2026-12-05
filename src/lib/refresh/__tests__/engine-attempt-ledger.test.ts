@@ -295,7 +295,7 @@ describe('review round 5 (code-review.md)', () => {
   it('R5-2: a clear that cannot be saved to unreadable storage changes nothing', async () => {
     const policies = new LocalPolicyStore({ getItem: () => '{not json', setItem: () => undefined });
     const store = new DeviceStore(new MemoryRefreshStore(), policies);
-    await expect(clearLoginBlock(store, LOGIN, '2026-12-05')).rejects.toThrow('unreadable');
+    await expect(clearLoginBlock(store, LOGIN, '2026-12-05', 0)).rejects.toThrow('unreadable');
     expect((await policies.getLoginPolicy(LOGIN))?.loginAttempts?.refusedSubmits).toBe(1000);
     expect(await loginBlocks(store, [pnbAdapter], [pnbLogin(LOGIN)], '2026-12-05', 3)).toHaveLength(1);
   });
@@ -326,6 +326,24 @@ describe('review round 5 (code-review.md)', () => {
   });
 });
 
+describe('review round 7 (code-review.md)', () => {
+  it('R7-1: an older accepted login on this phone\'s chain does not hide a newer refusal on another phone', async () => {
+    const runs = new MemoryRefreshStore();
+    const clock = new FakeClock();
+    const add = (id: string, at: number, status: RefreshStep['status'], errorCode: RefreshStep['errorCode'], parent: string | null, login = LOGIN) =>
+      runs.createRun(
+        { id, recordDate: '2026-12-05', mode: parent ? 'retry_failed' : 'full', parentRunId: parent, status: 'partial', startedAt: at, finishedAt: at + 1 },
+        [{ id: `${id}-login`, runId: id, order: 0, bankLoginId: login, accountId: null, kind: 'login', status, errorCode, retryOf: null, startedAt: at, finishedAt: at + 1 }],
+      );
+    const t = clock.now();
+    await add('a1', t - 3000, 'done', null, null); // phone A: PNB logged in
+    await add('b1', t - 2000, 'failed', 'login_rejected', null); // phone B, later: PNB refused
+    await add('d', t - 1000, 'failed', 'otp_timeout', 'a1', 'hdfc-1'); // phone A: a retry of a1's other bank, now the latest run
+    const blocks = await loginBlocks(new DeviceStore(runs), [pnbAdapter], [pnbLogin(LOGIN)], '2026-12-05', 3);
+    expect(blocks.map((b) => b.cause)).toEqual(['login_rejected']);
+  });
+});
+
 describe('clearing a block ("I checked, try this login again")', () => {
   it('lets the next run submit the password again, still at most limit - 1 times', async () => {
     const r = pnbRig({ answers: [{ value: 'AAAA' }, { value: 'BBBB' }, { value: 'CCCC' }, { value: 'DDDD' }, { value: 'EEEE' }] });
@@ -333,7 +351,7 @@ describe('clearing a block ("I checked, try this login again")', () => {
     expect(first.steps[0]).toMatchObject({ errorCode: 'captcha_wrong' });
     expect(await loginBlocks(r.store, [pnbAdapter], [pnbLogin(LOGIN)], '2026-12-05', 3)).toHaveLength(1);
 
-    await clearLoginBlock(r.store, LOGIN, '2026-12-05');
+    await clearLoginBlock(r.store, LOGIN, '2026-12-05', r.clock.now());
     expect(await loginBlocks(r.store, [pnbAdapter], [pnbLogin(LOGIN)], '2026-12-05', 3)).toEqual([]);
 
     const retry = await r.run({ mode: 'retry_failed', parentRunId: first.runId });
@@ -347,7 +365,7 @@ describe('clearing a block ("I checked, try this login again")', () => {
   it('after a clear and the right answers, the login succeeds', async () => {
     const r = pnbRig({ scenario: { lockOnSubmit: true }, answers: [{ value: SENTINEL.captcha }] });
     const first = await r.run();
-    await clearLoginBlock(r.store, LOGIN, '2026-12-05');
+    await clearLoginBlock(r.store, LOGIN, '2026-12-05', r.clock.now());
     const fixed = pnbRig({ store: r.store, answers: [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }] });
     const retry = await fixed.run({ mode: 'retry_failed', parentRunId: first.runId });
     expect(stepCodes(retry)).toEqual(['login=done', 'balance:1234=done', 'fds:1234=done', 'balance:5678=done']);

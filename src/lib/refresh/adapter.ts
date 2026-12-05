@@ -94,6 +94,8 @@ export interface BankAdapter {
    * accepted the password below this number, counted across a run and all its
    * retries, and a login the bank refused (login_rejected, captcha_wrong,
    * locked) is not run again automatically until the user clears it (attempts.ts).
+   * Assumes the bank shows its OTP page only after it accepted the password:
+   * reaching it starts the count again.
    */
   loginAttemptLimit?: number;
   /**

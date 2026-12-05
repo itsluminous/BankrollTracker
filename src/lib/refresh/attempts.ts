@@ -62,12 +62,12 @@ export const basePolicy = (bankLoginId: string): LoginPolicy => ({
 });
 
 /**
- * Login steps of the runs that matter for counting: the chain from the day's
- * latest run back through its parents, then the chain of `parentRunId` if it
- * is not on that one, then (when the store can list a day's runs) every other
- * run of the day newest first with its chain, then the same for each of the
- * HISTORY_DAYS - 1 days before. A chain is ordered by parentRunId, not by
- * clock; runs on different chains are ordered by their stored start times.
+ * Login steps of the runs that matter for counting, per day newest first by
+ * stored start time: the day's latest run and its parent chain, the chain of
+ * `parentRunId`, and (when the store can list a day's runs) every other run
+ * of the day; the record date first, then each of the HISTORY_DAYS - 1 days
+ * before. Start times come from each device's clock (the Supabase store sets
+ * them on the server).
  */
 export async function loginStepHistory(
   store: Pick<RefreshStore, 'latestRun' | 'getRun' | 'listSteps' | 'listRuns'>,
@@ -76,25 +76,29 @@ export async function loginStepHistory(
 ): Promise<RefreshStep[]> {
   const out: RefreshStep[] = [];
   const seen = new Set<string>();
-  const follow = async (start: RefreshRun | null) => {
-    let run = start;
-    for (let i = 0; run && i < MAX_HISTORY_RUNS && !seen.has(run.id); i++) {
-      seen.add(run.id);
-      out.push(...(await store.listSteps(run.id)).filter((s) => s.kind === 'login'));
-      run = run.parentRunId ? await store.getRun(run.parentRunId) : null;
-    }
-  };
-  const day = async (date: string) => {
+  // One day's runs, then newest first by start time: the walk stops at the first accepted step,
+  // so an older accepted step on one chain must not hide a newer refusal on another.
+  const day = async (date: string, parent: string | null) => {
+    const runs: RefreshRun[] = [];
+    const follow = async (start: RefreshRun | null) => {
+      let run = start;
+      for (let i = 0; run && i < MAX_HISTORY_RUNS && !seen.has(run.id); i++) {
+        seen.add(run.id);
+        runs.push(run);
+        run = run.parentRunId ? await store.getRun(run.parentRunId) : null;
+      }
+    };
     await follow(await store.latestRun(date));
+    if (parent) await follow(await store.getRun(parent));
     // A store that can list a day's runs: also the runs on no chain from the latest (full refreshes).
     if (store.listRuns) for (const r of await store.listRuns(date, MAX_HISTORY_RUNS)) await follow(r);
+    runs.sort((a, b) => b.startedAt - a.startedAt);
+    for (const run of runs) out.push(...(await store.listSteps(run.id)).filter((s) => s.kind === 'login'));
   };
-  await follow(await store.latestRun(recordDate));
-  if (parentRunId) await follow(await store.getRun(parentRunId));
-  if (store.listRuns) for (const r of await store.listRuns(recordDate, MAX_HISTORY_RUNS)) await follow(r);
+  await day(recordDate, parentRunId);
   for (let n = 1; n < HISTORY_DAYS; n++) {
     const d = daysBefore(recordDate, n);
-    if (d) await day(d);
+    if (d) await day(d, null);
   }
   return out;
 }
@@ -195,7 +199,7 @@ export async function clearLoginBlock(
   store: Pick<RefreshStore, 'latestRun' | 'getRun' | 'listSteps' | 'listRuns' | 'getLoginPolicy' | 'setLoginPolicy'>,
   bankLoginId: string,
   recordDate: string,
-  now: number = Date.now(),
+  now: number,
 ): Promise<void> {
   const history = await loginStepHistory(store, recordDate);
   // Settle at the newest step that has ended, or whose run ended or was cut off (STALE_RUN_MS, the
@@ -209,7 +213,7 @@ export async function clearLoginBlock(
       break;
     }
     const run = await store.getRun(s.runId);
-    if (!run || run.status !== 'running' || now - run.startedAt >= STALE_RUN_MS) {
+    if (!run || run.status !== 'running' || now - Math.max(run.startedAt, s.startedAt ?? run.startedAt) >= STALE_RUN_MS) {
       newest = s;
       break;
     }
