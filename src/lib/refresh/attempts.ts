@@ -67,7 +67,8 @@ export const basePolicy = (bankLoginId: string): LoginPolicy => ({
 
 /**
  * Login steps of the runs that matter for counting, per day newest first by
- * stored start time: the day's latest run and its parent chain, the chain of
+ * the step's own time (end, else start, else its run's start): the day's
+ * latest run and its parent chain, the chain of
  * `parentRunId`, and (when the store can list a day's runs) every other run
  * of the day; the record date first, then each of the HISTORY_DAYS - 1 days
  * before. Start times come from each device's clock (the Supabase store sets
@@ -96,8 +97,16 @@ export async function loginStepHistory(
     if (parent) await follow(await store.getRun(parent));
     // A store that can list a day's runs: also the runs on no chain from the latest (full refreshes).
     if (store.listRuns) for (const r of await store.listRuns(date, MAX_HISTORY_RUNS)) await follow(r);
-    runs.sort((a, b) => b.startedAt - a.startedAt);
-    for (const run of runs) out.push(...(await store.listSteps(run.id)).filter((s) => s.kind === 'login'));
+    // Ordered by when each login step happened, not when its run started: two runs that overlap
+    // reach a bank in either order, and the walk must meet the later attempt first.
+    const steps: Array<{ s: RefreshStep; at: number }> = [];
+    for (const run of runs) {
+      for (const s of await store.listSteps(run.id)) {
+        if (s.kind === 'login') steps.push({ s, at: s.finishedAt ?? s.startedAt ?? run.startedAt });
+      }
+    }
+    steps.sort((a, b) => b.at - a.at);
+    out.push(...steps.map((x) => x.s));
   };
   await day(recordDate, parentRunId);
   for (let n = 1; n < HISTORY_DAYS; n++) {

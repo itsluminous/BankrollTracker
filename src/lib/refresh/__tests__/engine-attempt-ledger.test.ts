@@ -378,6 +378,26 @@ describe('review round 8 (code-review.md)', () => {
   });
 });
 
+describe('review round 9 (code-review.md)', () => {
+  it('R9-1: overlapping runs: a refusal after the other phone\'s login keeps this phone blocked though its run started first', async () => {
+    const runs = new MemoryRefreshStore();
+    const policies = new MemoryRefreshStore();
+    const t = Date.UTC(2026, 11, 5, 4, 0, 0);
+    const step = (id: string, runId: string, status: RefreshStep['status'], errorCode: RefreshStep['errorCode'], at: number): RefreshStep => ({
+      id, runId, order: 0, bankLoginId: LOGIN, accountId: null, kind: 'login', status, errorCode, retryOf: null, startedAt: at - 10, finishedAt: at,
+    });
+    // Phone A's run starts first; phone B's later run reaches PNB first and logs in; then A is refused.
+    await runs.createRun({ id: 'ra', recordDate: '2026-12-05', mode: 'full', parentRunId: null, status: 'partial', startedAt: t, finishedAt: t + 500 }, [step('a1', 'ra', 'failed', 'login_rejected', t + 500)]);
+    await runs.createRun({ id: 'rb', recordDate: '2026-12-05', mode: 'full', parentRunId: null, status: 'done', startedAt: t + 100, finishedAt: t + 200 }, [step('b1', 'rb', 'done', null, t + 200)]);
+    await policies.setLoginPolicy({
+      bankLoginId: LOGIN, modeCap: null, raiseBlockedUntil: null, lastSecurityPromptAt: null,
+      loginAttempts: { refusedSubmits: 2, stepIds: ['a1'], settledStepId: null, refusedWith: 'login_rejected' },
+    });
+    const blocks = await loginBlocks(new DeviceStore(runs, policies), [pnbAdapter], [pnbLogin(LOGIN)], '2026-12-05', 3);
+    expect(blocks.map((b) => b.cause)).toEqual(['login_rejected']);
+  });
+});
+
 describe('clearing a block ("I checked, try this login again")', () => {
   it('lets the next run submit the password again, still at most limit - 1 times', async () => {
     const r = pnbRig({ answers: [{ value: 'AAAA' }, { value: 'BBBB' }, { value: 'CCCC' }, { value: 'DDDD' }, { value: 'EEEE' }] });
