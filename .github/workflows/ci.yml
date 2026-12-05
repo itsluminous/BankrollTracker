@@ -51,6 +51,8 @@ jobs:
         run: npm run typecheck
       - name: Run tests
         run: npm test
+      - name: Test the release publish script
+        run: bash .github/scripts/test-publish-release.sh
       - name: Build static export
         run: |
           npm run build

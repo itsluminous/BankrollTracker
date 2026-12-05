@@ -1,14 +1,16 @@
 # Android release
 
-The release workflow (`.github/workflows/release.yml`) builds a signed APK and AAB.
-It runs on a pushed `v*` tag (from the tagged commit) or from **Actions > Release
-> Run workflow**, which GitHub shows only once `release.yml` is on `master`. Neither
-workflow runs until the change is pushed, and a release fails until the six
-secrets below exist. CI (`ci.yml`) needs no signing secrets: it builds an unsigned
-release APK and checks that it contains no debug probe, with the real Supabase
-values when the repository secrets `NEXT_PUBLIC_SUPABASE_URL` and
-`NEXT_PUBLIC_SUPABASE_ANON_KEY` are set and placeholders otherwise. For the debug
-APK used for testing, see [android-debug.md](android-debug.md).
+The release workflow (`.github/workflows/release.yml`) builds a signed APK and AAB,
+and for a tag also publishes them on the GitHub Release (see
+[Release page](#release-page)). It runs on a pushed `v*` tag (from the tagged
+commit) or from **Actions > Release > Run workflow**, which GitHub shows only
+once `release.yml` is on `master`. Neither workflow runs until the change is
+pushed, and a release fails until the six secrets below exist. CI (`ci.yml`)
+needs no signing secrets: it builds an unsigned release APK and checks that it
+contains no debug probe, with the real Supabase values when the repository
+secrets `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` are set
+and placeholders otherwise. For the debug APK used for testing, see
+[android-debug.md](android-debug.md).
 
 ## Environment to create
 
@@ -79,18 +81,63 @@ keep one anywhere else in the repository.
 
 ## Cutting a release
 
-- Tag: `git tag v1.2.3 && git push origin v1.2.3`. versionName becomes `1.2.3`
-  (`v1.2.3-rc.1` gives `1.2.3-rc.1`).
+- Tag: optionally commit `docs/release-notes/1.2.3.md` first, then
+  `git tag v1.2.3 && git push origin v1.2.3`. versionName becomes `1.2.3`
+  (`v1.2.3-rc.1` gives `1.2.3-rc.1`). The run builds the files and then
+  publishes them on the GitHub Release for the tag.
 - Manual: Actions > Release > Run workflow on `master`, optionally with a
   version name; without one it is `0.0.0-dev.<run number>`. A manual run on a
-  tag must leave the version name empty.
+  tag must leave the version name empty. A manual run never creates or changes a
+  GitHub Release; its files are only in the workflow artifact.
 
 versionCode is the workflow run number, so every new release run gets a higher
 one. Re-running a run keeps its number, so a re-run rebuilds the same version.
 Renaming `release.yml` restarts the count at 1, which would stop updates
 installing over older builds.
 
-The run uploads an artifact `bankrolltracker-release-<version>` (kept 30 days)
+## Release page
+
+After the build job has signed and checked the files, a tag run starts a second
+job, `publish-release`, which holds no signing secrets and is the only job whose
+`GITHUB_TOKEN` can write to the repository (`contents: write`). It runs
+`.github/scripts/publish-release.sh`, which:
+
+- checks that the tag is `v<version>` for the version that was built, that the
+  tag still points at the commit that was built, and that `SHA256SUMS` is the one
+  the build job wrote and matches the APK and AAB;
+- creates the GitHub Release for the tag if there is none, titled with the tag,
+  with the notes from `docs/release-notes/<version>.md` in the tagged commit, or
+  GitHub's generated notes when that file does not exist
+  ([docs/release-notes/README.md](release-notes/README.md)); it is created as a
+  draft, gets its files, and is then published, so it is never public without
+  them;
+- otherwise updates the existing release (one made by hand included): it keeps
+  its title and any notes it has, and fills in the notes only when they are
+  empty. A draft someone made by hand gets the files but stays a draft until
+  it is published on GitHub; a draft made with the workflow token (one an
+  earlier failed run left) is published;
+- marks the release as a prerelease when the version has a pre-release part
+  (`v1.2.3-rc.1`); for a version without one (`v1.2.3`) a new release is not a
+  prerelease and an existing release keeps the flag it has;
+- uploads `bankrolltracker-<version>.apk`, `bankrolltracker-<version>.aab` and
+  `SHA256SUMS` as release assets, replacing assets of the same name, so
+  re-running a failed run is safe.
+
+A version with build metadata (`v1.2.3+build.1`) builds but is not published,
+because GitHub renames asset files that contain `+`. If the repository turns on
+immutable releases, files can no longer be added to or replaced on a published
+release, so the run fails for a release made by hand and published before its
+tag run; leave such a release as a draft, or let the run create it.
+
+Release assets are public on a public repository and stay until deleted. To
+publish again for a tag, re-run the workflow run for that tag (**Re-run all
+jobs**), which keeps its versionCode. Deleting and pushing the tag again starts a
+new run with a new versionCode; deleting a tag turns its release back into a
+draft, which that run publishes again only if this workflow created it.
+
+## Workflow artifact
+
+Every run also uploads an artifact `bankrolltracker-release-<version>` (kept 30 days)
 with the APK, the AAB and `SHA256SUMS`. If the repository is public, any signed-in
 GitHub user can download artifacts, so the APK is public too; it contains no
 secrets beyond the public Supabase values and no debug probe (the run checks

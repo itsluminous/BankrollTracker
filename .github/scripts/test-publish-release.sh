@@ -1,0 +1,212 @@
+#!/usr/bin/env bash
+# Tests publish-release.sh against a fake gh on PATH: no network, no token.
+# Run: bash .github/scripts/test-publish-release.sh
+# shellcheck disable=SC2016 # check bodies are single-quoted on purpose; eval expands them later
+set -euo pipefail
+
+for tool in sha256sum jq; do
+  command -v "$tool" > /dev/null || { echo "this test needs $tool on PATH" >&2; exit 2; }
+done
+
+here=$(cd "$(dirname "$0")" && pwd)
+script="$here/publish-release.sh"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+mkdir -p "$work/bin"
+cat > "$work/bin/gh" <<'FAKE'
+#!/usr/bin/env bash
+# Fake gh: logs each call, rejects flags the script should not use, and answers
+# from FAKE_* variables. `release view` runs the script's real --jq program
+# (with jq, which uses the same syntax as gh's built-in gojq) over
+# FAKE_RELEASE_JSON.
+printf '%s\n' "$*" >> "$FAKE_LOG"
+die() { echo "fake gh: $*" >&2; exit 64; }
+need_tag() { [[ "${1-}" == v* ]] || die "first argument must be the tag, got '${1-}'"; }
+sub="$1 $2"; shift 2
+case "$sub" in
+  "release view")
+    need_tag "$1"; shift
+    jq_prog=
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --repo) shift 2 ;;
+        --json) [[ "$2" =~ ^(isDraft|body|author)(,(isDraft|body|author))*$ ]] || die "bad --json $2"; shift 2 ;;
+        --jq) jq_prog=$2; shift 2 ;;
+        *) die "release view: unknown flag $1" ;;
+      esac
+    done
+    if [ -z "${FAKE_RELEASE_JSON-}" ]; then echo "release not found" >&2; exit 1; fi
+    if [ "$FAKE_RELEASE_JSON" = broken ]; then echo "HTTP 502: Bad Gateway" >&2; exit 1; fi
+    jq -r "$jq_prog" <<<"$FAKE_RELEASE_JSON" ;;
+  "release create"|"release edit")
+    need_tag "$1"; shift
+    while [ "$#" -gt 0 ]; do
+      case "$sub $1" in
+        *" --repo") shift 2 ;;
+        *" --notes-file") [ -f "$2" ] || die "notes file $2 missing"; printf 'NOTES:%s\n' "$(cat "$2")" >> "$FAKE_LOG"; shift 2 ;;
+        *" --prerelease=true"|*" --prerelease=false") shift ;;
+        "release create --draft"|"release create --verify-tag"|"release create --generate-notes") shift ;;
+        "release create --title") shift 2 ;;
+        "release edit --draft=false") shift ;;
+        *) die "$sub: unknown flag $1" ;;
+      esac
+    done ;;
+  "release upload")
+    need_tag "$1"; shift
+    [ "$1" = --repo ] && [ "$3" = --clobber ] || die "release upload: expected --repo R --clobber"
+    shift 3
+    for f in "$@"; do [ -f "$f" ] || die "upload: $f missing"; done ;;
+  "api repos/"*)
+    path=${sub#api }
+    case "$path" in
+      */git/ref/tags/*) echo "${FAKE_TAG_TYPE:-commit} ${FAKE_TAG_OBJ:-$FAKE_SHA}" ;;
+      */git/tags/*) echo "commit ${FAKE_ANNOTATED_TARGET:-$FAKE_SHA}" ;;
+      *) die "unexpected api path $path" ;;
+    esac ;;
+  "api -X")
+    [ "$1" = POST ] && [[ "$2" == repos/*/releases/generate-notes ]] || die "unexpected api call"
+    echo "generated notes for the tag" ;;
+  *) die "unexpected gh call: $sub $*" ;;
+esac
+FAKE
+chmod +x "$work/bin/gh"
+
+pass=0
+failures=0
+sha=0123456789abcdef0123456789abcdef01234567
+
+# Sets up a case directory with release files for $1 (version) and runs the
+# script there with the remaining VAR=value pairs. Leaves the exit code in rc.
+run_case() {
+  local version=$1; shift
+  case_dir=$(mktemp -d "$work/case.XXXXXX")
+  mkdir -p "$case_dir/out" "$case_dir/docs/release-notes"
+  printf 'apk %s\n' "$version" > "$case_dir/out/bankrolltracker-$version.apk"
+  printf 'aab %s\n' "$version" > "$case_dir/out/bankrolltracker-$version.aab"
+  (cd "$case_dir/out" && sha256sum ./* > SHA256SUMS)
+  [ -z "${SETUP-}" ] || (cd "$case_dir" && eval "$SETUP")
+  # The hash the build job would pass on, taken after SETUP may have rewritten SHA256SUMS.
+  sums=$(sha256sum "$case_dir/out/SHA256SUMS" | awk '{print $1}')
+  : > "$case_dir/gh.log"
+  set +e
+  (
+    cd "$case_dir"
+    export PATH="$work/bin:$PATH" FAKE_LOG="$case_dir/gh.log" FAKE_SHA="$sha"
+    export GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=tag GITHUB_REF_NAME="v$version" GITHUB_REPOSITORY=itsluminous/BankrollTracker
+    export GITHUB_SHA="$sha" RELEASE_VERSION="$version" RELEASE_DIR=out EXPECTED_SUMS_SHA256="$sums"
+    export GH_TOKEN=fake-token
+    for kv in "$@"; do export "${kv?}"; done
+    "$script"
+  ) > "$case_dir/out.txt" 2>&1
+  rc=$?
+  set -e
+  log=$(cat "$case_dir/gh.log")
+}
+
+check() {
+  local name=$1; shift
+  if "$@"; then
+    pass=$((pass + 1)); echo "ok   - $name"
+  else
+    failures=$((failures + 1)); echo "FAIL - $name"
+    sed 's/^/       out: /' "$case_dir/out.txt"; sed 's/^/       gh:  /' "$case_dir/gh.log"
+  fi
+}
+has() { grep -qF -- "$1" <<<"$log"; }
+lacks() { ! grep -qF -- "$1" <<<"$log"; }
+ok() { [ "$rc" -eq 0 ]; }
+failed() { [ "$rc" -ne 0 ]; }
+uploaded() { has "release upload v$1 --repo itsluminous/BankrollTracker --clobber out/bankrolltracker-$1.apk out/bankrolltracker-$1.aab out/SHA256SUMS"; }
+said() { grep -qF -- "$1" "$case_dir/out.txt"; }
+line_of() { grep -nF -- "$1" <<<"$log" | head -1 | cut -d: -f1; }
+published_after_upload() {
+  local up pub
+  up=$(line_of "release upload"); pub=$(line_of "release edit v$1 --repo itsluminous/BankrollTracker --draft=false")
+  [ -n "$up" ] && [ -n "$pub" ] && [ "$pub" -gt "$up" ]
+}
+human='{"isDraft":false,"body":"Notes kupraki wrote","author":{"login":"kupraki"}}'
+
+
+# New release with a notes file in the tagged commit.
+SETUP='printf "Hand-written 0.1.1 notes\n" > docs/release-notes/0.1.1.md' run_case 0.1.1
+check "new release is a draft with docs/release-notes/<version>.md" eval 'ok && has "release create v0.1.1 --repo itsluminous/BankrollTracker --draft --verify-tag --title v0.1.1 --prerelease=false --notes-file docs/release-notes/0.1.1.md" && has "NOTES:Hand-written 0.1.1 notes"'
+check "new release uploads the three files with --clobber" eval 'ok && uploaded 0.1.1'
+check "new release is published only after its files are uploaded" eval 'ok && published_after_upload 0.1.1'
+
+# New release without a notes file.
+SETUP='' run_case 0.1.1
+check "new release without a notes file uses generated notes" eval 'ok && has "--generate-notes" && lacks "--notes-file" && uploaded 0.1.1 && published_after_upload 0.1.1'
+
+# Prerelease detection, and +build metadata (GitHub renames such asset files).
+SETUP='' run_case 1.2.3-rc.1
+check "v1.2.3-rc.1 is marked prerelease" eval 'ok && has "--prerelease=true" && uploaded 1.2.3-rc.1'
+SETUP='' run_case 1.2.3
+check "v1.2.3 is not a prerelease" eval 'ok && has "--prerelease=false" && lacks "--prerelease=true"'
+SETUP='' run_case 1.2.3+build.1
+check "v1.2.3+build.1 is refused before any release call" eval 'failed && [ -z "$log" ] && said "+build metadata"'
+
+# Existing published release with notes a person wrote: notes are left alone.
+SETUP='printf "file notes\n" > docs/release-notes/0.1.1.md' run_case 0.1.1 FAKE_RELEASE_JSON="$human"
+check "existing release keeps its notes and its prerelease flag" eval 'ok && lacks "release edit" && lacks "release create" && uploaded 0.1.1'
+check "existing release with notes reports the unused notes file" said "was not applied because release v0.1.1 already has notes"
+check "existing published release is not re-published" eval 'ok && lacks "--draft=false"'
+
+# Existing release with empty or whitespace-only notes: filled from the file, else generated.
+SETUP='printf "file notes\n" > docs/release-notes/0.1.1.md' run_case 0.1.1 FAKE_RELEASE_JSON='{"isDraft":false,"body":" \n\t ","author":{"login":"kupraki"}}'
+check "existing release with blank notes gets the notes file" eval 'ok && has "NOTES:file notes" && lacks "release create" && uploaded 0.1.1'
+SETUP='' run_case 0.1.1 FAKE_RELEASE_JSON='{"isDraft":false,"body":"","author":{"login":"kupraki"}}'
+check "existing release with empty notes and no file gets generated notes" eval 'ok && has "api -X POST repos/itsluminous/BankrollTracker/releases/generate-notes -f tag_name=v0.1.1" && has "NOTES:generated notes for the tag" && uploaded 0.1.1'
+
+SETUP='' run_case 1.2.3-rc.1 FAKE_RELEASE_JSON='{"isDraft":false,"body":"rc notes","author":{"login":"kupraki"}}'
+check "existing release for an rc tag is marked prerelease" eval 'ok && has "release edit v1.2.3-rc.1 --repo itsluminous/BankrollTracker --prerelease=true" && lacks "NOTES:" && uploaded 1.2.3-rc.1'
+SETUP='' run_case 0.1.1 FAKE_RELEASE_JSON='{"isDraft":false,"body":null,"author":null}'
+check "existing release with null notes and author gets generated notes" eval 'ok && has "NOTES:generated notes for the tag" && lacks "--draft=false" && uploaded 0.1.1'
+SETUP='printf "  \n\n" > docs/release-notes/0.1.1.md' run_case 0.1.1
+check "a blank notes file falls back to generated notes" eval 'ok && has "--generate-notes" && lacks "NOTES:" && said "is blank"'
+
+# Drafts: one this workflow left behind is published; one a person made is not.
+SETUP='' run_case 0.1.1 FAKE_RELEASE_JSON='{"isDraft":true,"body":"generated","author":{"login":"github-actions[bot]"}}'
+check "draft left by an earlier run is published after upload" eval 'ok && uploaded 0.1.1 && published_after_upload 0.1.1 && lacks "release create"'
+SETUP='' run_case 0.1.1 FAKE_RELEASE_JSON='{"isDraft":true,"body":"wip","author":{"login":"kupraki"}}'
+check "a person's draft gets the files but stays a draft" eval 'ok && uploaded 0.1.1 && lacks "--draft=false" && said "stays a draft"'
+
+# Annotated tag resolving to the built commit.
+SETUP='' run_case 0.1.1 FAKE_TAG_TYPE=tag FAKE_TAG_OBJ=fedcba9876543210fedcba9876543210fedcba98
+check "annotated tag on the built commit publishes" eval 'ok && has "api repos/itsluminous/BankrollTracker/git/tags/fedcba9876543210fedcba9876543210fedcba98" && uploaded 0.1.1'
+
+# Refusals: none of these may create, edit or upload anything.
+untouched() { lacks "release create" && lacks "release edit" && lacks "release upload"; }
+SETUP='' run_case 0.1.1 GITHUB_REF_TYPE=branch
+check "a manual run on a branch publishes nothing" eval 'failed && [ -z "$log" ]'
+SETUP='' run_case 0.1.1 GITHUB_EVENT_NAME=workflow_dispatch
+check "a manual run on a tag publishes nothing" eval 'failed && [ -z "$log" ]'
+SETUP='' run_case 0.1.1 GITHUB_REF_NAME=v0.1.2
+check "tag not matching the built version is refused" eval 'failed && [ -z "$log" ]'
+SETUP='' run_case 0.1.1 FAKE_TAG_OBJ=1111111111111111111111111111111111111111
+check "tag moved off the built commit is refused" eval 'failed && untouched'
+SETUP='' run_case 0.1.1 FAKE_TAG_TYPE=tag FAKE_TAG_OBJ=fedcba9876543210fedcba9876543210fedcba98 FAKE_ANNOTATED_TARGET=2222222222222222222222222222222222222222
+check "annotated tag on another commit is refused" eval 'failed && untouched'
+SETUP='' run_case 0.1.1 EXPECTED_SUMS_SHA256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+check "SHA256SUMS not from the build job is refused" eval 'failed && [ -z "$log" ]'
+SETUP='printf "tampered\n" > out/bankrolltracker-0.1.1.apk' run_case 0.1.1
+check "APK not matching SHA256SUMS is refused" eval 'failed && [ -z "$log" ]'
+SETUP='rm out/bankrolltracker-0.1.1.aab' run_case 0.1.1
+check "missing AAB is refused" eval 'failed && [ -z "$log" ]'
+SETUP=': > docs/release-notes/target; ln -s target docs/release-notes/0.1.1.md' run_case 0.1.1
+check "symlinked notes file is refused" eval 'failed && untouched'
+SETUP='' run_case 0.1.1 FAKE_RELEASE_JSON=broken
+check "an unreadable release is not re-created" eval 'failed && untouched'
+SETUP='' run_case 0.1.1 GITHUB_SHA=not-a-sha
+check "malformed commit SHA is refused" eval 'failed && [ -z "$log" ]'
+SETUP='rm out/bankrolltracker-0.1.1.apk; printf x > elsewhere; ln -s ../elsewhere out/bankrolltracker-0.1.1.apk' run_case 0.1.1
+check "symlinked release file is refused" eval 'failed && [ -z "$log" ]'
+SETUP='' run_case 0.1.1 GITHUB_REPOSITORY='a/b;touch pwned'
+check "malformed repository name is refused" eval 'failed && [ -z "$log" ]'
+
+# A SHA256SUMS that also lists another file (its hash is still the one passed on).
+SETUP='printf x > out/extra; (cd out && sha256sum ./bankrolltracker-* ./extra > SHA256SUMS)' run_case 0.1.1
+check "SHA256SUMS listing another file is refused" eval 'failed && [ -z "$log" ] && said "must list exactly"'
+
+echo "$pass passed, $failures failed"
+[ "$failures" -eq 0 ]
