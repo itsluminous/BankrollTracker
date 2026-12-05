@@ -253,36 +253,44 @@ export async function clearLoginBlock(
 ): Promise<void> {
   const history = await loginStepHistory(store, recordDate);
   const policy0 = await store.getLoginPolicy(bankLoginId);
-  // This device's own steps: the Refresh screens clear only while no run is going, so an own step
-  // still marked running is one a crashed run left behind.
-  const own = new Set(policy0?.loginAttempts?.stepIds ?? []);
+  // Steps in this device's record: its own (the Refresh screens clear only while no run is going,
+  // so an own step still marked running is one a crashed run left behind) and other devices' steps
+  // it counted. The record cannot tell them apart, so none of them is a settle point by itself.
+  const recorded = new Set(policy0?.loginAttempts?.stepIds ?? []);
   const prevSettled = policy0?.loginAttempts?.settledStepId ?? null;
-  if (prevSettled) own.add(prevSettled);
   // Settle at the newest step that has ended, or whose run ended or was cut off (STALE_RUN_MS, the
-  // retry offer's rule): a step still running on another device may yet be refused.
+  // retry offer's rule): a step still running on another device may yet be refused. Another
+  // device's step under a later date is no settle point (laterDate): its clock may be ahead, so a
+  // refusal stored after it could sort below it and be hidden. This device's own accepted login
+  // there (its previous settle point) still is.
   const ended: ReadonlyArray<RefreshStep['status']> = ['done', 'failed', 'skipped'];
   let newest: RefreshStep | undefined;
+  const above: RefreshStep[] = [];
   for (const s of history) {
     if (s.bankLoginId !== bankLoginId) continue;
-    // Another device's step under a later date is no settle point (laterDate): its clock may be
-    // ahead, so a refusal stored after it could sort below it and be hidden. If that step is itself
-    // a refusal, it stays counted: the clear then holds only once the record date reaches its date.
-    if (laterDate.has(s) && !own.has(s.id)) continue;
-    if (ended.includes(s.status) || own.has(s.id)) {
+    const settles = !laterDate.has(s) || (s.id === prevSettled && isAccepted(s));
+    if (settles && ended.includes(s.status)) {
       newest = s;
       break;
     }
-    const run = await store.getRun(s.runId);
-    if (!run || run.status !== 'running' || now - Math.max(run.startedAt, s.startedAt ?? run.startedAt) >= STALE_RUN_MS) {
-      newest = s;
-      break;
+    if (settles) {
+      const run = await store.getRun(s.runId);
+      if (!run || run.status !== 'running' || now - Math.max(run.startedAt, s.startedAt ?? run.startedAt) >= STALE_RUN_MS) {
+        newest = s;
+        break;
+      }
     }
+    above.push(s);
   }
+  // Recorded steps above the settle point stay in the record: their submits are not counted again
+  // (a crashed run of this device's own), and one that ends refused still blocks (attemptState reads
+  // a refusal before it skips a known step).
+  const stepIds = above.filter((s) => recorded.has(s.id)).map((s) => s.id).reverse().slice(-MAX_LEDGER_STEPS);
   const settledStepId = newest?.id ?? prevSettled;
   // Read again right before the write: the reads above awaited, and a policy store that compares a
   // write with its last view (DbPolicyStore) must see this write's caps as the view spread back.
   const policy = (await store.getLoginPolicy(bankLoginId)) ?? basePolicy(bankLoginId);
-  await store.setLoginPolicy({ ...policy, loginAttempts: { ...emptyLedger(), settledStepId } });
+  await store.setLoginPolicy({ ...policy, loginAttempts: { ...emptyLedger(), stepIds, settledStepId } });
 }
 
 export function copyLedger(l: LoginAttempts): LoginAttempts {
