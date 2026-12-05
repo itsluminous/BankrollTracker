@@ -20,6 +20,7 @@ import type {
   NewVaultKey,
   RefreshRun,
   RefreshRunRow,
+  RefreshRunUpdate,
   RefreshStep,
   RefreshStepRow,
   RefreshStepUpdate,
@@ -352,14 +353,17 @@ export async function createRefreshRun(client: SupabaseClient, run: NewRefreshRu
   if ((run.mode === 'retry_failed') !== hasParent) {
     throw new Error('a retry_failed run needs parentRunId, and a full run must not have one');
   }
+  if (run.id !== undefined && !UUID_RE.test(run.id)) throw new Error('id must be a uuid');
+  const insert: Record<string, unknown> = {
+    record_date: run.recordDate,
+    mode: run.mode,
+    parent_run_id: run.parentRunId ?? null,
+    device: run.device,
+  };
+  if (run.id !== undefined) insert.id = run.id;
   const { data, error } = await client
     .from('refresh_runs')
-    .insert({
-      record_date: run.recordDate,
-      mode: run.mode,
-      parent_run_id: run.parentRunId ?? null,
-      device: run.device,
-    })
+    .insert(insert)
     .select(REFRESH_RUN_COLUMNS)
     .single();
   if (error) throw error;
@@ -380,12 +384,58 @@ export async function getLatestRunForDate(client: SupabaseClient, recordDate: st
   return data ? toRefreshRun(data as RefreshRunRow) : null;
 }
 
+/** One run by id, or null when it does not exist or is not the caller's (RLS). */
+export async function getRefreshRun(client: SupabaseClient, runId: string): Promise<RefreshRun | null> {
+  if (!UUID_RE.test(runId)) throw new Error('runId must be a uuid');
+  const { data, error } = await client
+    .from('refresh_runs')
+    .select(REFRESH_RUN_COLUMNS)
+    .eq('id', runId)
+    .maybeSingle();
+  if (error) throw error;
+  return data ? toRefreshRun(data as RefreshRunRow) : null;
+}
+
+const RUN_STATUSES = ['running', 'done', 'partial', 'cancelled'];
+
+export async function updateRefreshRun(
+  client: SupabaseClient,
+  runId: string,
+  update: RefreshRunUpdate,
+): Promise<RefreshRun> {
+  if (!UUID_RE.test(runId)) throw new Error('runId must be a uuid');
+  const payload: Record<string, unknown> = {};
+  if (update.status !== undefined) {
+    if (!RUN_STATUSES.includes(update.status)) throw new Error('status is not a run status');
+    payload.status = update.status;
+  }
+  if (update.finishedAt !== undefined) payload.finished_at = update.finishedAt;
+  if (Object.keys(payload).length === 0) throw new Error('nothing to update');
+  const { data, error } = await client
+    .from('refresh_runs')
+    .update(payload)
+    .eq('id', runId)
+    .select(REFRESH_RUN_COLUMNS)
+    .single();
+  if (error) throw error;
+  return toRefreshRun(data as RefreshRunRow);
+}
+
+/** The steps of one run, in insertion order (the table has no order column). */
+export async function listRefreshSteps(client: SupabaseClient, runId: string): Promise<RefreshStep[]> {
+  if (!UUID_RE.test(runId)) throw new Error('runId must be a uuid');
+  const { data, error } = await client.from('refresh_steps').select(REFRESH_STEP_COLUMNS).eq('run_id', runId);
+  if (error) throw error;
+  return ((data ?? []) as RefreshStepRow[]).map(toRefreshStep);
+}
+
 export async function insertRefreshSteps(client: SupabaseClient, steps: NewRefreshStep[]): Promise<RefreshStep[]> {
   if (steps.length === 0) return [];
   const rows = steps.map((s) => {
     if ((s.kind === 'login') !== (s.bankAccountId == null)) {
       throw new Error('a login step has no bankAccountId; balance and fds steps need one');
     }
+    if (s.id !== undefined && !UUID_RE.test(s.id)) throw new Error('id must be a uuid');
     const row: Record<string, unknown> = {
       run_id: s.runId,
       bank_login_id: s.bankLoginId,
@@ -393,6 +443,7 @@ export async function insertRefreshSteps(client: SupabaseClient, steps: NewRefre
       kind: s.kind,
     };
     if (s.status !== undefined) row.status = s.status;
+    if (s.id !== undefined) row.id = s.id;
     return row;
   });
   const { data, error } = await client.from('refresh_steps').insert(rows).select(REFRESH_STEP_COLUMNS);
