@@ -95,6 +95,22 @@ describe('a login opens its own bank session', () => {
     expect(plugin.calls.length).toBe(before);
   });
 
+  it('an aborted login navigate keeps the session that setScope opened', async () => {
+    const { host, plugin } = setup();
+    const ac = new AbortController();
+    const realNavigate = plugin.navigate.bind(plugin);
+    plugin.navigate = async (o) => {
+      ac.abort();
+      return realNavigate(o);
+    };
+    await expect(host.navigate(`${D}/login`, null, ac.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(plugin.scope).toEqual([...exampleAdapter.origins]);
+    const before = plugin.calls.length;
+    const g = { origin: D, loadId: 'l', navSeq: 0, blockers: exampleAdapter.blockers };
+    await host.click('#submit', g).catch(() => undefined);
+    expect(plugin.calls.slice(before).map((c) => c.method)).toContain('click');
+  });
+
   it('closing the bank page ends the session natively', async () => {
     const { host, plugin } = setup();
     await host.navigate(`${D}/login`, null);

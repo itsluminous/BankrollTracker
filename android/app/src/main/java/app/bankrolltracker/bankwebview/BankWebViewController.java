@@ -270,8 +270,8 @@ public final class BankWebViewController {
 
     private void snapshotAttempt(Result r, int attempt, int gen) {
         if (gen != sessionGen) {
-            // A new login session opened (or the session ended) since this read began.
-            r.fail(Codes.PAGE_CHANGED);
+            // A new login session opened (or the session ended) since this read began: its window is gone.
+            r.fail(Codes.NO_WINDOW);
             return;
         }
         final Win w = focused();

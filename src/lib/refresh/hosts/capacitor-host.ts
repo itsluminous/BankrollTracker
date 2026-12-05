@@ -212,8 +212,8 @@ export class CapacitorRefreshHost implements BankRefreshHost {
         await this.call(() => this.plugin.navigate({ url }), signal);
       } catch (e) {
         // A failed login navigate leaves nothing in scope (fail closed): native has ended the session for
-        // SESSION_FAILED and CLOSED, and any other failure is a login that did not open. An abort keeps it,
-        // since native still finishes that load in the open session.
+        // SESSION_FAILED and CLOSED, and any other failure is a login that did not open. An abort keeps it:
+        // the session setScope opened is still open, and native may still be loading the page.
         if (!isAbortError(e)) this.scope = null;
         throw e;
       }
