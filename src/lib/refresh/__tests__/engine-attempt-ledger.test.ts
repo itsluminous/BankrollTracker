@@ -5,7 +5,7 @@
  */
 import { pnbAdapter } from '../adapters/pnb';
 import { exampleAdapter } from '../adapters/example';
-import { attemptState, clearLoginBlock, loginBlocks } from '../attempts';
+import { attemptState, clearLoginBlock, loginBlocks, loginStepHistory } from '../attempts';
 import { FakeClock } from '../clock';
 import { RefreshStoreError } from '../engine';
 import { adapterRig } from '../testing/adapter-rig';
@@ -395,6 +395,36 @@ describe('review round 9 (code-review.md)', () => {
     });
     const blocks = await loginBlocks(new DeviceStore(runs, policies), [pnbAdapter], [pnbLogin(LOGIN)], '2026-12-05', 3);
     expect(blocks.map((b) => b.cause)).toEqual(['login_rejected']);
+  });
+});
+
+describe('review round 10 (code-review.md)', () => {
+  const t = Date.UTC(2026, 11, 5, 4, 0, 0);
+  const at = (id: string, runId: string, status: RefreshStep['status'], errorCode: RefreshStep['errorCode'], startedAt: number, finishedAt: number | null): RefreshStep => ({
+    id, runId, order: 0, bankLoginId: LOGIN, accountId: null, kind: 'login', status, errorCode, retryOf: null, startedAt, finishedAt,
+  });
+  const run = (id: string, startedAt: number, status: 'running' | 'partial' | 'done' = 'partial') =>
+    ({ id, recordDate: '2026-12-05', mode: 'full' as const, parentRunId: null, status, startedAt, finishedAt: status === 'running' ? null : startedAt + 1000 });
+
+  it('R10-1: a login accepted before this phone was refused, but finished after, does not settle this phone', async () => {
+    const runs = new MemoryRefreshStore();
+    const policies = new MemoryRefreshStore();
+    await runs.createRun(run('rb', t), [at('b1', 'rb', 'done', null, t + 10, t + 90)]);
+    await runs.createRun(run('ra', t + 5), [at('a1', 'ra', 'failed', 'login_rejected', t + 20, t + 40)]);
+    await policies.setLoginPolicy({
+      bankLoginId: LOGIN, modeCap: null, raiseBlockedUntil: null, lastSecurityPromptAt: null,
+      loginAttempts: { refusedSubmits: 2, stepIds: ['a1'], settledStepId: null, refusedWith: 'login_rejected' },
+    });
+    const blocks = await loginBlocks(new DeviceStore(runs, policies), [pnbAdapter], [pnbLogin(LOGIN)], '2026-12-05', 3);
+    expect(blocks.map((b) => b.cause)).toEqual(['login_rejected']);
+  });
+
+  it('R10-2: a login step still running on another phone is counted even when this phone logged in later', async () => {
+    const runs = new MemoryRefreshStore();
+    await runs.createRun(run('ra', t), [at('a1', 'ra', 'done', null, t + 50, t + 60)]);
+    await runs.createRun(run('rb', t + 5, 'running'), [at('b1', 'rb', 'running', null, t + 10, null)]);
+    const st = attemptState(pnbAdapter, LOGIN, null, await loginStepHistory(runs, '2026-12-05'), 3);
+    expect(st).toMatchObject({ refused: 2, blocked: 'attempts_used' });
   });
 });
 
