@@ -2,8 +2,9 @@
  * Integration of settings-bank-logins with the refresh engine's per-login
  * policy. The engine (production deps, real PNB adapter on the fake host)
  * hits PNB's security page and caps the login; Settings, inside the app's
- * RefreshPolicyProvider, must then show that cap from the same store, and a
- * raise inside the cool-off must be refused by the engine's own rule.
+ * RefreshPolicyProvider, must then show that cap from the same store and
+ * offer no raise inside the cool-off. (The engine's own refusal of a raise in
+ * the cool-off is tested in lib/refresh-ui/__tests__/login-policy-source.test.ts.)
  * No network: blockNetwork() fails any attempt.
  */
 import * as React from 'react';
