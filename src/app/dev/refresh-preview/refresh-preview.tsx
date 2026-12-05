@@ -18,22 +18,9 @@ import { RefreshDialog } from '@/components/refresh/refresh-dialog';
 import { RefreshIconButton } from '@/components/refresh/refresh-button';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import type { Scene } from './scene-names';
 import { PREVIEW_CODES, previewHost, previewLogins, seedPartialRun, tick, type PreviewScenario } from './scenes';
 
-export const SCENES = [
-  'idle',
-  'progress',
-  'captcha',
-  'otp-manual',
-  'otp-autofill',
-  'login',
-  'timeout',
-  'security',
-  'offer',
-  'summary',
-  'web',
-] as const;
-export type Scene = (typeof SCENES)[number];
 
 interface PageView {
   host: FakeHost | null;
@@ -53,7 +40,12 @@ button{padding:6px 14px;background:#1e3a5f;color:#fff;border:0;border-radius:4px
 .modal,[role=dialog]{border:2px solid #b91c1c;padding:12px;margin-top:12px;background:#fef2f2}
 </style>`;
 
-/** The fixture page the fake host shows, in a sandboxed frame: no script, no same-origin, links inert. */
+/**
+ * The fixture page the fake host shows, in a sandboxed frame: scripts, forms,
+ * popups and navigation are all blocked, and links are inert. allow-same-origin
+ * is set only so the browser paints and captures the frame; without
+ * allow-scripts the fixture HTML still cannot run code.
+ */
 function PreviewBankPage({ interactive, origin }: BankPageProps) {
   const { host, pages, version } = useContext(PageCtx);
   const url = host?.currentUrl ?? '';
@@ -63,7 +55,7 @@ function PreviewBankPage({ interactive, origin }: BankPageProps) {
       <div className="truncate border-b bg-muted px-2 py-1 font-mono text-xs text-muted-foreground">{origin ?? url.replace(/^(https:\/\/[^/]+).*/, '$1')}</div>
       <iframe
         title="Bank page (synthetic fixture)"
-        sandbox=""
+        sandbox="allow-same-origin"
         srcDoc={FRAME_STYLE + html}
         className="w-full flex-1 bg-white"
         style={{ pointerEvents: interactive ? 'auto' : 'none' }}
@@ -243,7 +235,7 @@ export function RefreshPreview({ pages, scene, theme }: { pages: Record<string, 
           </Card>
         </main>
         <RefreshDialog
-          open={open}
+          open={open && seeded}
           onOpenChange={setOpen}
           controller={controller}
           platform={deps.platform}

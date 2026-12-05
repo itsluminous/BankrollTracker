@@ -9,7 +9,8 @@
 import * as path from 'path';
 import { notFound } from 'next/navigation';
 import { fixturePages, loadFixtureSet } from '@/lib/refresh/testing/fixture-harness';
-import { RefreshPreview, SCENES, type Scene } from './refresh-preview';
+import { RefreshPreview } from './refresh-preview';
+import { SCENES, type Scene } from './scene-names';
 
 export const dynamic = 'force-dynamic';
 
