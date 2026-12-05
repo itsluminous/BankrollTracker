@@ -4,6 +4,7 @@ import * as path from 'path';
 import { FakeClock } from '../clock';
 import { secretRef } from '../secrets';
 import { PageChangedError } from '../host';
+import type { PageSnapshot } from '../types';
 import { exampleAdapter, parseAmount, parseDate } from '../adapters/example';
 import {
   checkFixture,
@@ -17,6 +18,8 @@ import { blockNetwork, NetworkBlockedError } from '../testing/network-guard';
 import { EXAMPLE_FIXTURES, exampleHost, SENTINEL } from '../testing/scenario';
 
 blockNetwork();
+
+const guardFor = (snap: PageSnapshot) => ({ origin: new URL(snap.url).origin, loadId: snap.loadId, navSeq: snap.navSeq, blockers: [] as string[] });
 
 describeAdapterFixtures(exampleAdapter, EXAMPLE_FIXTURES);
 
@@ -96,12 +99,12 @@ describe('FakeHost', () => {
   it('serves pages, follows scripted clicks and redirects, and opens new windows', async () => {
     const clock = new FakeClock();
     const host = exampleHost(clock, { layout: 'mobile', newTabAfterLogin: true, otp: false });
-    await host.navigate('https://bank.example/login');
+    await host.navigate('https://bank.example/login', null);
     expect(host.currentUrl).toBe('https://m.bank.example/login');
     const snap = await host.snapshot();
     expect(snap.html).toContain('m-login');
 
-    const g = { origin: 'https://m.bank.example', loadId: snap.loadId };
+    const g = guardFor(snap);
     await host.fill('input[name="uid"]', secretRef('login-1', 'username'), g);
     await host.fill('input[name="pwd"]', secretRef('login-1', 'password'), g);
     await host.fill('input[name="cap"]', SENTINEL.captcha, g);
@@ -116,8 +119,8 @@ describe('FakeHost', () => {
   it('resolves secrets only inside fill and never puts a value in its log or errors', async () => {
     const clock = new FakeClock();
     const host = exampleHost(clock);
-    await host.navigate('https://bank.example/login');
-    const g = { origin: 'https://bank.example', loadId: (await host.snapshot()).loadId };
+    await host.navigate('https://bank.example/login', null);
+    const g = guardFor(await host.snapshot());
     await host.fill('#user', secretRef('login-1', 'username'), g);
     await host.fill('#pass', secretRef('login-1', 'password'), g);
     await host.fill('#user', 'typed-by-test', g);
@@ -134,12 +137,12 @@ describe('FakeHost', () => {
   it('refuses to fill or click on a different document or origin than the guard names', async () => {
     const clock = new FakeClock();
     const host = exampleHost(clock);
-    await host.navigate('https://bank.example/login');
-    const g = { origin: 'https://bank.example', loadId: (await host.snapshot()).loadId };
+    await host.navigate('https://bank.example/login', null);
+    const g = guardFor(await host.snapshot());
     host.userNavigate('https://bank.example/login'); // same URL, new document
     await expect(host.fill('#user', secretRef('login-1', 'password'), g)).rejects.toBeInstanceOf(PageChangedError);
     await expect(host.click('#login-btn', g)).rejects.toBeInstanceOf(PageChangedError);
-    await expect(host.fill('#user', 'x', { ...g, loadId: (await host.snapshot()).loadId, origin: 'https://evil.example' })).rejects.toBeInstanceOf(
+    await expect(host.fill('#user', 'x', { ...guardFor(await host.snapshot()), origin: 'https://evil.example' })).rejects.toBeInstanceOf(
       PageChangedError,
     );
     expect(host.fieldValue('#user')).toBeUndefined();
@@ -148,7 +151,7 @@ describe('FakeHost', () => {
   it('keeps showing the old page while a submit started on the page is still loading', async () => {
     const clock = new FakeClock();
     const host = exampleHost(clock);
-    await host.navigate('https://bank.example/login/otp');
+    await host.navigate('https://bank.example/login/otp', null);
     host.userSubmits('https://bank.example/app/home', 3000);
     expect((await host.snapshot()).url).toBe('https://bank.example/login/otp');
     const idle = host.waitFor({ kind: 'idle' }, 10_000);
@@ -160,7 +163,7 @@ describe('FakeHost', () => {
   it('waits for a URL on the fake clock and times out', async () => {
     const clock = new FakeClock();
     const host = exampleHost(clock);
-    await host.navigate('https://bank.example/login');
+    await host.navigate('https://bank.example/login', null);
     const p = host.waitFor({ kind: 'url', pattern: /\/app\/home$/ }, 5000);
     clock.advance(1000);
     host.userNavigate('https://bank.example/app/home');

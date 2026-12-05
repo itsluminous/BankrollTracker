@@ -1,6 +1,7 @@
 import type { Action, BankAdapter, Goal, ParsedPage } from './adapter';
 import { abortError, isAbortError, systemClock, type Clock } from './clock';
 import type { NeedsUserKind, RefreshEvent, RefreshEventListener, RunSummary, StepView, AccountResult } from './events';
+import { isActionable } from './dom';
 import { PageChangedError, type ActGuard, type RefreshHost } from './host';
 import { capAfterSecurityPrompt, effectiveLoginMode, COOL_OFF_MS } from './policy';
 import { materialize, planFull, planRetry } from './plan';
@@ -19,6 +20,7 @@ import type {
   RunStatus,
   StepStatus,
   View,
+  WindowInfo,
 } from './types';
 
 export interface EngineDeps {
@@ -49,6 +51,8 @@ export interface EngineOptions {
   coolOffMs: number;
   /** Attempts for one store write before the run stops. */
   storeAttempts: number;
+  /** After the engine submits, how long a bank that checks by XHR gets to change the page. */
+  submitResponseMs: number;
 }
 
 export const DEFAULT_ENGINE_OPTIONS: EngineOptions = {
@@ -60,6 +64,7 @@ export const DEFAULT_ENGINE_OPTIONS: EngineOptions = {
   maxRoundsPerStep: 25,
   coolOffMs: COOL_OFF_MS,
   storeAttempts: 3,
+  submitResponseMs: 30_000,
 };
 
 export interface RunInput {
@@ -80,6 +85,8 @@ class StepFailure extends Error {
     this.name = 'StepFailure';
   }
 }
+
+export { isActionable };
 
 /** The store kept failing; the run cannot record what it does, so it stops. */
 export class RefreshStoreError extends Error {
@@ -137,6 +144,7 @@ interface RunState {
 /** What identifies the page the engine last looked at. */
 interface PageState {
   loadId: string;
+  navSeq: number;
   view: View;
   notice: PageNotice | undefined;
   origin: string;
@@ -150,7 +158,8 @@ interface Read {
 
 type WaitOutcome = { outcome: 'answered'; value: string } | { outcome: 'page_moved_on' } | { outcome: 'timeout' } | { outcome: 'skipped' };
 
-const SAME = (a: PageState, b: PageState) => a.loadId === b.loadId && a.view === b.view && a.notice === b.notice;
+const SAME = (a: PageState, b: PageState) =>
+  a.loadId === b.loadId && a.navSeq === b.navSeq && a.view === b.view && a.notice === b.notice;
 
 export class RefreshEngine {
   private readonly host: RefreshHost;
@@ -193,6 +202,7 @@ export class RefreshEngine {
       if (!input.parentRunId) throw new Error('retry_failed needs parentRunId');
       const parent = await this.store.getRun(input.parentRunId);
       if (!parent) throw new Error('parent run not found');
+      if (parent.recordDate !== input.recordDate) throw new Error('parent run is for another day');
       parentRunId = parent.id;
       planned = planRetry(await this.store.listSteps(parent.id), input.logins);
     } else {
@@ -286,12 +296,12 @@ export class RefreshEngine {
   }
 
   /** Retries one store write; when it keeps failing the run stops with RefreshStoreError. */
-  private async persist<T>(write: () => Promise<T>): Promise<T> {
+  private async persist<T>(write: () => Promise<T>, attempts = this.opts.storeAttempts): Promise<T> {
     for (let attempt = 1; ; attempt++) {
       try {
         return await write();
       } catch {
-        if (attempt >= this.opts.storeAttempts) throw new RefreshStoreError();
+        if (attempt >= attempts) throw new RefreshStoreError();
         await this.clock.sleep(200 * attempt);
       }
     }
@@ -390,9 +400,12 @@ export class RefreshEngine {
       ctx.otp.lastValue = null;
       ctx.captcha.lastValue = null;
     }
-    if (code === 'security_prompt') await this.onSecurityPrompt(ctx);
+    if (code === 'security_prompt') rs.halted = true;
     if (code === null) await this.finishStep(rs, step, 'done', null);
     else await this.finishStep(rs, step, 'failed', code);
+    // The step is recorded as failed(security_prompt) before the cap is written, so the
+    // stop is on record even if the cap write then fails.
+    if (code === 'security_prompt') await this.onSecurityPrompt(ctx);
     return code;
   }
 
@@ -403,9 +416,8 @@ export class RefreshEngine {
    * the login is capped at user_types for the cool-off.
    */
   private async onSecurityPrompt(ctx: StepCtx): Promise<void> {
-    ctx.run.halted = true;
     const policy = capAfterSecurityPrompt(ctx.login.id, this.clock.now(), this.opts.coolOffMs);
-    await this.persist(() => this.store.setLoginPolicy(policy));
+    // Told to the UI first, so it can keep the cap in its local cache even if the store is down.
     ctx.run.emit({
       type: 'login_mode_lowered',
       at: this.clock.now(),
@@ -414,6 +426,7 @@ export class RefreshEngine {
       to: 'user_types',
       raiseBlockedUntil: policy.raiseBlockedUntil as number,
     });
+    await this.persist(() => this.store.setLoginPolicy(policy), this.opts.storeAttempts + 2);
   }
 
   // ---- login ----------------------------------------------------------------
@@ -422,7 +435,8 @@ export class RefreshEngine {
     const { adapter } = ctx;
     this.assertAllowedUrl(adapter, adapter.loginUrl);
     this.act(ctx, `Open ${adapter.displayName} login page`);
-    await this.host.navigate(adapter.loginUrl, ctx.run.signal);
+    // A fresh login replaces whatever the window showed, so this one navigation is unguarded.
+    await this.host.navigate(adapter.loginUrl, null, ctx.run.signal);
     await this.settle(ctx);
     if (ctx.mode === 'user_types') {
       // Nothing is injected into the login page: wait on the native URL alone until the bank shows a logged-in page.
@@ -437,6 +451,10 @@ export class RefreshEngine {
     await this.needsUser(ctx, 'login', false, 1, 1, deadline);
     for (;;) {
       const url = await this.focusedUrl(ctx);
+      if (url && this.isAllowedUrl(ctx.adapter, url) && ctx.adapter.urlState(url) === 'security_prompt') {
+        this.cleared(ctx, 'page_moved_on');
+        fail('security_prompt');
+      }
       if (url && this.isAllowedUrl(ctx.adapter, url) && ctx.adapter.urlState(url) === 'post_login') {
         this.cleared(ctx, 'answered');
         await this.setStatus(ctx.run, ctx.step, { status: 'running' });
@@ -458,6 +476,8 @@ export class RefreshEngine {
   private async drive(ctx: StepCtx, goal: Goal): Promise<ParsedPage> {
     let recovered = false;
     for (let round = 0; round < this.opts.maxRoundsPerStep; round++) {
+      // Let a navigation in flight (kupraki pressed Enter on the page) finish before judging the page.
+      await this.settle(ctx);
       const r = await this.read(ctx);
       const { page, c } = r;
 
@@ -617,7 +637,13 @@ export class RefreshEngine {
         image,
       };
       await this.needsUser(ctx, kind, true, req.attempt, max, deadline, image);
-      const result = await this.raceUser(ctx, req, r.state);
+      let result: WaitOutcome;
+      try {
+        result = await this.raceUser(ctx, req, r.state);
+      } catch (e) {
+        this.cleared(ctx, 'cancelled'); // close the prompt in the UI whatever went wrong
+        throw e;
+      }
       switch (result.outcome) {
         case 'timeout':
           this.cleared(ctx, 'timeout');
@@ -625,11 +651,20 @@ export class RefreshEngine {
         case 'skipped':
           this.cleared(ctx, 'skipped');
           return fail('user_skipped');
-        case 'page_moved_on':
+        case 'page_moved_on': {
           this.cleared(ctx, 'page_moved_on');
-          state.attempts += 1; // kupraki submitted on the bank page
           await this.setStatus(ctx.run, ctx.step, { status: 'running' });
+          await this.settle(ctx);
+          const now = await this.read(ctx);
+          // kupraki asked the bank for a new code on the page: not a submission, ask again in the same window.
+          if (now.c.view === r.c.view && now.c.notice === 'code_resent') {
+            r = now;
+            imageSelector = kind === 'captcha' ? (ctx.adapter.captchaForm(now.page, now.c)?.image ?? imageSelector) : undefined;
+            continue;
+          }
+          state.attempts += 1; // kupraki submitted on the bank page
           return null;
+        }
         case 'answered': {
           const value = result.value.trim();
           // The same value as the last submit, an empty one, or one with a line break is never submitted.
@@ -727,7 +762,12 @@ export class RefreshEngine {
       await this.clock.sleep(Math.min(this.opts.pollMs, left), ctx.run.signal);
       if (urlOnly) {
         const url = await this.focusedUrl(ctx);
-        if (url && this.isAllowedUrl(ctx.adapter, url) && ctx.adapter.urlState(url) === 'post_login') break;
+        const st = url && this.isAllowedUrl(ctx.adapter, url) ? ctx.adapter.urlState(url) : 'unknown';
+        if (st === 'security_prompt') {
+          this.cleared(ctx, 'page_moved_on');
+          fail('security_prompt');
+        }
+        if (st === 'post_login') break;
       } else {
         try {
           const now = await this.read(ctx, ctx.run.signal, false);
@@ -757,7 +797,7 @@ export class RefreshEngine {
     if (!el || !isActionable(el)) fail('layout_changed');
     this.act(ctx, label);
     try {
-      await this.host.fill(selector, value, guardOf(now.state), ctx.run.signal);
+      await this.host.fill(selector, value, this.guard(ctx, now.state), ctx.run.signal);
     } catch (e) {
       if (e instanceof PageChangedError) return false;
       throw e;
@@ -774,20 +814,42 @@ export class RefreshEngine {
     if (!btn || !isActionable(btn)) fail('layout_changed');
     this.act(ctx, label);
     try {
-      await this.host.click(submit, guardOf(now.state), ctx.run.signal);
+      await this.host.click(submit, this.guard(ctx, now.state), ctx.run.signal);
     } catch (e) {
       if (e instanceof PageChangedError) return;
       throw e;
     }
     await this.settle(ctx);
+    await this.awaitResponse(ctx, now.state);
+  }
+
+  /**
+   * A bank that checks a submit by XHR keeps the same page for a while. Wait
+   * (bounded) for the page to change before judging the submit, so a slow
+   * check is not taken for a refusal.
+   */
+  private async awaitResponse(ctx: StepCtx, before: PageState): Promise<void> {
+    const end = this.clock.now() + this.opts.submitResponseMs;
+    for (;;) {
+      try {
+        const now = await this.read(ctx, ctx.run.signal, false);
+        if (!SAME(now.state, before)) return;
+      } catch (e) {
+        if (e instanceof StepFailure) return;
+        throw e;
+      }
+      const left = end - this.clock.now();
+      if (left <= 0) return;
+      await this.clock.sleep(Math.min(this.opts.pollMs, left), ctx.run.signal);
+    }
   }
 
   private async perform(ctx: StepCtx, action: Action, at: PageState): Promise<void> {
     switch (action.type) {
       case 'click':
-        this.act(ctx, `Click "${action.label}"`);
+        this.act(ctx, `Click "${safeLabel(action.label)}"`);
         try {
-          await this.host.click(action.selector, guardOf(at), ctx.run.signal);
+          await this.host.click(action.selector, this.guard(ctx, at), ctx.run.signal);
         } catch (e) {
           if (!(e instanceof PageChangedError)) throw e;
         }
@@ -795,12 +857,16 @@ export class RefreshEngine {
         return;
       case 'navigate':
         this.assertAllowedUrl(ctx.adapter, action.url);
-        this.act(ctx, `Open ${action.label}`);
-        await this.host.navigate(action.url, ctx.run.signal);
+        this.act(ctx, `Open ${safeLabel(action.label)}`);
+        try {
+          await this.host.navigate(action.url, this.guard(ctx, at), ctx.run.signal);
+        } catch (e) {
+          if (!(e instanceof PageChangedError)) throw e;
+        }
         await this.settle(ctx);
         return;
       case 'waitFor':
-        this.act(ctx, `Wait for ${action.label}`);
+        this.act(ctx, `Wait for ${safeLabel(action.label)}`);
         await this.host.waitFor(action.condition, Math.min(action.timeoutMs, this.opts.userWaitMs), ctx.run.signal);
         return;
     }
@@ -891,7 +957,11 @@ export class RefreshEngine {
     if (!this.isAllowedUrl(ctx.adapter, snap.url)) fail('unexpected_origin');
     const page: ParsedPage = { url: snap.url, title: snap.title, doc: this.parseHtml(snap.html) };
     const c = ctx.adapter.classify(page);
-    return { page, c, state: { loadId: snap.loadId, view: c.view, notice: c.notice, origin: originOf(snap.url) as string } };
+    return {
+      page,
+      c,
+      state: { loadId: snap.loadId, navSeq: snap.navSeq, view: c.view, notice: c.notice, origin: originOf(snap.url) as string },
+    };
   }
 
   /**
@@ -899,12 +969,25 @@ export class RefreshEngine {
    * on the bank's origins. A tab on any other site is left alone. A window is
    * remembered as seen only once handled, so a failed switch is tried again.
    */
-  private async followNewWindows(ctx: StepCtx, signal: AbortSignal): Promise<string | null> {
+  private async followNewWindows(ctx: StepCtx, signal: AbortSignal, checkOld = true): Promise<string | null> {
     const wins = await this.host.windows(signal);
     const fresh = wins.filter((w) => !ctx.run.knownWindows.has(w.id));
     const bankTabs = fresh.filter((w) => w.url === 'about:blank' || this.isAllowedUrl(ctx.adapter, w.url));
     for (const w of fresh) if (!bankTabs.includes(w)) ctx.run.knownWindows.add(w.id);
     const target = bankTabs[bankTabs.length - 1];
+    if (target && checkOld) {
+      // Before leaving the current tab, make sure the bank did not put its security prompt there.
+      const current = wins.find((w) => w.focused);
+      if (current && this.isAllowedUrl(ctx.adapter, current.url)) {
+        const snap = await this.host.snapshot(signal);
+        const c = ctx.adapter.classify({ url: snap.url, title: snap.title, doc: this.parseHtml(snap.html) });
+        if (c.view === 'security_prompt') fail('security_prompt');
+      }
+    }
+    if (!target && !wins.some((w) => w.focused)) {
+      const back = await this.refocus(ctx, wins, signal);
+      if (back) return back;
+    }
     if (target) {
       this.act(ctx, 'Switch to the new bank tab');
       await this.host.focusWindow(target.id, signal);
@@ -917,13 +1000,25 @@ export class RefreshEngine {
 
   /** The focused window's URL, read natively (no script). Follows a new bank tab first. */
   private async focusedUrl(ctx: StepCtx): Promise<string | null> {
-    await this.followNewWindows(ctx, ctx.run.signal);
+    // Native only: the old tab is not read here (user_types before login).
+    await this.followNewWindows(ctx, ctx.run.signal, false);
     const wins = await this.host.windows(ctx.run.signal);
     return wins.find((w) => w.focused)?.url ?? null;
   }
 
+  /** The focused tab closed itself (a popup): go back to the newest bank tab. Native calls only. */
+  private async refocus(ctx: StepCtx, wins: WindowInfo[], signal: AbortSignal): Promise<string | null> {
+    const back = [...wins].reverse().find((w) => this.isAllowedUrl(ctx.adapter, w.url));
+    if (!back) return null;
+    this.act(ctx, 'Return to the bank tab');
+    await this.host.focusWindow(back.id, signal);
+    return back.url;
+  }
+
   /** Native wait until no navigation is in flight (see the host contract). */
   private async settle(ctx: StepCtx): Promise<void> {
+    const wins = await this.host.windows(ctx.run.signal);
+    if (wins.length && !wins.some((w) => w.focused)) await this.refocus(ctx, wins, ctx.run.signal);
     await this.host.waitFor({ kind: 'idle' }, this.opts.settleMs, ctx.run.signal);
   }
 
@@ -934,6 +1029,10 @@ export class RefreshEngine {
 
   private assertAllowedUrl(adapter: BankAdapter, url: string): void {
     if (!this.isAllowedUrl(adapter, url)) fail('unexpected_origin');
+  }
+
+  private guard(ctx: StepCtx, s: PageState): ActGuard {
+    return { origin: s.origin, loadId: s.loadId, navSeq: s.navSeq, blockers: ctx.adapter.blockers };
   }
 
   // ---- status, events, summary ----------------------------------------------
@@ -1066,24 +1165,9 @@ function groupByLogin(steps: RefreshStep[]): RefreshStep[][] {
   return groups;
 }
 
-/**
- * A field or button the engine may act on: present, enabled and not hidden.
- * Checked on the parsed snapshot, so only markup counts (inline styles and
- * attributes); a host that can see layout should refuse an invisible target too.
- */
-export function isActionable(el: Element): boolean {
-  if (el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true') return false;
-  for (let n: Element | null = el; n; n = n.parentElement) {
-    if (n.hasAttribute('hidden') || n.hasAttribute('inert') || n.getAttribute('aria-hidden') === 'true') return false;
-    const style = (n.getAttribute('style') ?? '').replace(/\s+/g, '').toLowerCase();
-    if (style.includes('display:none') || style.includes('visibility:hidden')) return false;
-    if (n !== el && n.tagName === 'FIELDSET' && n.hasAttribute('disabled')) return false;
-  }
-  return true;
-}
-
-function guardOf(s: PageState): ActGuard {
-  return { origin: s.origin, loadId: s.loadId };
+/** Adapter labels are shown to kupraki; anything that does not look like a short fixed label is replaced. */
+function safeLabel(label: string): string {
+  return /^[A-Za-z0-9 .,'()&/-]{1,40}$/.test(label) ? label : 'page control';
 }
 
 const LAST4 = /^\d{4}$/;

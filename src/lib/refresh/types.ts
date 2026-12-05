@@ -33,7 +33,8 @@ export const VIEWS: readonly View[] = [
 export type Layout = 'mobile' | 'desktop';
 
 /** Extra signal an adapter can read off a page, such as an error banner. */
-export type PageNotice = 'wrong_otp' | 'wrong_captcha' | 'bad_credentials' | 'locked';
+/** `code_resent`: the bank sent a new OTP or CAPTCHA at kupraki's request; it is not a submission. */
+export type PageNotice = 'wrong_otp' | 'wrong_captcha' | 'bad_credentials' | 'locked' | 'code_resent';
 
 export interface Classification {
   view: View;
@@ -50,6 +51,8 @@ export interface PageSnapshot {
    * on fill and click so the host refuses to act on a different page.
    */
   loadId: string;
+  /** Count of navigations started in this window, so one started after this snapshot is noticed. */
+  navSeq: number;
   url: string;
   title: string;
   /** Serialized DOM. Parsed inertly; never stored, logged or sent anywhere. */
@@ -63,6 +66,7 @@ export interface WindowInfo {
   title: string;
   /** Same as PageSnapshot.loadId, tracked natively from page-load callbacks. */
   loadId: string;
+  navSeq: number;
   focused: boolean;
 }
 

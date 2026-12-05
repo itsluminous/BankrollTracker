@@ -6,6 +6,7 @@
 import type { Clock } from '../clock';
 import { abortError } from '../clock';
 import { PageChangedError, type ActGuard, type RefreshHost, type WaitCondition } from '../host';
+import { isActionable } from '../dom';
 import { isSecretRef, REDACTED, type SecretRef, type SecretResolver } from '../secrets';
 import type { CapturedImage, PageSnapshot, WindowInfo } from '../types';
 
@@ -16,7 +17,8 @@ export interface FakePage {
 
 /** What a click does. `fields` holds what was filled on the page since it loaded. */
 export type Transition =
-  | { goto: string }
+  /** `afterMs`: the page stays as it is (idle, like an XHR check) and then navigates. */
+  | { goto: string; afterMs?: number }
   /** `delayMs`: the tab starts on about:blank and loads later, like window.open. */
   | { openWindow: string; delayMs?: number }
   | { decide: (fields: ReadonlyMap<string, string>) => { goto: string } | { openWindow: string } | null };
@@ -48,6 +50,9 @@ interface FakeWindow {
   id: string;
   url: string;
   loadId: string;
+  navSeq: number;
+  /** Markup added to the page without a reload (an in-page modal). */
+  overlay: string;
   fields: Map<string, string>;
   /** A navigation that has started but not finished, as in a real WebView after Enter. */
   pending: { url: string; at: number } | null;
@@ -58,6 +63,8 @@ const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYP
 export class FakeHost implements RefreshHost {
   readonly log: LoggedAction[] = [];
   visible = false;
+  /** Test hook: runs right after each snapshot, before the engine acts on it. */
+  onSnapshot: ((snap: PageSnapshot) => void) | null = null;
   private readonly cfg: FakeHostConfig;
   private wins: FakeWindow[] = [];
   private focusedId: string;
@@ -77,10 +84,16 @@ export class FakeHost implements RefreshHost {
     check(signal);
     const w = this.focused();
     this.log.push({ op: 'snapshot', url: w.url });
-    const page = this.cfg.pages[w.url];
-    const base = { windowId: w.id, loadId: w.loadId, url: w.url };
-    if (!page) return { ...base, title: '', html: '<html><body></body></html>' };
-    return { ...base, title: page.title ?? '', html: page.html };
+    const snap: PageSnapshot = {
+      windowId: w.id,
+      loadId: w.loadId,
+      navSeq: w.navSeq,
+      url: w.url,
+      title: this.cfg.pages[w.url]?.title ?? '',
+      html: this.htmlOf(w),
+    };
+    this.onSnapshot?.(snap);
+    return snap;
   }
 
   async fill(selector: string, value: string | SecretRef, guard: ActGuard, signal?: AbortSignal): Promise<void> {
@@ -110,15 +123,25 @@ export class FakeHost implements RefreshHost {
     this.apply(w, outcome);
   }
 
-  private apply(w: FakeWindow, outcome: { goto: string } | { openWindow: string; delayMs?: number }): void {
-    if ('goto' in outcome) this.load(w, outcome.goto);
-    else this.pageOpensWindow(outcome.openWindow, outcome.delayMs ?? 0);
+  private apply(w: FakeWindow, outcome: { goto: string; afterMs?: number } | { openWindow: string; delayMs?: number }): void {
+    if ('openWindow' in outcome) {
+      this.pageOpensWindow(outcome.openWindow, outcome.delayMs ?? 0);
+    } else if (outcome.afterMs) {
+      const loadBefore = w.loadId;
+      void this.cfg.clock.sleep(outcome.afterMs).then(() => {
+        if (w.loadId === loadBefore) this.load(w, outcome.goto);
+      });
+    } else {
+      this.load(w, outcome.goto);
+    }
   }
 
-  async navigate(url: string, signal?: AbortSignal): Promise<void> {
+  async navigate(url: string, guard: ActGuard | null, signal?: AbortSignal): Promise<void> {
     check(signal);
+    const w = this.focused();
+    if (guard) this.checkGuard(w, guard, url);
     this.log.push({ op: 'navigate', url });
-    this.load(this.focused(), url);
+    this.load(w, url);
   }
 
   async waitFor(condition: WaitCondition, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
@@ -157,6 +180,7 @@ export class FakeHost implements RefreshHost {
       id: w.id,
       url: w.url,
       loadId: w.loadId,
+      navSeq: w.navSeq,
       title: this.cfg.pages[w.url]?.title ?? '',
       focused: w.id === this.focusedId,
     }));
@@ -187,6 +211,7 @@ export class FakeHost implements RefreshHost {
    */
   userSubmits(url: string, delayMs: number): void {
     const w = this.focused();
+    w.navSeq += 1;
     w.pending = { url, at: this.cfg.clock.now() + delayMs };
     void this.cfg.clock.sleep(delayMs).then(() => this.settlePending(w));
   }
@@ -199,6 +224,11 @@ export class FakeHost implements RefreshHost {
     const outcome = rule ? ('decide' in rule ? rule.decide(w.fields) : rule) : null;
     if (outcome) this.apply(w, outcome);
     return true;
+  }
+
+  /** The bank drawing markup into the current page without a reload (same loadId). */
+  pageOverlay(html: string): void {
+    this.focused().overlay += html;
   }
 
   /** kupraki typing into a field on the bank page. */
@@ -253,21 +283,29 @@ export class FakeHost implements RefreshHost {
     }
   }
 
-  private checkGuard(w: FakeWindow, guard: ActGuard, selector: string): void {
+  private checkGuard(w: FakeWindow, guard: ActGuard, target: string): void {
     let origin: string | null = null;
     try {
       origin = new URL(w.url).origin;
     } catch {
       origin = null;
     }
-    if (w.loadId !== guard.loadId || origin !== guard.origin) {
-      this.log.push({ op: 'refused', url: w.url, selector });
+    const doc = new DOMParser().parseFromString(this.htmlOf(w), 'text/html');
+    const blocked = guard.blockers.some((b) => doc.querySelector(b) !== null);
+    if (w.loadId !== guard.loadId || w.navSeq !== guard.navSeq || origin !== guard.origin || blocked) {
+      this.log.push({ op: 'refused', url: w.url, selector: target });
       throw new PageChangedError();
     }
   }
 
+  private htmlOf(w: FakeWindow): string {
+    const page = this.cfg.pages[w.url];
+    const html = page?.html ?? '<html><body></body></html>';
+    return w.overlay ? html.replace('</body>', `${w.overlay}</body>`) : html;
+  }
+
   private newWindow(url: string): FakeWindow {
-    const w: FakeWindow = { id: `win-${++this.seq}`, url: 'about:blank', loadId: '', fields: new Map(), pending: null };
+    const w: FakeWindow = { id: `win-${++this.seq}`, url: 'about:blank', loadId: '', navSeq: 0, overlay: '', fields: new Map(), pending: null };
     this.wins.push(w);
     this.load(w, url);
     return w;
@@ -276,17 +314,21 @@ export class FakeHost implements RefreshHost {
   private load(w: FakeWindow, url: string): void {
     w.url = this.cfg.redirects?.[url] ?? url;
     w.loadId = `load-${++this.seq}`;
+    w.navSeq += 1;
+    w.overlay = '';
     w.fields = new Map();
   }
 
   private hasElement(w: FakeWindow, selector: string): boolean {
-    const page = this.cfg.pages[w.url];
-    if (!page) return false;
-    return new DOMParser().parseFromString(page.html, 'text/html').querySelector(selector) !== null;
+    if (!this.cfg.pages[w.url]) return false;
+    return new DOMParser().parseFromString(this.htmlOf(w), 'text/html').querySelector(selector) !== null;
   }
 
+  /** Like a real host: the target must exist and be showing and enabled. */
   private requireElement(w: FakeWindow, selector: string): void {
-    if (!this.hasElement(w, selector)) throw new Error('element not found');
+    const el = this.cfg.pages[w.url] ? new DOMParser().parseFromString(this.htmlOf(w), 'text/html').querySelector(selector) : null;
+    if (!el) throw new Error('element not found');
+    if (!isActionable(el)) throw new Error('element not actionable');
   }
 }
 

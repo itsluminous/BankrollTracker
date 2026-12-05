@@ -14,7 +14,7 @@ import { VIEWS } from '../types';
 
 const DESKTOP = 'https://bank.example';
 const MOBILE = 'https://m.bank.example';
-const NOTICES: readonly PageNotice[] = ['wrong_otp', 'wrong_captcha', 'bad_credentials', 'locked'];
+const NOTICES: readonly PageNotice[] = ['wrong_otp', 'wrong_captcha', 'bad_credentials', 'locked', 'code_resent'];
 
 function layoutOf(url: string): Layout {
   try {
@@ -96,6 +96,7 @@ export const exampleAdapter: BankAdapter = {
   // The mobile site asks for the CAPTCHA inside the login form, so it has no CAPTCHA page.
   viewsByLayout: { mobile: VIEWS.filter((v) => v !== 'captcha') },
   maxLoginMode: 'auto',
+  blockers: ['[data-modal="reset-password"]'],
 
   classify(page: ParsedPage): Classification {
     const notice = noticeOf(page.doc);
@@ -111,6 +112,7 @@ export const exampleAdapter: BankAdapter = {
     } catch {
       return 'unknown';
     }
+    if (path === '/app/welcome') return 'security_prompt';
     if (path.startsWith('/login')) return 'pre_login';
     if (path.startsWith('/app/')) return 'post_login';
     return 'unknown';

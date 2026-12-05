@@ -53,7 +53,8 @@ export interface CaptchaForm extends CodeForm {
   image: string;
 }
 
-export type UrlState = 'pre_login' | 'post_login' | 'unknown';
+/** `security_prompt`: the URL alone shows the bank's automation block (user_types reads nothing else). */
+export type UrlState = 'pre_login' | 'post_login' | 'security_prompt' | 'unknown';
 
 /**
  * Everything bank-specific lives in one adapter file. A page change at the
@@ -75,6 +76,11 @@ export interface BankAdapter {
   viewsByLayout?: Partial<Record<Layout, readonly View[]>>;
   /** Highest login mode the engine may use for this bank (HDFC: user_types). */
   maxLoginMode: LoginMode;
+  /**
+   * Selectors that match the bank's security prompt. Sent with every action so
+   * the host refuses to act if the prompt appeared after the engine's read.
+   */
+  blockers: readonly string[];
 
   classify(page: ParsedPage): Classification;
   /**

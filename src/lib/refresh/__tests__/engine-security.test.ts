@@ -22,7 +22,7 @@ describe('RefreshEngine: security prompt (HDFC reset-password modal)', () => {
     // Only the login button was clicked, before the prompt appeared. Nothing after.
     expect(r.host.clicks()).toEqual(['#login-btn']);
     const afterPrompt = r.host.log.slice(r.host.log.findIndex((a) => a.op === 'snapshot' && a.url === `${D}/app/welcome`));
-    expect(afterPrompt.every((a) => a.op === 'snapshot')).toBe(true);
+    expect(afterPrompt.every((a) => a.op === 'snapshot' || a.op === 'waitFor')).toBe(true);
     expect(r.host.currentUrl).toBe(`${D}/app/welcome`); // left on the bank page for kupraki to see
     expect(r.host.visible).toBe(true);
 

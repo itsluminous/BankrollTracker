@@ -42,6 +42,13 @@
       "notice": "wrong_otp"
     },
     {
+      "file": "desktop/otp-resent.html",
+      "url": "https://bank.example/login/otp?r=1",
+      "view": "otp",
+      "layout": "desktop",
+      "notice": "code_resent"
+    },
+    {
       "file": "desktop/otp-disabled.html",
       "url": "https://bank.example/login/otp?d=1",
       "view": "otp",

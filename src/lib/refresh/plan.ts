@@ -79,14 +79,19 @@ export interface RetryOffer {
   unfinished: RefreshStep[];
 }
 
+/** A run still marked running after this long was cut off (crash, closed app, store outage). */
+export const STALE_RUN_MS = 60 * 60 * 1000;
+
 /**
  * What the Refresh dialog needs on open: when today's latest run ended
- * partial or cancelled, offer "Retry failed only" (default) or "Full refresh".
- * Returns null when there is nothing to retry.
+ * partial or cancelled, or was cut off while running, offer "Retry failed
+ * only" (default) or "Full refresh". Returns null when there is nothing to retry.
  */
-export async function getRetryOffer(store: RefreshStore, recordDate: string): Promise<RetryOffer | null> {
+export async function getRetryOffer(store: RefreshStore, recordDate: string, now: number): Promise<RetryOffer | null> {
   const run = await store.latestRun(recordDate);
-  if (!run || (run.status !== 'partial' && run.status !== 'cancelled')) return null;
+  if (!run) return null;
+  const stale = run.status === 'running' && now - run.startedAt >= STALE_RUN_MS;
+  if (run.status !== 'partial' && run.status !== 'cancelled' && !stale) return null;
   const unfinished = (await store.listSteps(run.id)).filter((s) => s.status !== 'done');
   return unfinished.length ? { run, unfinished } : null;
 }

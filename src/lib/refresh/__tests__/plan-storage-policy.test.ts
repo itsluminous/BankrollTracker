@@ -1,4 +1,4 @@
-import { materialize, planFull, planRetry, getRetryOffer } from '../plan';
+import { materialize, planFull, planRetry, getRetryOffer, STALE_RUN_MS } from '../plan';
 import { MemoryRefreshStore, StoreValidationError, type RefreshRun, type RefreshStep } from '../storage';
 import { capAfterSecurityPrompt, effectiveLoginMode, raiseLoginModeCap, COOL_OFF_MS } from '../policy';
 import { secretRef } from '../secrets';
@@ -123,16 +123,24 @@ describe('getRetryOffer', () => {
     const latest = materialize('r2', planFull(logins), newId);
     latest.forEach((s, i) => (s.status = i === 2 ? 'failed' : 'done'));
     await store.createRun(run('r2', { status: 'partial', startedAt: 2 }), latest);
-    const offer = await getRetryOffer(store, '2026-12-05');
+    const offer = await getRetryOffer(store, '2026-12-05', 1000);
     expect(offer?.run.id).toBe('r2');
     expect(offer?.unfinished.map((s) => s.id)).toEqual([latest[2].id]);
-    expect(await getRetryOffer(store, '2026-12-04')).toBeNull();
+    expect(await getRetryOffer(store, '2026-12-04', 1000)).toBeNull();
+  });
+
+  it('offers a run left running after an hour (crash or store outage), but not one still running', async () => {
+    const store = new MemoryRefreshStore();
+    const steps = materialize('r1', planFull(logins), newId);
+    await store.createRun(run('r1', { status: 'running', startedAt: 0 }), steps);
+    expect(await getRetryOffer(store, '2026-12-05', 10 * 60 * 1000)).toBeNull();
+    expect((await getRetryOffer(store, '2026-12-05', STALE_RUN_MS))?.unfinished).toHaveLength(steps.length);
   });
 
   it('offers nothing when the latest run is done', async () => {
     const store = new MemoryRefreshStore();
     await store.createRun(run('r1', { status: 'done' }), []);
-    expect(await getRetryOffer(store, '2026-12-05')).toBeNull();
+    expect(await getRetryOffer(store, '2026-12-05', 1000)).toBeNull();
   });
 });
 

@@ -2,16 +2,24 @@ import type { CapturedImage, PageSnapshot, WindowInfo } from './types';
 import type { SecretRef } from './secrets';
 
 /**
- * Passed with every fill and click: the host must refuse (throw
- * PageChangedError, without typing or clicking) unless the focused window
- * still shows this document from this origin. The check must be atomic with
- * the action, inside the host, and for a fill it must come after the
- * SecretRef is resolved, right before typing, so a redirect at any point
- * before the keystrokes cannot receive a credential.
+ * Passed with every fill and click (and with navigate once a bank page is
+ * open): the host must refuse (throw PageChangedError, without typing,
+ * clicking or navigating) unless the focused window still shows this
+ * document from this origin, no navigation started since the snapshot, and
+ * no blocker selector matches (an in-page security prompt that appeared
+ * after the snapshot). The check must be atomic with the action, inside the
+ * host, and for a fill it must come after the SecretRef is resolved, right
+ * before typing, so a redirect at any point before the keystrokes cannot
+ * receive a credential. Fill and click must also refuse a target that is not
+ * visible and enabled (computed style, not just markup).
  */
 export interface ActGuard {
   origin: string;
   loadId: string;
+  /** A navigation started since the snapshot (kupraki pressed Enter) also refuses the action. */
+  navSeq: number;
+  /** Selectors of the bank's security prompt: if any matches at the moment of acting, refuse. */
+  blockers: readonly string[];
 }
 
 export class PageChangedError extends Error {
@@ -46,7 +54,10 @@ export type WaitCondition =
  *   the page. Selectors and values are DATA: pass them as arguments (for
  *   example JSON-encoded), never by splicing them into script source.
  * - `fill` resolves a SecretRef itself, just before typing, and never returns,
- *   logs or retains the plain value.
+ *   logs or retains the plain value. A SecretRef does not survive a bridge
+ *   (it serializes to "[redacted]"): the app-side host resolves it through
+ *   the vault and hands the plain value to the native typing call as its
+ *   last step, with bridge-argument logging off for that call.
  * - Errors must not carry filled values or page HTML.
  * - All calls act on the focused window. New windows opened by the page (the
  *   bank's "open in new tab") must be reported by `windows` and must not be
@@ -56,7 +67,7 @@ export interface RefreshHost {
   snapshot(signal?: AbortSignal): Promise<PageSnapshot>;
   fill(selector: string, value: string | SecretRef, guard: ActGuard, signal?: AbortSignal): Promise<void>;
   click(selector: string, guard: ActGuard, signal?: AbortSignal): Promise<void>;
-  navigate(url: string, signal?: AbortSignal): Promise<void>;
+  navigate(url: string, guard: ActGuard | null, signal?: AbortSignal): Promise<void>;
   /** Resolves true when the condition holds, false on timeout. */
   waitFor(condition: WaitCondition, timeoutMs: number, signal?: AbortSignal): Promise<boolean>;
   captureRect(selector: string, signal?: AbortSignal): Promise<CapturedImage>;
