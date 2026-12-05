@@ -1,4 +1,5 @@
--- Bank refresh schema (additive). Design: refresh-design/ARCHITECTURE.md sections 4-6.
+-- Bank refresh schema (additive). Design: the in-app refresh design's
+-- ARCHITECTURE.md, sections 4-6 (security model, schema, resume and retry).
 --
 -- What this does, in one transaction:
 --   0. Stops unless the server is Postgres 15 or later.
@@ -13,9 +14,11 @@
 --      foreign keys: a second foreign key between daily_records and accounts,
 --      or accounts and fixed_deposits, makes the app's PostgREST embedded
 --      selects ambiguous, PGRST201).
---   7. Defines upsert_daily_snapshot, which saves one account's balance and FDs
---      for a day atomically and leaves other accounts' rows alone.
+--   7. Defines upsert_daily_snapshot, which saves the accounts it is given
+--      (usually one) for a day atomically and leaves other accounts' rows alone.
 --   8. Checks that every pre-existing row is still present and unchanged.
+-- Steps 0-1 run as the "0. Pre-flight guard" and "1. Backups" sections below;
+-- the numbered section headings that follow are 2 to 7.
 --
 -- Nothing here drops, truncates or deletes existing data. The only DELETE is in
 -- upsert_daily_snapshot and removes only the FD rows of the one account being
@@ -110,7 +113,6 @@ create table public.bank_logins (
   username_iv bytea not null check (octet_length(username_iv) = 12),
   password_ct bytea not null check (octet_length(password_ct) between 17 and 1024),
   password_iv bytea not null check (octet_length(password_iv) = 12),
-  username_hint text check (username_hint is null or username_hint ~ '^[A-Za-z0-9]{1,4}$'),
   login_mode text not null default 'user_types' check (login_mode in ('user_types', 'autofill', 'auto')),
   sort_order integer not null default 0,
   created_at timestamptz not null default now(),
@@ -332,8 +334,7 @@ declare
   v_account_id uuid;
   v_linked uuid;
   v_maturity date;
-  v_key text;
-  v_seen text[] := '{}';
+  v_seen uuid[] := '{}';
   v_results jsonb := '[]'::jsonb;
 begin
   if v_uid is null then
@@ -358,7 +359,7 @@ begin
   select d.id into v_record_id
   from public.daily_records d
   where d.user_id = v_uid and d.record_date = p_date
-  for update;
+  for no key update;
   if v_record_id is null then
     -- The day was deleted by another request between the insert and the lock.
     raise exception 'upsert_daily_snapshot: the day changed during the save; retry' using errcode = '40001';
@@ -400,22 +401,12 @@ begin
       raise exception 'upsert_daily_snapshot: bank_account_id must be a uuid or null' using errcode = '22023';
     end if;
 
-    -- The same account twice in one call is a caller bug; refuse it. An
-    -- account is identified by its link (when given) and by bank name and number.
-    v_key := 'm:' || lower(v_bank_name) || '|' || v_account_number;
-    if v_key = any(v_seen)
-       or (v_bank_account_id is not null and ('id:' || v_bank_account_id::text) = any(v_seen)) then
-      raise exception 'upsert_daily_snapshot: an account appears more than once in p_accounts' using errcode = '22023';
-    end if;
-    v_seen := array_append(v_seen, v_key);
-    if v_bank_account_id is not null then
-      v_seen := array_append(v_seen, 'id:' || v_bank_account_id::text);
-    end if;
-
     -- Find today's row for this account: first by its linked bank account, then
-    -- by bank name and account number (manual rows, which have no link),
-    -- ignoring surrounding spaces and the bank name's case.
+    -- by bank name and account number, ignoring surrounding spaces and the bank
+    -- name's case. A row found by name that is linked to a different bank
+    -- account is refused rather than duplicated.
     v_account_id := null;
+    v_linked := null;
     if v_bank_account_id is not null then
       select a.id into v_account_id
       from public.accounts a
@@ -426,12 +417,11 @@ begin
 
     if v_account_id is null then
       begin
-        select a.id into strict v_account_id
+        select a.id, a.bank_account_id into strict v_account_id, v_linked
         from public.accounts a
         where a.daily_record_id = v_record_id and a.user_id = v_uid
           and lower(btrim(a.bank_name)) = lower(v_bank_name)
           and btrim(a.account_number) = v_account_number
-          and (v_bank_account_id is null or a.bank_account_id is null)
         for update;
       exception
         when no_data_found then
@@ -439,6 +429,16 @@ begin
         when too_many_rows then
           raise exception 'upsert_daily_snapshot: more than one row matches an account for this day; fix them by hand first' using errcode = '21000';
       end;
+      if v_bank_account_id is not null and v_linked is not null and v_linked <> v_bank_account_id then
+        raise exception 'upsert_daily_snapshot: the matching row for this day is linked to a different bank account' using errcode = '21000';
+      end if;
+    end if;
+
+    -- The same account twice in one call is a caller bug; refuse it.
+    if v_account_id is not null then
+      if v_account_id = any(v_seen) then
+        raise exception 'upsert_daily_snapshot: an account appears more than once in p_accounts' using errcode = '22023';
+      end if;
     end if;
 
     if v_account_id is null then
@@ -491,6 +491,7 @@ begin
       end loop;
     end if;
 
+    v_seen := array_append(v_seen, v_account_id);
     v_results := v_results || jsonb_build_array(jsonb_build_object(
       'account_id', v_account_id,
       'bank_account_id', v_linked,

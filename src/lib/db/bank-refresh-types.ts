@@ -41,7 +41,6 @@ export interface BankLoginRow {
   username_iv: ByteaHex;
   password_ct: ByteaHex;
   password_iv: ByteaHex;
-  username_hint: string | null;
   login_mode: LoginMode;
   sort_order: number;
 }
@@ -111,7 +110,6 @@ export interface BankLogin {
   usernameIv: Uint8Array;
   passwordCt: Uint8Array;
   passwordIv: Uint8Array;
-  usernameHint: string | null;
   loginMode: LoginMode;
   sortOrder: number;
 }
@@ -124,7 +122,6 @@ export interface NewBankLogin {
   usernameIv: Uint8Array;
   passwordCt: Uint8Array;
   passwordIv: Uint8Array;
-  usernameHint?: string | null;
   loginMode?: LoginMode;
   sortOrder?: number;
 }

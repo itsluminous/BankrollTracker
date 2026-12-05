@@ -2,15 +2,16 @@
 --
 -- LOCAL, DISPOSABLE DATABASE ONLY. NEVER RUN THIS AGAINST ANY SUPABASE
 -- PROJECT. Its setup runs in one transaction that first refuses any database
--- that has public.daily_records, an auth schema, or Supabase's roles
--- (supabase_admin, authenticator), so on a real project that setup is rolled
+-- that has anything in schema public, an auth schema, or any of the roles
+-- supabase_admin, authenticator, anon, authenticated, service_role, so on a
+-- real project or a used local server that setup is rolled
 -- back even in a client that ignores errors; every later section also runs in
 -- a transaction that ends in ROLLBACK, apart from the migration itself, which
 -- only psql's \i can load. Run it with psql only.
 --
 -- It needs an empty plain Postgres 15+ database of its own. It creates the
 -- cluster-wide roles anon, authenticated and service_role, so use a throwaway
--- container, not a shared local server:
+-- container, not a shared local server. One run per fresh container:
 --
 --   docker run --rm -d --name bankroll-verify -e POSTGRES_PASSWORD=verify \
 --     -p 127.0.0.1:54329:5432 postgres:16
@@ -39,7 +40,8 @@ do $$
 begin
   if to_regclass('public.daily_records') is not null
      or exists (select 1 from pg_namespace where nspname = 'auth')
-     or exists (select 1 from pg_roles where rolname in ('supabase_admin', 'authenticator')) then
+     or exists (select 1 from pg_roles where rolname in ('supabase_admin', 'authenticator', 'anon', 'authenticated', 'service_role'))
+     or exists (select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public') then
     raise exception 'verify script refuses to run: this is not an empty plain Postgres database. Use a disposable container.';
   end if;
 end
@@ -508,6 +510,32 @@ begin
     raise exception 'FAIL rpc: the result did not report the stored link';
   end if;
   raise notice 'PASS rpc: link, find by link, and report the stored link';
+
+  -- One row reached twice in one call, once by name and once by its link: refused.
+  begin
+    perform public.upsert_daily_snapshot('2026-12-04',
+      '[{"holder_name":"Synthetic A","bank_name":"TESTBANK RENAMED","account_number":"00001111","balance":5},
+        {"bank_account_id":"aaaa2222-0000-4000-8000-000000000001","holder_name":"Synthetic A",
+         "bank_name":"ANOTHER NAME","account_number":"99990000","balance":9}]'::jsonb);
+    raise exception 'FAIL rpc: one row was written twice in one call';
+  exception when invalid_parameter_value then
+    raise notice 'PASS rpc: one row reached twice in one call is refused';
+  end;
+
+  -- A name match that is linked to a different bank account: refused, not duplicated.
+  insert into public.bank_accounts (id, bank_login_id, kind, account_last4)
+  values ('aaaa2222-0000-4000-8000-000000000002', 'aaaa1111-0000-4000-8000-000000000001', 'current', '1111');
+  begin
+    perform public.upsert_daily_snapshot('2026-12-04',
+      '[{"bank_account_id":"aaaa2222-0000-4000-8000-000000000002","holder_name":"Synthetic A",
+         "bank_name":"TESTBANK RENAMED","account_number":"00001111","balance":7}]'::jsonb);
+    raise exception 'FAIL rpc: a second link created or overwrote a row';
+  exception when cardinality_violation then
+    raise notice 'PASS rpc: a name match linked to another bank account is refused';
+  end;
+  if (select count(*) from public.accounts where daily_record_id = 'a1000000-0000-4000-8000-000000000002') <> 2 then
+    raise exception 'FAIL rpc: a duplicate row was created for a linked account';
+  end if;
 
   -- Deleting the bank login unlinks the day's row and keeps it.
   delete from public.bank_logins where id = 'aaaa1111-0000-4000-8000-000000000001';

@@ -34,10 +34,12 @@ export const MAX_SNAPSHOT_FDS = 100;
 export const IV_BYTES = 12;
 /** One key-version header byte plus the 16-byte AES-GCM tag. */
 export const MIN_CIPHERTEXT_BYTES = 17;
+/** Kept below the database's 256 KiB cap on the jsonb text of p_accounts. */
+export const MAX_SNAPSHOT_PAYLOAD_BYTES = 200 * 1024;
 
 export const VAULT_KEY_COLUMNS = 'user_id,kdf,iterations,salt,wrapped_dek,wrap_iv,created_at,rotated_at';
 export const BANK_LOGIN_COLUMNS =
-  'id,bank,holder_name,username_ct,username_iv,password_ct,password_iv,username_hint,login_mode,sort_order';
+  'id,bank,holder_name,username_ct,username_iv,password_ct,password_iv,login_mode,sort_order';
 export const BANK_ACCOUNT_COLUMNS = 'id,bank_login_id,kind,account_last4,has_fds';
 export const REFRESH_RUN_COLUMNS = 'id,record_date,mode,parent_run_id,device,status,started_at,finished_at';
 export const REFRESH_STEP_COLUMNS =
@@ -46,7 +48,6 @@ export const REFRESH_STEP_COLUMNS =
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ERROR_CODE_RE = /^[a-z_]{1,40}$/;
-const HINT_RE = /^[A-Za-z0-9]{1,4}$/;
 const MAX_NAME_CHARS = 200;
 const MAX_CIPHERTEXT_BYTES = 1024;
 
@@ -75,17 +76,33 @@ export function byteaToBytes(value: string): Uint8Array {
 export function isIsoDate(value: string): boolean {
   if (!DATE_RE.test(value)) return false;
   const [y, m, d] = value.split('-').map(Number);
+  if (y < 1) return false;
   const dt = new Date(0);
   dt.setUTCFullYear(y, m - 1, d);
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
 }
 
+/** Trim spaces only, as Postgres btrim() does by default. */
+function trimSpaces(value: string): string {
+  return value.replace(/^ +| +$/g, '');
+}
+
 function nonEmpty(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().length > 0;
+  return typeof value === 'string' && trimSpaces(value).length > 0;
 }
 
 function nameOk(value: unknown): value is string {
-  return nonEmpty(value) && value.trim().length <= MAX_NAME_CHARS;
+  return nonEmpty(value) && [...trimSpaces(value)].length <= MAX_NAME_CHARS;
+}
+
+/** UTF-8 length of a string, without TextEncoder. */
+function utf8Bytes(value: string): number {
+  let n = 0;
+  for (const ch of value) {
+    const cp = ch.codePointAt(0) ?? 0;
+    n += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+  }
+  return n;
 }
 
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
@@ -118,7 +135,7 @@ export function validateSnapshotInput(date: string, accounts: SnapshotAccountInp
     if (acc.bankAccountId != null && !UUID_RE.test(acc.bankAccountId)) {
       throw new Error(`account ${i}: bankAccountId must be a uuid`);
     }
-    const key = `m:${acc.bankName.trim().toLowerCase()}|${acc.accountNumber.trim()}`;
+    const key = `m:${trimSpaces(acc.bankName).toLowerCase()}|${trimSpaces(acc.accountNumber)}`;
     const linkKey = acc.bankAccountId != null ? `id:${acc.bankAccountId.toLowerCase()}` : null;
     if (seen.has(key) || (linkKey !== null && seen.has(linkKey))) {
       throw new Error(`account ${i}: appears more than once`);
@@ -161,7 +178,6 @@ function toBankLogin(row: BankLoginRow): BankLogin {
     usernameIv: byteaToBytes(row.username_iv),
     passwordCt: byteaToBytes(row.password_ct),
     passwordIv: byteaToBytes(row.password_iv),
-    usernameHint: row.username_hint,
     loginMode: row.login_mode,
     sortOrder: row.sort_order,
   };
@@ -232,6 +248,10 @@ export async function upsertDailySnapshot(
     return item;
   });
 
+  if (utf8Bytes(JSON.stringify(p_accounts)) > MAX_SNAPSHOT_PAYLOAD_BYTES) {
+    throw new Error(`accounts payload is larger than ${MAX_SNAPSHOT_PAYLOAD_BYTES} bytes`);
+  }
+
   const { data, error } = await client.rpc('upsert_daily_snapshot', { p_date: date, p_accounts });
   if (error) throw error;
   if (!data) throw new Error('upsert_daily_snapshot returned no result');
@@ -301,17 +321,13 @@ export async function insertBankLogin(client: SupabaseClient, login: NewBankLogi
   checkCipher('username', login.usernameCt, login.usernameIv);
   checkCipher('password', login.passwordCt, login.passwordIv);
   if (sameBytes(login.usernameIv, login.passwordIv)) throw new Error('username and password must use different IVs');
-  if (login.usernameHint != null && !HINT_RE.test(login.usernameHint)) {
-    throw new Error('usernameHint holds 1 to 4 letters or digits');
-  }
   const payload: Record<string, unknown> = {
     bank: login.bank,
-    holder_name: login.holderName.trim(),
+    holder_name: trimSpaces(login.holderName),
     username_ct: bytesToBytea(login.usernameCt),
     username_iv: bytesToBytea(login.usernameIv),
     password_ct: bytesToBytea(login.passwordCt),
     password_iv: bytesToBytea(login.passwordIv),
-    username_hint: login.usernameHint ?? null,
   };
   if (login.loginMode !== undefined) payload.login_mode = login.loginMode;
   if (login.sortOrder !== undefined) payload.sort_order = login.sortOrder;

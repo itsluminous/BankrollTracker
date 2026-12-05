@@ -37,7 +37,8 @@ describe('verify script', () => {
     expect(refuse).toBeLessThan(firstCommit);
     expect(verify.slice(begin, refuse)).not.toMatch(/\n(create|insert|grant|alter) /);
     expect(verify).toContain("to_regclass('public.daily_records') is not null");
-    expect(verify).toContain("rolname in ('supabase_admin', 'authenticator')");
+    expect(verify).toContain("rolname in ('supabase_admin', 'authenticator', 'anon', 'authenticated', 'service_role')");
+    expect(verify).toContain("where n.nspname = 'public') then");
   });
 
   it('rolls back every check it makes after the migration', () => {

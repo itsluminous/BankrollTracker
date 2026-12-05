@@ -137,6 +137,7 @@ describe('upsertDailySnapshot', () => {
   it.each([
     ['a malformed date', '05-12-2026', [account()]],
     ['an impossible date', '2026-02-30', [account()]],
+    ['year zero', '0000-01-01', [account()]],
     ['an empty list', '2026-12-05', []],
     ['more than 50 accounts', '2026-12-05', Array.from({ length: 51 }, () => account())],
     ['a fractional balance', '2026-12-05', [account({ balance: 12.5 })]],
@@ -158,6 +159,31 @@ describe('upsertDailySnapshot', () => {
     const { client, calls } = fakeClient(okResult);
     await expect(upsertDailySnapshot(client, date as string, accounts as SnapshotAccountInput[])).rejects.toThrow();
     expect(calls).toHaveLength(0);
+  });
+
+  it('accepts a date before 1970', async () => {
+    const { client, calls } = fakeClient(okResult);
+    await upsertDailySnapshot(client, '0099-03-01', [account()]);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('rejects a payload over the size cap before any call', async () => {
+    const { client, calls } = fakeClient(okResult);
+    const fds = Array.from({ length: 100 }, () => ({ principal: 1, maturityDate: '2027-01-01' }));
+    const big = Array.from({ length: 50 }, (_, i) =>
+      account({ accountNumber: String(i), holderName: '\u0939'.repeat(200), fds }),
+    );
+    await expect(upsertDailySnapshot(client, '2026-12-05', big)).rejects.toThrow('larger than');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('trims only spaces, as the database does', async () => {
+    const { client, calls } = fakeClient(okResult);
+    await expect(upsertDailySnapshot(client, '2026-12-05', [account({ bankName: '\t' })])).resolves.toBeDefined();
+    await expect(
+      upsertDailySnapshot(client, '2026-12-05', [account(), account({ accountNumber: '00001111\u00a0' })]),
+    ).resolves.toBeDefined();
+    expect(calls).toHaveLength(2);
   });
 
   it('does not echo submitted values in validation errors', async () => {
@@ -188,7 +214,6 @@ describe('bank logins', () => {
     username_iv: bytesToBytea(bytes(12, 2)),
     password_ct: bytesToBytea(bytes(20, 3)),
     password_iv: bytesToBytea(bytes(12, 4)),
-    username_hint: '1234',
     login_mode: 'user_types',
     sort_order: 0,
   };
@@ -201,7 +226,7 @@ describe('bank logins', () => {
     expect(BANK_LOGIN_COLUMNS.split(',').sort()).toEqual(
       [
         'id', 'bank', 'holder_name', 'username_ct', 'username_iv', 'password_ct',
-        'password_iv', 'username_hint', 'login_mode', 'sort_order',
+        'password_iv', 'login_mode', 'sort_order',
       ].sort(),
     );
     expect(logins[0].passwordCt).toEqual(bytes(20, 3));
@@ -217,7 +242,6 @@ describe('bank logins', () => {
       usernameIv: bytes(12, 2),
       passwordCt: bytes(20, 3),
       passwordIv: bytes(12, 4),
-      usernameHint: '1234',
     });
     const insert = calls.find((c) => c.method === 'insert');
     const payload = insert?.args[0] as Record<string, unknown>;
@@ -231,8 +255,6 @@ describe('bank logins', () => {
     ['a long IV', { passwordIv: bytes(16, 4) }],
     ['an empty holder name', { holderName: ' ' }],
     ['a short ciphertext', { usernameCt: bytes(16, 1) }],
-    ['a long hint', { usernameHint: '12345' }],
-    ['a hint with symbols', { usernameHint: 'a@1' }],
     ['the same IV for username and password', { passwordIv: bytes(12, 2) }],
     ['an oversized ciphertext', { passwordCt: bytes(1025, 3) }],
     ['an unknown bank', { bank: 'SBI' as unknown as 'PNB' }],

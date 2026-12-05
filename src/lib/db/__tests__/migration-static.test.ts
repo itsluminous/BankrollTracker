@@ -191,12 +191,15 @@ describe('bank refresh migration: secrets', () => {
     expect(cols.length).toBeGreaterThan(0);
     for (const def of cols) {
       const [name, type] = def.split(' ');
-      if (name === 'username_hint') {
-        expect(def).toContain("username_hint ~ '^[A-Za-z0-9]{1,4}$'");
-        continue;
-      }
       if (SENSITIVE.test(name)) expect(type).toBe('bytea');
     }
+  });
+
+  it('vault_keys and bank_logins hold no text column apart from names and modes', () => {
+    const textCols = ['vault_keys', 'bank_logins'].flatMap((t) =>
+      tableDefs(t).filter((d) => !d.startsWith('constraint ') && d.split(' ')[1] === 'text').map((d) => d.split(' ')[0]),
+    );
+    expect(textCols.sort()).toEqual(['bank', 'holder_name', 'kdf', 'login_mode']);
   });
 
   it('stores ciphertext with 12-byte IVs and room for header and tag', () => {
@@ -208,6 +211,10 @@ describe('bank refresh migration: secrets', () => {
     expect(all).toContain('check(octet_length(wrapped_dek) between 17 and 256)');
     expect(all).toContain('check(octet_length(salt) between 16 and 64)');
     expect(all).toContain('check(iterations >= 600000)');
+  });
+
+  it('stores no plaintext fragment of a username (no hint column)', () => {
+    expect(all).not.toContain('username_hint');
   });
 
   it('has no key_version column (it is a header byte inside each ciphertext)', () => {
@@ -248,10 +255,19 @@ describe('upsert_daily_snapshot', () => {
     expect(fnBody).toContain('values(v_uid,p_date)');
     expect(fnBody).toContain('where a.id = v_account_id and a.user_id = v_uid returning a.bank_account_id into v_linked;');
     expect(fnBody).toContain('values(v_account_id,v_uid,');
-    expect(fnBody).toContain('where d.user_id = v_uid and d.record_date = p_date for update;');
+    expect(fnBody).toContain('where d.user_id = v_uid and d.record_date = p_date for no key update;');
+  });
+
+  it('locks the day without blocking the app\'s child inserts', () => {
+    expect(fnBody).toContain('where d.user_id = v_uid and d.record_date = p_date for no key update;');
+  });
+
+  it('refuses a name match linked to a different bank account', () => {
+    expect(fnBody).toContain('if v_bank_account_id is not null and v_linked is not null and v_linked <> v_bank_account_id then raise exception');
   });
 
   it('refuses the same account twice in one call', () => {
+    expect(fnBody).toContain('if v_account_id = any(v_seen) then raise exception');
     expect(fnBody).toContain("raise exception 'upsert_daily_snapshot: an account appears more than once in p_accounts'");
   });
 
@@ -291,7 +307,7 @@ describe('upsert_daily_snapshot', () => {
   });
 
   it('raises on an ambiguous manual match instead of picking one', () => {
-    expect(fnBody).toContain('select a.id into strict v_account_id');
+    expect(fnBody).toContain('select a.id,a.bank_account_id into strict v_account_id,v_linked');
     expect(fnBody).toMatch(/when too_many_rows then raise exception/);
   });
 
