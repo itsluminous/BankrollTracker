@@ -122,7 +122,8 @@ interface StepCtx {
   login: LoginTarget;
   adapter: BankAdapter;
   mode: LoginMode;
-  credentialsFilled: boolean;
+  /** Credential fields filled in this step; a login over several pages fills each once. */
+  credentialsFilled: Set<'username' | 'password'>;
   /** One deadline per step for a login typed on the bank page. */
   loginDeadline: number | null;
   otp: CodeState;
@@ -372,7 +373,7 @@ export class RefreshEngine {
       login,
       adapter,
       mode,
-      credentialsFilled: false,
+      credentialsFilled: new Set(),
       loginDeadline: null,
       otp: { deadline: null, attempts: 0, lastValue: null },
       captcha: { deadline: null, attempts: 0, lastValue: null },
@@ -527,10 +528,14 @@ export class RefreshEngine {
     }
     const form = ctx.adapter.loginForm(page, c);
     if (!form) return fail('layout_changed');
+    const present = (['username', 'password'] as const).filter((k) => typeof form[k] === 'string' && form[k] !== '');
+    if (present.length === 0) return fail('layout_changed');
 
-    // Credentials are filled once per step. Seeing the login page again means the bank refused them,
-    // unless it says the CAPTCHA in the form was wrong. Never re-submitting refused credentials avoids lockouts.
-    if (ctx.credentialsFilled) {
+    // Each credential field is filled once per step. A login page whose fields were all filled already
+    // means the bank refused them, unless it says the CAPTCHA in the form was wrong. Never
+    // re-submitting refused credentials avoids lockouts. A page with a field not yet filled is the
+    // next page of a login spread over pages (PNB: User ID, then password).
+    if (present.every((k) => ctx.credentialsFilled.has(k))) {
       if (!wrongCaptcha || !form.captcha) fail('login_rejected');
       if (ctx.mode === 'autofill') {
         // The user typed that CAPTCHA on the page; count it.
@@ -550,16 +555,18 @@ export class RefreshEngine {
       state = got.state;
     }
 
-    const fields: Array<[string, string | SecretRef, string]> = [
-      [form.username, secretRef(ctx.login.id, 'username'), 'Fill username'],
-      [form.password, secretRef(ctx.login.id, 'password'), 'Fill password'],
-    ];
-    if (form.captcha && captchaValue !== null) fields.push([form.captcha.input, captchaValue, 'Fill CAPTCHA']);
-    for (const [selector, value, label] of fields) {
+    const fields: Array<[string, string | SecretRef, string, 'username' | 'password' | null]> = present.map((k) => [
+      form[k] as string,
+      secretRef(ctx.login.id, k),
+      k === 'username' ? 'Fill username' : 'Fill password',
+      k,
+    ]);
+    if (form.captcha && captchaValue !== null) fields.push([form.captcha.input, captchaValue, 'Fill CAPTCHA', null]);
+    for (const [selector, value, label, key] of fields) {
       const ok = await this.fillOnSamePage(ctx, state, selector, value, label);
       if (!ok) return; // the page changed under us; the next round looks at it again
+      if (key) ctx.credentialsFilled.add(key);
     }
-    ctx.credentialsFilled = true;
     if (ctx.mode === 'autofill') {
       await this.waitOnPage(ctx, 'login', state, this.loginDeadline(ctx));
       return;

@@ -36,9 +36,16 @@ export type Stage =
   /** Stop this step; click nothing. */
   | { type: 'blocked'; reason: 'security_prompt' | 'locked' | 'unknown_page' };
 
+/**
+ * The credential fields on the login page now showing. A bank that spreads
+ * its login over pages (PNB: User ID first, then password) returns only the
+ * fields of the current page; at least one of username and password must be
+ * present. The engine fills each field once per step, so a page whose fields
+ * were already filled is taken as the bank refusing them.
+ */
 export interface LoginForm {
-  username: string;
-  password: string;
+  username?: string;
+  password?: string;
   submit: string;
   /** Some banks put the CAPTCHA inside the login form. */
   captcha?: { input: string; image: string };
