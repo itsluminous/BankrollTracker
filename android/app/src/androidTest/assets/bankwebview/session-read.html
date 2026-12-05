@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Test Bank - Session read</title></head>
+<body>
+<h3>TEST BANK (local page, not a real bank): what this login can see</h3>
+<pre id="cookies"></pre>
+<pre id="ls"></pre>
+<pre id="idb"></pre>
+<script>
+(function () {
+  document.getElementById('cookies').textContent = 'cookies=[' + document.cookie + ']';
+  document.getElementById('ls').textContent = 'localStorage=[' + (localStorage.getItem('bt_ls') || '') + ']';
+  function finish(names) {
+    document.getElementById('idb').textContent = 'indexedDB=[' + names.join(',') + ']';
+    var done = document.createElement('p');
+    done.id = 'ready';
+    document.body.appendChild(done);
+  }
+  indexedDB.databases().then(function (dbs) {
+    finish(dbs.map(function (d) { return d.name; }).filter(function (n) { return n.indexOf('bt_db_') === 0; }));
+  }, function () { finish(['error']); });
+})();
+</script>
+</body></html>

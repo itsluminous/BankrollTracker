@@ -12,6 +12,8 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.os.SystemClock;
 import android.util.Base64;
+import android.webkit.CookieManager;
+import android.webkit.WebView;
 
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -397,6 +399,98 @@ public class BankWebViewInstrumentedTest {
         assertNull(call(r -> c.setScope(Arrays.asList("https://example.com"), r)).code);
         assertEquals(0, ((List<?>) call(r -> c.windows(r)).data.get("windows")).size());
         assertEquals(Codes.BAD_ARGUMENT, call(r -> c.setScope(Arrays.asList("http://example.com"), r)).code);
+    }
+
+    /** Waits until the focused window shows `suffix` and its script has added #ready. */
+    private String waitForReady(String suffix) throws Exception {
+        long end = SystemClock.uptimeMillis() + 20_000;
+        while (SystemClock.uptimeMillis() < end) {
+            Map<String, Object> s = waitFor(suffix);
+            String html = (String) s.get("html");
+            if (html.contains("id=\"ready\"")) return html;
+            SystemClock.sleep(200);
+        }
+        throw new AssertionError("page script did not finish: " + suffix);
+    }
+
+    private String appUrl() {
+        return ((BridgeActivity) activity).getBridge().getLocalUrl();
+    }
+
+    /** Runs a script in the app's own WebView (not a bank window) once its page has loaded. */
+    private String appEval(String script) throws Exception {
+        WebView app = ((BridgeActivity) activity).getBridge().getWebView();
+        long end = SystemClock.uptimeMillis() + 20_000;
+        while (SystemClock.uptimeMillis() < end) {
+            String[] out = new String[1];
+            CountDownLatch l = new CountDownLatch(1);
+            activity.runOnUiThread(() -> app.evaluateJavascript(
+                "(function(){if(document.readyState!=='complete')return '__loading';" + script + "})()", v -> {
+                    out[0] = v;
+                    l.countDown();
+                }));
+            assertTrue(l.await(10, TimeUnit.SECONDS));
+            if (!"\"__loading\"".equals(out[0])) return out[0];
+            SystemClock.sleep(200);
+        }
+        throw new AssertionError("app page did not load");
+    }
+
+    private void setDefaultCookie(String url, String cookie) throws Exception {
+        CountDownLatch l = new CountDownLatch(1);
+        activity.runOnUiThread(() -> CookieManager.getInstance().setCookie(url, cookie, ok -> l.countDown()));
+        assertTrue(l.await(10, TimeUnit.SECONDS));
+    }
+
+    private String defaultCookie(String url) throws Exception {
+        String[] out = new String[1];
+        onMain(() -> out[0] = CookieManager.getInstance().getCookie(url));
+        return out[0] == null ? "" : out[0];
+    }
+
+    /**
+     * The review finding: a second login of the same bank must start with none
+     * of the first login's cookies or web storage, and the app's own origin
+     * (its cookies and the localStorage that holds the Supabase session) must
+     * be left alone.
+     */
+    @Test
+    public void aSecondLoginOfTheSameBankSeesNoneOfTheFirstLoginsSession() throws Exception {
+        // Test hygiene: nothing from an earlier run in the app's shared jar.
+        setDefaultCookie(ORIGIN, "bt_sid=; Path=/; Secure; Max-Age=0");
+        setDefaultCookie(ORIGIN + "/assets/bankwebview/", "bt_path=; Path=/assets/bankwebview/; Secure; Max-Age=0");
+        // The app's own data, which a bank session must never touch.
+        setDefaultCookie(appUrl(), "bt_app=keep; Path=/; Secure");
+        assertEquals("\"keep\"", appEval("localStorage.setItem('bt-app-probe','keep');return localStorage.getItem('bt-app-probe');"));
+
+        // Login one (setUp opened its session): the bank sets cookies and storage.
+        open("session-set.html?v=login-one");
+        waitForReady("session-set.html");
+        open("session-read.html");
+        String one = waitForReady("session-read.html");
+        assertTrue("login one sees its own cookie", one.contains("bt_sid=login-one"));
+        assertTrue("login one sees its path cookie", one.contains("bt_path=login-one"));
+        assertTrue("login one sees its localStorage", one.contains("localStorage=[login-one]"));
+        assertTrue("login one sees its IndexedDB", one.contains("indexedDB=[bt_db_login-one]"));
+
+        // Login two of the same bank: the host opens a new session with the same origins.
+        assertNull(call(r -> c.setScope(Collections.singletonList(ORIGIN), r)).code);
+        open("session-read.html");
+        String two = waitForReady("session-read.html");
+        assertFalse("login two must not see login one's cookies: " + two, two.contains("login-one"));
+        assertTrue(two.contains("cookies=[]"));
+        assertTrue(two.contains("localStorage=[]"));
+        assertTrue(two.contains("indexedDB=[]"));
+
+        // Bank cookies never land in the app's own cookie jar.
+        assertFalse(defaultCookie(ORIGIN).contains("bt_sid"));
+
+        // Ending the session leaves the app's own origin alone.
+        onMain(() -> c.close());
+        assertTrue(defaultCookie(appUrl()).contains("bt_app=keep"));
+        assertEquals("\"keep\"", appEval("return localStorage.getItem('bt-app-probe');"));
+        setDefaultCookie(appUrl(), "bt_app=; Path=/; Secure; Max-Age=0");
+        appEval("localStorage.removeItem('bt-app-probe');return 'ok';");
     }
 
     private static boolean hasColourNear(Bitmap b, int rgb) {

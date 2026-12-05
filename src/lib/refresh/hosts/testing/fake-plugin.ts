@@ -73,9 +73,18 @@ export class FakeBankWebViewPlugin implements BankWebViewPlugin {
     return o !== null && this.scope.includes(o);
   }
 
+  /** Login sessions opened (each setScope that succeeded). */
+  sessions = 0;
+
+  /**
+   * Like native: every call opens a new login session. The previous login's
+   * windows close first, also when the new session is then refused.
+   */
   async setScope(o: { origins: string[] }): Promise<void> {
+    this.scope = [];
     this.rec('setScope', o);
     this.scope = [...o.origins];
+    this.sessions++;
   }
 
   async navigate(o: { url: string; guard?: NativeGuard }): Promise<void> {

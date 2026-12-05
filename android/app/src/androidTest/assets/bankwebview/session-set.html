@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Test Bank - Session set</title></head>
+<body>
+<h3>TEST BANK (local page, not a real bank): this login's session</h3>
+<pre id="status">writing</pre>
+<script>
+// Stands in for a bank's login session: a cookie at the site root, a cookie
+// scoped to this path, localStorage and an IndexedDB database, all carrying
+// the marker from the query string.
+(function () {
+  var v = (new URLSearchParams(location.search).get('v') || 'none').replace(/[^a-z0-9-]/gi, '');
+  document.cookie = 'bt_sid=' + v + '; Path=/; Secure; SameSite=Lax; Max-Age=86400';
+  document.cookie = 'bt_path=' + v + '; Path=/assets/bankwebview/; Secure; Max-Age=86400';
+  localStorage.setItem('bt_ls', v);
+  var req = indexedDB.open('bt_db_' + v, 1);
+  req.onupgradeneeded = function () { req.result.createObjectStore('s'); };
+  req.onsuccess = function () {
+    var tx = req.result.transaction('s', 'readwrite');
+    tx.objectStore('s').put(v, 'k');
+    tx.oncomplete = function () {
+      req.result.close();
+      document.getElementById('status').textContent = 'stored ' + v;
+      var done = document.createElement('p');
+      done.id = 'ready';
+      document.body.appendChild(done);
+    };
+  };
+})();
+</script>
+</body></html>
