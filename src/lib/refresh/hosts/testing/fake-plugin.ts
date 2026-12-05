@@ -102,8 +102,16 @@ export class FakeBankWebViewPlugin implements BankWebViewPlugin {
     await this.wrap(() => this.host.click(o.selector, fromNative(o.guard)));
   }
 
+  /**
+   * Native WindowState marks a window busy only once its first request is
+   * seen, so a tab the page just opened reports idle while it is still on
+   * about:blank. Set this to model that instead of FakeHost's busy window.
+   */
+  nativeIdleOnBlank = false;
+
   async waitIdle(o: { timeoutMs: number }): Promise<{ ok: boolean }> {
     this.rec('waitIdle', o);
+    if (this.nativeIdleOnBlank && this.host.currentUrl === 'about:blank') return { ok: true };
     return { ok: await this.wrap(() => this.host.waitFor({ kind: 'idle' }, o.timeoutMs)) };
   }
 

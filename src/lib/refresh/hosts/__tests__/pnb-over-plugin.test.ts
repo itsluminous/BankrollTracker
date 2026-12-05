@@ -16,16 +16,18 @@ import { PNB, pnbHost, pnbLogin, SEL, type PnbScenario } from '../../testing/pnb
 import { stepCodes } from '../../testing/rig';
 import { ScriptedPrompter, SENTINEL, settle, type Answer } from '../../testing/scenario';
 import type { LoginTarget } from '../../types';
+import { PageChangedError } from '../../host';
 import { CapacitorRefreshHost } from '..';
 import { FakeBankWebViewPlugin } from '../testing/fake-plugin';
 
 blockNetwork();
 
-function pnbOverPlugin(o: { scenario?: PnbScenario; answers: Answer[]; login?: LoginTarget }) {
+function pnbOverPlugin(o: { scenario?: PnbScenario; answers: Answer[]; login?: LoginTarget; nativeIdle?: boolean }) {
   const clock = new FakeClock();
   const login = o.login ?? pnbLogin();
   const fake = pnbHost(clock, o.scenario, [login.id]);
   const plugin = new FakeBankWebViewPlugin(fake);
+  plugin.nativeIdleOnBlank = o.nativeIdle ?? false;
   const host = new CapacitorRefreshHost({
     plugin,
     adapters: [pnbAdapter],
@@ -38,7 +40,7 @@ function pnbOverPlugin(o: { scenario?: PnbScenario; answers: Answer[]; login?: L
   let n = 0;
   const engine = new RefreshEngine({ host, adapters: [pnbAdapter], store, sink, prompter, clock, newId: () => `pp-${++n}` });
   const run = () => settle(clock, engine.run({ recordDate: '2026-12-05', mode: 'full', logins: [login] }));
-  return { fake, plugin, sink, store, prompter, run };
+  return { clock, fake, plugin, host, sink, store, prompter, run };
 }
 
 describe('PNB over the Capacitor host', () => {
@@ -64,9 +66,19 @@ describe('PNB over the Capacitor host', () => {
     // Every click crossed the bridge with a guard; both FD detail pages were opened and left.
     const clicks = r.plugin.calls.filter((c) => c.method === 'click').map((c) => JSON.parse(c.json));
     expect(clicks.every((a) => a?.guard?.origin === PNB)).toBe(true);
-    expect(clicks.map((a) => a.selector)).toEqual(
-      expect.arrayContaining([SEL.fdLink(1), SEL.fdLink(3), SEL.back, SEL.userIdSubmit, SEL.loginSubmit]),
-    );
+    expect(clicks.map((a) => a.selector)).toEqual([
+      SEL.retailLink,
+      SEL.userIdSubmit,
+      SEL.loginSubmit,
+      SEL.otpSubmit,
+      SEL.popupOk,
+      SEL.manageAccounts,
+      SEL.summaryItem,
+      SEL.fdLink(1),
+      SEL.back,
+      SEL.fdLink(3),
+      SEL.back,
+    ]);
     // Credentials crossed the bridge only inside fill calls.
     const other = r.plugin.nonFillJson();
     for (const v of [SENTINEL.username, SENTINEL.password, SENTINEL.otp, SENTINEL.captcha]) expect(other).not.toContain(v);
@@ -84,7 +96,7 @@ describe('PNB over the Capacitor host', () => {
     expect(submits).toHaveLength(2);
   });
 
-  it('stores fd_owner_ambiguous through the store validation and still saves balances', async () => {
+  it('fails FD steps as fd_owner_ambiguous (accepted by the run store) and still saves balances', async () => {
     const login = pnbLogin('pnb-1', {
       accounts: [
         { id: 'a-1234', kind: 'savings', last4: '1234', hasFds: true },
@@ -101,5 +113,43 @@ describe('PNB over the Capacitor host', () => {
       'fds:4321=failed(fd_owner_ambiguous)',
     ]);
     expect(r.sink.saves.map((s) => s.accountId)).toEqual(['a-1234', 'a-4321']);
+  });
+});
+
+describe('PNB new tab over a native-like plugin', () => {
+  it('waits for a new tab that sits on about:blank even when native reports it idle at once', async () => {
+    const r = pnbOverPlugin({
+      scenario: { newTabDelayMs: 1500 },
+      answers: [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }],
+      nativeIdle: true,
+    });
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual(['login=done', 'balance:1234=done', 'fds:1234=done', 'balance:5678=done']);
+  });
+});
+
+describe('CapacitorRefreshHost snapshot during a navigation', () => {
+  it('waits for the page to settle and reads again when native refuses a snapshot mid-load', async () => {
+    const r = pnbOverPlugin({ answers: [] });
+    await r.host.navigate(`${PNB}/`, null);
+    r.plugin.failNext.snapshot = 'PAGE_CHANGED';
+    const s = await r.host.snapshot();
+    expect(s.url.startsWith(PNB)).toBe(true);
+    const methods = r.plugin.calls.map((c) => c.method);
+    expect(methods.slice(-4)).toEqual(['snapshot', 'waitIdle', 'windows', 'snapshot']);
+  });
+
+  it('still reports the page change when the page keeps loading', async () => {
+    const r = pnbOverPlugin({ answers: [] });
+    await r.host.navigate(`${PNB}/`, null);
+    const real = r.plugin.snapshot.bind(r.plugin);
+    let n = 0;
+    r.plugin.snapshot = async () => {
+      n++;
+      r.plugin.failNext.snapshot = 'PAGE_CHANGED';
+      return real();
+    };
+    await expect(r.host.snapshot()).rejects.toBeInstanceOf(PageChangedError);
+    expect(n).toBeGreaterThan(1);
   });
 });

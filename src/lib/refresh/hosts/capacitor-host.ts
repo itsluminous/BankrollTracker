@@ -56,6 +56,8 @@ export interface CapacitorRefreshHostOptions {
   clock?: Clock;
   /** How often a URL wait re-reads the native window URL. */
   urlPollMs?: number;
+  /** How long a snapshot refused mid-load waits for the load to end before reading again. */
+  snapshotSettleMs?: number;
 }
 
 const SMS_CODES = new Set(['SMS_UNAVAILABLE', 'SMS_DECLINED', 'SMS_TIMEOUT', 'SMS_NO_CODE', 'SMS_CANCELLED', 'BUSY']);
@@ -120,6 +122,7 @@ export class CapacitorRefreshHost implements BankRefreshHost {
   private readonly secrets: SecretResolver;
   private readonly clock: Clock;
   private readonly urlPollMs: number;
+  private readonly snapshotSettleMs: number;
   /** Origins of the bank currently open, set by navigate(url, null). */
   private scope: readonly string[] | null = null;
 
@@ -129,6 +132,7 @@ export class CapacitorRefreshHost implements BankRefreshHost {
     this.secrets = o.secrets;
     this.clock = o.clock ?? systemClock;
     this.urlPollMs = o.urlPollMs ?? 250;
+    this.snapshotSettleMs = o.snapshotSettleMs ?? 15_000;
   }
 
   private async call<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -145,7 +149,17 @@ export class CapacitorRefreshHost implements BankRefreshHost {
   }
 
   async snapshot(signal?: AbortSignal): Promise<PageSnapshot> {
-    const s = await this.call(() => this.plugin.snapshot(), signal);
+    let s;
+    try {
+      s = await this.call(() => this.plugin.snapshot(), signal);
+    } catch (e) {
+      // Native refuses a snapshot while the focused window is loading (after
+      // its own short retries). A slow bank response is not a host failure:
+      // wait for the load to end, then read once more. A second refusal stands.
+      if (!(e instanceof PageChangedError)) throw e;
+      await this.waitFor({ kind: 'idle' }, this.snapshotSettleMs, signal);
+      s = await this.call(() => this.plugin.snapshot(), signal);
+    }
     return { windowId: s.windowId, loadId: s.loadId, navSeq: s.navSeq, url: s.url, title: s.title, html: s.html };
   }
 
@@ -201,7 +215,21 @@ export class CapacitorRefreshHost implements BankRefreshHost {
   async waitFor(condition: WaitCondition, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
     const timeout = Math.max(0, timeoutMs);
     if (condition.kind === 'idle') {
-      return this.nativeWait(() => this.plugin.waitIdle({ timeoutMs: timeout }), signal);
+      // Native marks a window busy only once its first request is seen, so a
+      // tab the bank just opened reports idle while still on about:blank. That
+      // tab has a navigation started but not finished, so it is not idle (the
+      // host contract): keep reading the native window URL (no script) until
+      // it leaves about:blank, or the wait times out.
+      const end = this.clock.now() + timeout;
+      for (;;) {
+        const left = Math.max(0, end - this.clock.now());
+        if (!(await this.nativeWait(() => this.plugin.waitIdle({ timeoutMs: left }), signal))) return false;
+        const wins = await this.windows(signal);
+        if (wins.find((w) => w.focused)?.url !== 'about:blank') return true;
+        const rest = end - this.clock.now();
+        if (rest <= 0) return false;
+        await this.clock.sleep(Math.min(this.urlPollMs, rest), signal);
+      }
     }
     if (condition.kind === 'selector') {
       return this.nativeWait(() => this.plugin.waitSelector({ selector: condition.selector, timeoutMs: timeout }), signal);
