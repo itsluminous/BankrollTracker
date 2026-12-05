@@ -434,6 +434,10 @@ export const hdfcAdapter: BankAdapter = {
   waitsOnLoginSteps: true,
   // HDFC's FD page names no account; the engine gives the FDs to the one account marked as having them.
   fdsUnlinked: true,
+  // HDFC's own lock count is not known from the synthetic pages. 3, as PNB: the engine keeps the
+  // password submits since HDFC last accepted the password at 2 across runs, and a login HDFC
+  // refused or locked is not run again until the person clears it (attempts.ts).
+  loginAttemptLimit: 3,
 
   classify(page: ParsedPage): Classification {
     const view = classifyView(page);
