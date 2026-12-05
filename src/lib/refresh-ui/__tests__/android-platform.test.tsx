@@ -36,6 +36,7 @@ function recordingPlugin(): BankWebViewPlugin & { calls: Call[] } {
     setBounds: rec('setBounds'),
     setInteractive: rec('setInteractive'),
     viewInfo: rec('viewInfo'),
+    onScreen: rec('onScreen', { onScreen: true }),
     close: rec('close'),
     startSmsConsent: rec('startSmsConsent', { code: '123456' }),
     cancelSmsConsent: rec('cancelSmsConsent'),
@@ -72,7 +73,7 @@ describe('Android refresh platform', () => {
     expect(plugin.calls.some((c) => c.method === 'setScope')).toBe(false);
   });
 
-  it('shows the native page only on its box, fully on screen, and hides it otherwise', async () => {
+  it('shows the native page on the part of its box on screen, cut to it, and hides it otherwise', async () => {
     const plugin = recordingPlugin();
     const p = createAndroidRefreshPlatform({ plugin });
     const host = p.createHost(noSecrets);
@@ -88,18 +89,42 @@ describe('Android refresh platform', () => {
     const scroller = container.firstElementChild!;
     const page = container.querySelector('[data-testid="android-bank-page"]')!;
     box(scroller, { left: 10, top: 100, width: 300, height: 400 });
-    // Partly below the dialog's scroll area: not shown (the native view cannot be cut).
-    box(page, { left: 20, top: 450, width: 280, height: 256 });
+    // Below the dialog's scroll area: hidden.
+    box(page, { left: 20, top: 520, width: 280, height: 256 });
     await frame();
     expect(plugin.calls.some((c) => c.method === 'setBounds')).toBe(false);
     expect(plugin.calls.at(-1)).toEqual({ method: 'setVisible', args: { visible: false } });
     expect(plugin.calls).toContainEqual({ method: 'setInteractive', args: { interactive: false } });
 
-    // Fully inside: placed on its whole box, then shown.
+    // Partly inside (its top 50 px): the visible part, with the whole page at its offset, then shown.
+    box(page, { left: 20, top: 450, width: 280, height: 256 });
+    await frame();
+    let iBounds = plugin.calls.findIndex((c) => c.method === 'setBounds');
+    expect(plugin.calls[iBounds]).toEqual({
+      method: 'setBounds',
+      args: { x: 20, y: 450, width: 280, height: 50, page: { offsetX: 0, offsetY: 0, width: 280, height: 256 } },
+    });
+    expect(plugin.calls[iBounds + 1]).toEqual({ method: 'setVisible', args: { visible: true } });
+
+    // Scrolled up past the top: cut at the top; the page keeps its size, so the bank page is not laid out again.
+    plugin.calls.length = 0;
+    box(page, { left: 20, top: 30, width: 280, height: 256 });
+    await frame();
+    iBounds = plugin.calls.findIndex((c) => c.method === 'setBounds');
+    expect(plugin.calls[iBounds]).toEqual({
+      method: 'setBounds',
+      args: { x: 20, y: 100, width: 280, height: 186, page: { offsetX: 0, offsetY: -70, width: 280, height: 256 } },
+    });
+
+    // Fully inside: placed on its whole box.
+    plugin.calls.length = 0;
     box(page, { left: 20, top: 140, width: 280, height: 256 });
     await frame();
-    const iBounds = plugin.calls.findIndex((c) => c.method === 'setBounds');
-    expect(plugin.calls[iBounds]).toEqual({ method: 'setBounds', args: { x: 20, y: 140, width: 280, height: 256 } });
+    iBounds = plugin.calls.findIndex((c) => c.method === 'setBounds');
+    expect(plugin.calls[iBounds]).toEqual({
+      method: 'setBounds',
+      args: { x: 20, y: 140, width: 280, height: 256, page: { offsetX: 0, offsetY: 0, width: 280, height: 256 } },
+    });
     expect(plugin.calls[iBounds + 1]).toEqual({ method: 'setVisible', args: { visible: true } });
 
     rerender(
@@ -140,6 +165,21 @@ describe('Android refresh platform', () => {
     await p.endSession!();
     await p.endSession!();
     expect(plugin.calls.filter((c) => c.method === 'close')).toHaveLength(1);
+  });
+
+  it('does not show the page when native refused its place', async () => {
+    const plugin = recordingPlugin();
+    plugin.setBounds = async (args) => {
+      plugin.calls.push({ method: 'setBounds', args });
+      throw { code: 'BAD_ARGUMENT' };
+    };
+    const host = createAndroidRefreshPlatform({ plugin }).createHost(noSecrets) as PlacedBankHost;
+    host.show({ x: 0, y: 0, width: 300, height: 300 });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(plugin.calls.map((c) => c.method)).toEqual(['setBounds', 'setVisible']);
+    expect(plugin.calls[1].args).toEqual({ visible: false });
   });
 
   it('visibleRect is null for a box off screen', () => {
@@ -214,5 +254,36 @@ describe('bank session end', () => {
     // The summary is still there when the dialog opens again.
     await press(screen.getByRole('button', { name: /Refresh/ }));
     expect(screen.getByTestId('summary')).toBeInTheDocument();
+  });
+
+  it('keeps the session of a run stopped by a security prompt while the dialog is closed, for the hand-over', async () => {
+    const { fireEvent, screen } = await import('@testing-library/react');
+    const { RefreshButton } = await import('@/components/refresh/refresh-button');
+    const { pump, testDeps } = await import('@/lib/refresh-ui/testing/test-deps');
+    jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    const { exampleLogin } = await import('@/lib/refresh/testing/scenario');
+    const logins = [exampleLogin('login-1'), exampleLogin('login-2', { label: 'Example - Second' })];
+    const deps = testDeps({ logins, scenario: { captcha: false, otp: false, landing: '/app/welcome', newTabAfterLogin: true, newTabDelayMs: 5000 } });
+    const endSession = jest.fn(async () => undefined);
+    deps.platform = { ...deps.platform!, endSession };
+    const press = (el: HTMLElement) =>
+      act(async () => {
+        fireEvent.click(el);
+        await new Promise((r) => setTimeout(r, 0));
+      });
+    render(<RefreshButton deps={deps} onAddByHand={() => undefined} />);
+    await press(screen.getByRole('button', { name: 'Refresh balances' }));
+    await press(screen.getByRole('button', { name: 'Start' }));
+    // Closed while the run is going (the bank's new tab is still loading).
+    expect(document.querySelector('[data-badge]')!.getAttribute('data-badge')).toBe('running');
+    await press(screen.getAllByRole('button', { name: 'Close' })[0]);
+    const icon = () => document.querySelector('[data-badge]')!.getAttribute('data-badge');
+    await pump(deps.clock, () => icon() !== 'running');
+    await press(document.querySelector('[data-badge]') as HTMLElement);
+    expect(document.body).toHaveTextContent('Example - Ravi showed a security prompt');
+    expect(endSession).not.toHaveBeenCalled();
+    // Closing the dialog that showed the hand-over ends it.
+    await press(screen.getAllByRole('button', { name: 'Close' })[0]);
+    expect(endSession).toHaveBeenCalledTimes(1);
   });
 });

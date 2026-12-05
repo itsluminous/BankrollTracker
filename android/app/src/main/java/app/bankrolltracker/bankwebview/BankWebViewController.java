@@ -123,6 +123,12 @@ public final class BankWebViewController {
     private boolean interactive = false;
     /** Custom bounds in CSS px of the app WebView, or null for the default. */
     private int[] bounds;
+    /**
+     * With custom bounds, where the bank page lies inside them (CSS px: offset 0 or less, then its
+     * full size), or null when the page fills them. The bounds are then only the visible part: the
+     * page keeps its size and layout and is cut by the container, instead of being laid out again.
+     */
+    private int[] page;
     private boolean closed;
     /** Bumped by cancelWaits(); a wait loop stops when its generation is old. */
     private int waitGen;
@@ -619,7 +625,13 @@ public final class BankWebViewController {
 
     /** Custom bounds in CSS px of the app WebView; null restores the default. */
     public void setBounds(int[] cssRect) {
+        setBounds(cssRect, null);
+    }
+
+    /** Custom bounds (the visible part) and where the whole page lies inside them; see {@link #page}. */
+    public void setBounds(int[] cssRect, int[] cssPage) {
         bounds = cssRect;
+        page = cssRect == null ? null : cssPage;
         ensureContainer();
         applyBounds();
     }
@@ -639,6 +651,7 @@ public final class BankWebViewController {
         visible = false;
         back.setEnabled(false);
         bounds = null;
+        page = null;
         interactive = false;
     }
 
@@ -709,6 +722,20 @@ public final class BankWebViewController {
         lp.leftMargin = left;
         lp.topMargin = top;
         container.setLayoutParams(lp);
+        for (int i = 0; i < container.getChildCount(); i++) container.getChildAt(i).setLayoutParams(windowParams());
+    }
+
+    /** A bank window fills the container, or keeps the page's full size at its offset when the container is cut. */
+    private FrameLayout.LayoutParams windowParams() {
+        if (page == null) {
+            return new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        }
+        float density = activity.getResources().getDisplayMetrics().density;
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+            Math.max(1, Math.round(page[2] * density)), Math.max(1, Math.round(page[3] * density)));
+        lp.leftMargin = Math.round(page[0] * density);
+        lp.topMargin = Math.round(page[1] * density);
+        return lp;
     }
 
     /** The focused window, with a request that never produced a document expired first. */
@@ -789,8 +816,7 @@ public final class BankWebViewController {
         ensureContainer();
         Win w = new Win(state, view);
         wins.add(w);
-        container.addView(view, new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        container.addView(view, windowParams());
         return w;
     }
 

@@ -54,7 +54,9 @@ export function RefreshButton({ deps, onAddByHand, showLabel = false }: RefreshB
   const [open, setOpen] = useState(false);
   // A run that finished while the dialog was closed ends its bank login session at once; the
   // summary still shows when the dialog opens. (With the dialog open, closing it ends the session.)
-  const finishedUnseen = !open && controller.state.phase === 'finished';
+  // Not after a security stop: the dialog hands that bank page over to finish by hand, so it stays
+  // until the dialog that shows it is closed.
+  const finishedUnseen = !open && controller.state.phase === 'finished' && !controller.state.view.securityStop;
   const platform = deps.platform;
   useEffect(() => {
     if (finishedUnseen) platform?.endSession?.().catch(() => undefined);

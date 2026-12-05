@@ -2,7 +2,7 @@ import type { Action, BankAdapter, FdDetailReader, FdRow, Goal, ParsedPage } fro
 import { abortError, isAbortError, systemClock, type Clock } from './clock';
 import type { NeedsUserKind, RefreshEvent, RefreshEventListener, RunSummary, StepView, AccountResult } from './events';
 import { isActionable } from './dom';
-import { PageChangedError, type ActGuard, type RefreshHost } from './host';
+import { NotOnScreenError, PageChangedError, type ActGuard, type RefreshHost } from './host';
 import { capAfterSecurityPrompt, effectiveLoginMode, COOL_OFF_MS } from './policy';
 import {
   attemptLimitOf,
@@ -924,9 +924,12 @@ export class RefreshEngine {
       try {
         ok = await this.fillOnSamePage(ctx, state, selector, value, label);
       } catch (e) {
-        // The vault could not give the password (locked, or the row unreadable): the host resolves it
-        // before typing anything, so no password reached the page and the count is taken back.
-        if (key === 'password' && e instanceof SecretUnavailableError) await this.uncountPasswordSubmit(ctx, wasCounted);
+        // The vault could not give the password (locked, or the row unreadable), or the bank page was
+        // never on screen to type it: the host refuses before typing anything, so no password reached
+        // the page and the count is taken back.
+        if (key === 'password' && (e instanceof SecretUnavailableError || e instanceof NotOnScreenError)) {
+          await this.uncountPasswordSubmit(ctx, wasCounted);
+        }
         throw e;
       }
       if (!ok) return; // the page changed under us; the next round looks at it again

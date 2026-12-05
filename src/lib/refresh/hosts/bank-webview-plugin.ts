@@ -64,12 +64,18 @@ export interface ViewInfo {
   orientation: 'portrait' | 'landscape';
 }
 
-/** A rectangle in CSS px of the app's own WebView. */
+/**
+ * A rectangle in CSS px of the app's own WebView. With `page`, the rectangle
+ * is only the visible part of the bank page, which keeps its full size at
+ * offset (offsetX, offsetY) inside it (0 or less: the part cut off above or
+ * left): the bank page is cut, not laid out again.
+ */
 export interface BankViewBounds {
   x: number;
   y: number;
   width: number;
   height: number;
+  page?: { offsetX: number; offsetY: number; width: number; height: number };
 }
 
 export interface BankWebViewPlugin {
@@ -105,6 +111,12 @@ export interface BankWebViewPlugin {
    */
   setInteractive(o: { interactive: boolean }): Promise<void>;
   viewInfo(): Promise<ViewInfo>;
+  /**
+   * Whether fill, click and a guarded navigate would act now: the bank page is
+   * shown and big enough on screen to watch. Carries no value; the host asks
+   * before it resolves a credential.
+   */
+  onScreen(): Promise<{ onScreen: boolean }>;
   /** Closes every bank window and ends the login session (its cookies and web storage are cleared). */
   close(): Promise<void>;
   /** Resolves with the code after the person taps Allow on the SMS consent sheet. */

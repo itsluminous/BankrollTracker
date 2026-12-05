@@ -31,8 +31,8 @@ const ignore = () => undefined;
  * show the native page by itself: only the Refresh dialog's bank page does,
  * once it has placed it on its box (show()). So the native page never appears
  * at its default place over the app's header, for example when the dialog was
- * closed before the bank page came up. While it is not shown, native refuses
- * fill and click (NOT_VISIBLE) and the host waits for it to be shown again.
+ * closed before the bank page came up. While it is not on screen, the host
+ * waits before fill, click and a guarded navigate (native refuses them).
  */
 export class PlacedBankHost implements BankRefreshHost {
   private ended = false;
@@ -79,11 +79,15 @@ export class PlacedBankHost implements BankRefreshHost {
   smsCode(signal?: AbortSignal): Promise<string | null> {
     return this.inner.smsCode(signal);
   }
-  /** Places the native page and shows it. Both calls are issued at once: the bridge keeps their order. */
+  /** Places the native page and shows it, only once native took the place: never at an old or default place. */
   show(bounds: BankViewBounds): void {
     if (this.ended) return;
-    this.inner.setBounds(bounds).catch(ignore);
-    this.inner.setVisible(true).catch(ignore);
+    this.inner
+      .setBounds(bounds)
+      .then(() => (this.ended ? undefined : this.inner.setVisible(true)))
+      .catch(() => {
+        if (!this.ended) this.inner.setVisible(false).catch(ignore);
+      });
   }
   hide(): void {
     if (this.ended) return;
@@ -96,23 +100,23 @@ export class PlacedBankHost implements BankRefreshHost {
 }
 
 const CLIPS = new Set(['hidden', 'clip', 'auto', 'scroll']);
-/** px a clipping edge may cut into the box (its own border) and still count as fully shown. */
-const EDGE_SLACK = 2;
 
 /**
- * Where to show the native page: `el`'s box in CSS px of the app WebView, but
- * only while all of it is on screen (inside every clipping ancestor, such as
- * the dialog's scroll area, and the viewport). null otherwise: the native
- * page is a separate view that cannot be cut, and shrinking it to the visible
- * part would lay the bank page out again at every scroll.
+ * Where to show the native page: the part of `el`'s box that is on screen
+ * (inside every clipping ancestor, such as the dialog's scroll area, and the
+ * viewport), in CSS px of the app WebView, with `page` saying where the whole
+ * box lies inside that part. Native cuts the bank page to the part instead of
+ * laying it out again, so scrolling the dialog moves the bank page like any
+ * content. null when no part is on screen. Native lets automation act only
+ * while enough of it is on screen to watch.
  */
 export function visibleRect(el: HTMLElement): BankViewBounds | null {
   const r = el.getBoundingClientRect();
   if (r.width < 1 || r.height < 1) return null;
-  let left = 0;
-  let top = 0;
-  let right = window.innerWidth;
-  let bottom = window.innerHeight;
+  let left = Math.max(0, r.left);
+  let top = Math.max(0, r.top);
+  let right = Math.min(window.innerWidth, r.right);
+  let bottom = Math.min(window.innerHeight, r.bottom);
   for (let p = el.parentElement; p; p = p.parentElement) {
     const cs = getComputedStyle(p);
     if (!CLIPS.has(cs.overflowX) && !CLIPS.has(cs.overflowY)) continue;
@@ -122,17 +126,26 @@ export function visibleRect(el: HTMLElement): BankViewBounds | null {
     right = Math.min(right, pr.right);
     bottom = Math.min(bottom, pr.bottom);
   }
-  const inside =
-    r.left >= left - EDGE_SLACK && r.top >= top - EDGE_SLACK && r.right <= right + EDGE_SLACK && r.bottom <= bottom + EDGE_SLACK;
-  if (!inside) return null;
-  return { x: Math.round(r.left), y: Math.round(r.top), width: Math.floor(r.width), height: Math.floor(r.height) };
+  const x = Math.round(left);
+  const y = Math.round(top);
+  const width = Math.floor(right) - x;
+  const height = Math.floor(bottom) - y;
+  if (width < 1 || height < 1) return null;
+  return {
+    x,
+    y,
+    width,
+    height,
+    page: { offsetX: Math.min(0, Math.round(r.left) - x), offsetY: Math.min(0, Math.round(r.top) - y), width: Math.floor(r.width), height: Math.floor(r.height) },
+  };
 }
 
 /**
  * The native bank page sits over the app's WebView, so this component only
- * marks where it goes: the native view is placed on this box and shown while
- * the box is mounted and fully on screen, hidden otherwise (scrolled out of
- * the dialog, the dialog closed), so it never covers the dialog's buttons.
+ * marks where it goes: the native view is placed on the part of this box
+ * that is on screen, cut to it, while the box is mounted, and hidden when no
+ * part is on screen (scrolled out of the dialog, the dialog closed), so it
+ * never covers the dialog's buttons.
  * `interactive` false makes it watch-only natively: touches never reach it.
  */
 function makeBankPage(getHost: () => PlacedBankHost | null): ComponentType<BankPageProps> {
@@ -156,7 +169,7 @@ function makeBankPage(getHost: () => PlacedBankHost | null): ComponentType<BankP
         const h = getHost();
         if (!live || !h) return;
         const r = visibleRect(el);
-        const key = r ? `${r.x},${r.y},${r.width},${r.height}` : 'hidden';
+        const key = r ? JSON.stringify(r) : 'hidden';
         if (key === last) return;
         last = key;
         if (r) h.show(r);

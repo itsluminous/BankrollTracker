@@ -1,5 +1,6 @@
 package app.bankrolltracker.bankwebview;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
@@ -270,6 +271,19 @@ public class BankWebViewCoreTest {
         assertEquals("desktop", LayoutInfo.of(tabletUa, 2560, 1600, 2f).layout);
         assertEquals("mobile", LayoutInfo.of(tabletUa, 1200, 1920, 2f).layout);
         assertEquals("desktop", LayoutInfo.of(tabletUa, 1280, 800, 0f).layout);
+    }
+
+    @Test
+    public void aPageCutToItsVisiblePartLiesAtZeroOrAboveLeft() throws Exception {
+        assertArrayEquals(new int[] {0, -70, 280, 256}, Args.page(0, -70.2, 280, 256));
+        for (double[] p : new double[][] {{1, 0, 10, 10}, {0, 0.6, 10, 10}, {0, 0, 0, 10}, {0, Double.NaN, 10, 10}, {0, -1e9, 10, 10}}) {
+            try {
+                Args.page(p[0], p[1], p[2], p[3]);
+                fail();
+            } catch (Args.BadArgument expected) {
+                // refused
+            }
+        }
     }
 
     @Test

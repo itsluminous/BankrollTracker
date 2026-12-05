@@ -29,6 +29,20 @@ export class PageChangedError extends Error {
   }
 }
 
+/**
+ * The host never sent the action: the bank page was not on screen for the
+ * person to watch until the host's wait ended, or the run was aborted during
+ * that wait (then its name is AbortError, so it counts as the abort). For a
+ * fill, no value reached the page and a SecretRef was not resolved; the
+ * engine takes back a password submit it counted.
+ */
+export class NotOnScreenError extends Error {
+  constructor(aborted = false) {
+    super(aborted ? 'Aborted' : 'The bank page was not on screen');
+    this.name = aborted ? 'AbortError' : 'NotOnScreenError';
+  }
+}
+
 export type WaitCondition =
   /** No navigation in flight in the focused window. */
   | { kind: 'idle' }

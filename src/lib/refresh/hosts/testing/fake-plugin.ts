@@ -40,6 +40,10 @@ export class FakeBankWebViewPlugin implements BankWebViewPlugin {
   visible = false;
   bounds: BankViewBounds | { reset: true } | null = null;
   interactive = false;
+  /** What onScreen() answers (native: shown and big enough to watch). */
+  onScreenNow = true;
+  /** How many times onScreen() was asked. Not in `calls`: it carries nothing. */
+  onScreenChecks = 0;
   /** What startSmsConsent does next. */
   sms: { code: string } | { error: string } | 'hang' = { error: 'SMS_UNAVAILABLE' };
   smsCancelled = 0;
@@ -192,6 +196,11 @@ export class FakeBankWebViewPlugin implements BankWebViewPlugin {
   async setInteractive(o: { interactive: boolean }): Promise<void> {
     this.rec('setInteractive', o);
     this.interactive = o.interactive;
+  }
+
+  async onScreen(): Promise<{ onScreen: boolean }> {
+    this.onScreenChecks += 1;
+    return { onScreen: this.onScreenNow };
   }
 
   async viewInfo(): Promise<ViewInfo> {

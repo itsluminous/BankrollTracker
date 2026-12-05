@@ -88,6 +88,12 @@ public class BankWebViewInstrumentedTest {
         return r;
     }
 
+    private boolean onMainGet(java.util.function.BooleanSupplier f) throws InterruptedException {
+        boolean[] out = new boolean[1];
+        onMain(() -> out[0] = f.getAsBoolean());
+        return out[0];
+    }
+
     private void onMain(Runnable r) throws InterruptedException {
         CountDownLatch l = new CountDownLatch(1);
         activity.runOnUiThread(() -> {
@@ -389,6 +395,27 @@ public class BankWebViewInstrumentedTest {
         onMain(() -> c.setBounds(null));
         SystemClock.sleep(300);
         assertNull(call(r -> c.fill("#user", "demo-user", g, r)).code);
+    }
+
+    @Test
+    public void cutsTheBankPageToItsVisiblePartWithoutLayingItOutAgain() throws Exception {
+        open("login.html");
+        Map<String, Object> snap = waitFor("login.html");
+        WindowState.Guard g = guardOf(snap, Collections.<String>emptyList());
+        // The top 100 CSS px of a 300 x 260 box are scrolled out: 160 px show.
+        onMain(() -> c.setBounds(new int[] {0, 0, 300, 160}, new int[] {0, -100, 300, 260}));
+        SystemClock.sleep(500);
+        Map<String, Object> info = call(r -> c.viewInfo(r)).data;
+        assertEquals("the bank page keeps its full height", 260.0, ((Number) info.get("height")).doubleValue(), 2.0);
+        assertTrue(onMainGet(() -> c.onScreen()));
+        assertNull(call(r -> c.fill("#user", "demo-user", g, r)).code);
+        // Only 60 px show: too little to watch, automation is refused before acting.
+        onMain(() -> c.setBounds(new int[] {0, 0, 300, 60}, new int[] {0, -200, 300, 260}));
+        SystemClock.sleep(500);
+        assertEquals(260.0, ((Number) call(r -> c.viewInfo(r)).data.get("height")).doubleValue(), 2.0);
+        assertFalse(onMainGet(() -> c.onScreen()));
+        assertEquals(Codes.NOT_VISIBLE, call(r -> c.fill("#user", SECRET, g, r)).code);
+        onMain(() -> c.setBounds(null));
     }
 
     @Test

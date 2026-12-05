@@ -8,6 +8,7 @@ import { exampleAdapter } from '../adapters/example';
 import { attemptState, clearLoginBlock, loginBlocks, loginStepHistory } from '../attempts';
 import { FakeClock } from '../clock';
 import { RefreshStoreError } from '../engine';
+import { NotOnScreenError } from '../host';
 import { adapterRig } from '../testing/adapter-rig';
 import { blockNetwork } from '../testing/network-guard';
 import { PNB, pnbHost, pnbLogin, SEL, type PnbScenario } from '../testing/pnb-scenario';
@@ -567,5 +568,28 @@ describe('attemptState and the stored record', () => {
     ]) {
       expect(() => validatePolicy({ ...base, loginAttempts: bad })).toThrow();
     }
+  });
+});
+
+describe('a bank page that is not on screen (Android refresh wiring)', () => {
+  it('a password fill the host never sent (NotOnScreenError) takes its submit back', async () => {
+    let refused = 0;
+    const r = pnbRig({ answers: [{ value: SENTINEL.captcha }, { value: SENTINEL.captcha }, { value: SENTINEL.otp }] });
+    const fill = r.host.fill.bind(r.host);
+    r.host.fill = async (selector, value, guard, signal) => {
+      if (selector === SEL.password && refused === 0) {
+        refused += 1;
+        throw new NotOnScreenError();
+      }
+      return fill(selector, value, guard, signal);
+    };
+    const first = await r.run();
+    expect(first.steps[0]).toMatchObject({ status: 'failed', errorCode: 'host_error' });
+    expect(passwordFills(r.host)).toBe(0);
+    expect((await r.store.getLoginPolicy(LOGIN))?.loginAttempts ?? { refusedSubmits: 0 }).toMatchObject({ refusedSubmits: 0 });
+    const retry = await r.run({ mode: 'retry_failed', parentRunId: first.runId });
+    expect(retry.steps[0]).toMatchObject({ status: 'done' });
+    // Both CAPTCHA tries are still there: the hidden attempt spent none.
+    expect(r.prompter.requests.at(-2)).toMatchObject({ kind: 'captcha', attempt: 1, maxAttempts: 2 });
   });
 });

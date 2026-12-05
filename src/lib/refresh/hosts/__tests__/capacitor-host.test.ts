@@ -3,7 +3,7 @@ import * as path from 'path';
 import { exampleAdapter } from '../../adapters/example';
 import { FakeClock } from '../../clock';
 import { RefreshEngine } from '../../engine';
-import { PageChangedError, type ActGuard } from '../../host';
+import { NotOnScreenError, PageChangedError, type ActGuard } from '../../host';
 import { MemoryResultSink } from '../../prompter';
 import { secretRef, type SecretResolver } from '../../secrets';
 import { MemoryRefreshStore } from '../../storage';
@@ -179,57 +179,73 @@ describe('CapacitorRefreshHost: a bank page not on screen pauses actions', () =>
     for (let i = 0; i < 5; i++) await Promise.resolve();
   };
 
-  it('repeats a fill refused NOT_VISIBLE once the page is shown, resolving the secret again each time', async () => {
+  const sleeping = async (clock: FakeClock) => {
+    for (let i = 0; i < 200 && clock.pendingTimers === 0; i++) await Promise.resolve();
+    expect(clock.pendingTimers).toBe(1);
+  };
+
+  it('waits for the page to be on screen before resolving a secret, then fills once', async () => {
     const { host, plugin, clock, resolved } = setup();
     await host.navigate(`${D}/login`, null);
     const g = await guardFor(host);
-    const sleeping = async () => {
-      for (let i = 0; i < 200 && clock.pendingTimers === 0; i++) await Promise.resolve();
-      expect(clock.pendingTimers).toBe(1);
-    };
+    plugin.onScreenNow = false;
+    let done = false;
+    const p = host.fill('#user', secretRef('login-1', 'username'), g).then(() => (done = true));
+    await sleeping(clock);
+    clock.advance(500);
+    await sleeping(clock);
+    expect(done).toBe(false);
+    // Nothing resolved and nothing crossed the bridge while the page was off screen.
+    expect(resolved).toEqual([]);
+    expect(plugin.calls.filter((c) => c.method === 'fill')).toHaveLength(0);
+    expect(plugin.onScreenChecks).toBe(2);
+    plugin.onScreenNow = true;
+    clock.advance(500);
+    await p;
+    expect(resolved).toEqual(['username']);
+    expect(plugin.calls.filter((c) => c.method === 'fill')).toHaveLength(1);
+  });
+
+  it('waits again when native refuses NOT_VISIBLE between the check and the fill', async () => {
+    const { host, plugin, clock, resolved } = setup();
+    await host.navigate(`${D}/login`, null);
+    const g = await guardFor(host);
     plugin.failNext.fill = 'NOT_VISIBLE';
     let done = false;
     const p = host.fill('#user', secretRef('login-1', 'username'), g).then(() => (done = true));
-    await sleeping();
+    await sleeping(clock);
     expect(done).toBe(false);
     expect(resolved).toEqual(['username']);
-    plugin.failNext.fill = 'NOT_VISIBLE';
-    clock.advance(500);
-    await sleeping();
-    expect(done).toBe(false);
-    expect(resolved).toEqual(['username', 'username']);
     clock.advance(500);
     await p;
-    expect(resolved).toEqual(['username', 'username', 'username']);
-    expect(plugin.calls.filter((c) => c.method === 'fill')).toHaveLength(3);
+    expect(resolved).toEqual(['username', 'username']);
+    expect(plugin.calls.filter((c) => c.method === 'fill')).toHaveLength(2);
   });
 
-  it('gives up with NOT_VISIBLE after visibleWaitMs, and an abort ends the wait at once', async () => {
+  it('gives up with NotOnScreenError after visibleWaitMs, sending nothing; an abort ends the wait as an AbortError', async () => {
     const clock = new FakeClock();
     const plugin = new FakeBankWebViewPlugin(exampleHost(clock));
     const host = new CapacitorRefreshHost({ plugin, adapters: [exampleAdapter], secrets: fixedSecrets({}), clock, visibleWaitMs: 1000, visiblePollMs: 400 });
     await host.navigate(`${D}/login`, null);
     const g = await guardFor(host);
-    const failClicks = () => {
-      plugin.failNext.click = 'NOT_VISIBLE';
-    };
-    failClicks();
+    plugin.onScreenNow = false;
     const p = host.click('#login-btn', g).catch((e) => e);
     for (let i = 0; i < 4; i++) {
       await flush();
-      failClicks();
       clock.advance(400);
     }
     const e = await p;
-    expect(e).toBeInstanceOf(BankWebViewError);
-    expect((e as BankWebViewError).code).toBe('NOT_VISIBLE');
+    expect(e).toBeInstanceOf(NotOnScreenError);
+    expect(plugin.calls.filter((c) => c.method === 'click')).toHaveLength(0);
 
     const ac = new AbortController();
-    failClicks();
     const q = host.click('#login-btn', g, ac.signal).catch((x) => x);
     await flush();
     ac.abort();
-    expect(await q).toMatchObject({ name: 'AbortError' });
+    const a = await q;
+    expect(a).toBeInstanceOf(NotOnScreenError);
+    expect(a).toMatchObject({ name: 'AbortError' });
+    expect(plugin.calls.filter((c) => c.method === 'click')).toHaveLength(0);
   });
 
   it('does not wait on other refusals', async () => {

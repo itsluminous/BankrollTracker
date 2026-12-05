@@ -44,6 +44,19 @@ public final class Args {
         return Math.min(ms, MAX_TIMEOUT_MS);
     }
 
+    /**
+     * Where the bank page lies relative to its clipped container, in CSS px:
+     * offsets 0 or less (the part cut off above or left), size at least 1.
+     */
+    public static int[] page(double offsetX, double offsetY, double w, double h) throws BadArgument {
+        double[] all = {offsetX, offsetY, w, h};
+        for (double d : all) {
+            if (Double.isNaN(d) || Double.isInfinite(d) || d < -100_000 || d > 100_000) throw new BadArgument();
+        }
+        if (offsetX > 0 || offsetY > 0 || w < 1 || h < 1) throw new BadArgument();
+        return new int[] {(int) Math.round(offsetX), (int) Math.round(offsetY), (int) Math.round(w), (int) Math.round(h)};
+    }
+
     /** A rectangle in CSS px of the app's WebView; width and height at least 1. */
     public static int[] rect(double x, double y, double w, double h) throws BadArgument {
         double[] all = {x, y, w, h};

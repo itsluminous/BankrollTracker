@@ -234,19 +234,33 @@ public class BankWebViewPlugin extends Plugin {
     @PluginMethod
     public void setBounds(PluginCall call) {
         final int[] rect;
+        final int[] page;
         if (Boolean.TRUE.equals(call.getBoolean("reset", false))) {
             rect = null;
+            page = null;
         } else {
             try {
                 rect = Args.rect(num(call, "x"), num(call, "y"), num(call, "width"), num(call, "height"));
+                JSObject p = call.getObject("page");
+                page = p == null ? null : Args.page(num(p, "offsetX"), num(p, "offsetY"), num(p, "width"), num(p, "height"));
             } catch (Args.BadArgument e) {
                 call.reject(Codes.BAD_ARGUMENT, Codes.BAD_ARGUMENT);
                 return;
             }
         }
         onMain(call, () -> {
-            controller.setBounds(rect);
+            controller.setBounds(rect, page);
             call.resolve();
+        });
+    }
+
+    /** Whether automation may act now: the bank page is shown and big enough to watch. Carries no value. */
+    @PluginMethod
+    public void onScreen(PluginCall call) {
+        onMain(call, () -> {
+            JSObject o = new JSObject();
+            o.put("onScreen", controller.onScreen());
+            call.resolve(o);
         });
     }
 
@@ -334,6 +348,12 @@ public class BankWebViewPlugin extends Plugin {
         Double d = call.getDouble(key);
         if (d == null) throw new Args.BadArgument();
         return d;
+    }
+
+    private static double num(JSObject o, String key) throws Args.BadArgument {
+        Object v = o.opt(key);
+        if (!(v instanceof Number)) throw new Args.BadArgument();
+        return ((Number) v).doubleValue();
     }
 
     private static List<String> strings(JSArray a) throws Args.BadArgument {

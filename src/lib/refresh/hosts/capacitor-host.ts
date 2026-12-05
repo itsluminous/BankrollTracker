@@ -17,13 +17,16 @@
  * - Not on screen: native refuses fill, click and a guarded navigate with
  *   NOT_VISIBLE, before acting, while the bank page is hidden or too small
  *   for the person to watch (the Refresh dialog closed, or the page scrolled
- *   out of it). The host waits for the page to be shown again and repeats
- *   the call, so automation pauses instead of failing the step; a credential
- *   is resolved again for each try and never held while waiting.
+ *   out of it). Before each of them the host asks native onScreen() (no
+ *   value crosses) and waits for the page to be shown again, so automation
+ *   pauses instead of failing the step, and a credential is resolved only
+ *   once the page is on screen. A refusal in the moment between the check
+ *   and the call waits again. If the wait ends (visibleWaitMs) or the run is
+ *   aborted during it, NotOnScreenError: nothing was sent.
  */
 import type { BankAdapter } from '../adapter';
 import { abortError, isAbortError, systemClock, type Clock } from '../clock';
-import { PageChangedError, type ActGuard, type RefreshHost, type WaitCondition } from '../host';
+import { NotOnScreenError, PageChangedError, type ActGuard, type RefreshHost, type WaitCondition } from '../host';
 import { isSecretRef, type SecretRef, type SecretResolver } from '../secrets';
 import type { CapturedImage, PageSnapshot, WindowInfo } from '../types';
 import type { BankViewBounds, BankWebViewPlugin, NativeGuard, ViewInfo } from './bank-webview-plugin';
@@ -165,20 +168,42 @@ export class CapacitorRefreshHost implements BankRefreshHost {
   }
 
   /**
-   * Runs an action that native refuses (NOT_VISIBLE, before acting) while the
-   * bank page is not on screen, trying again until it is shown or
-   * visibleWaitMs passes. Every other outcome returns or throws at once.
+   * Runs an action once the bank page is on screen (native onScreen()),
+   * waiting up to visibleWaitMs. An action native still refuses NOT_VISIBLE
+   * (hidden in between; refused before acting) waits again. Every other
+   * outcome returns or throws at once. NotOnScreenError when the wait ends or
+   * is aborted: the action was never sent.
    */
   private async whenOnScreen(act: () => Promise<void>, signal?: AbortSignal): Promise<void> {
     const end = this.clock.now() + this.visibleWaitMs;
+    const pause = async () => {
+      if (this.clock.now() >= end) throw new NotOnScreenError();
+      try {
+        await this.clock.sleep(Math.min(this.visiblePollMs, Math.max(0, end - this.clock.now())), signal);
+      } catch (e) {
+        if (signal?.aborted) throw new NotOnScreenError(true);
+        throw e;
+      }
+    };
     for (;;) {
+      let on: boolean;
+      try {
+        on = (await this.call(() => this.plugin.onScreen(), signal)).onScreen === true;
+      } catch (e) {
+        if (signal?.aborted) throw new NotOnScreenError(true);
+        throw e;
+      }
+      if (!on) {
+        await pause();
+        continue;
+      }
       try {
         await act();
         return;
       } catch (e) {
-        if (!(e instanceof BankWebViewError && e.code === 'NOT_VISIBLE') || this.clock.now() >= end) throw e;
+        if (!(e instanceof BankWebViewError && e.code === 'NOT_VISIBLE')) throw e;
       }
-      await this.clock.sleep(Math.min(this.visiblePollMs, Math.max(0, end - this.clock.now())), signal);
+      await pause();
     }
   }
 
