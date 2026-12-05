@@ -461,3 +461,35 @@ describe('PNB review round 3 (code-review.md)', () => {
     expect(pnbAdapter.next(BALANCE, p, pnbAdapter.classify(p))).toEqual({ type: 'blocked', reason: 'unknown_page' });
   });
 });
+
+describe('PNB review round 4 (code-review.md)', () => {
+  const page = (file: string, edit: (html: string) => string) => {
+    const f = fx(file);
+    return parsePage(f.url, edit(f.html));
+  };
+  const matchesBlocker = (doc: Document) => pnbAdapter.blockers.some((b) => doc.querySelector(b) !== null);
+  const withMenuLink = (h: string) => h.replace('<li id="Fund_Transfer">', '<li><a id="CHANGE_PASSWORD">Change Password</a></li><li id="Fund_Transfer">');
+
+  it('Y1: a dialog template hidden by aria-hidden, inert or visibility neither blocks actions nor reads as a prompt', () => {
+    for (const attr of ['aria-hidden="true"', 'inert', 'style="visibility: hidden"']) {
+      const p = page('desktop/home.html', (h) => h.replace('</body>', `<div class="modal fade" role="dialog" ${attr}><p>Please reset your password.</p><button id="RESET_NOW">Reset</button></div></body>`));
+      expect(matchesBlocker(p.doc)).toBe(false);
+      expect(pnbAdapter.classify(p).view).toBe('home');
+    }
+  });
+
+  it('Y2: a page-wide form around the menu does not make the Change Password link a prompt or a blocker', () => {
+    const p = page('desktop/home.html', (h) => withMenuLink(h).replace('<body>', '<body><form id="AppForm" name="AccountSummaryFG">').replace('</body>', '</form></body>'));
+    expect(pnbAdapter.classify(p).view).toBe('home');
+    expect(matchesBlocker(p.doc)).toBe(false);
+  });
+
+  it('Y3: an aria-modal or native dialog security prompt is a blocker and a prompt', () => {
+    for (const open of ['<div aria-modal="true">', '<dialog open>']) {
+      const close = open.startsWith('<dialog') ? '</dialog>' : '</div>';
+      const p = page('desktop/home.html', (h) => h.replace('</body>', `${open}<p>Please reset your password.</p><button id="RESET_NOW">Reset</button>${close}</body>`));
+      expect(matchesBlocker(p.doc)).toBe(true);
+      expect(pnbAdapter.classify(p).view).toBe('security_prompt');
+    }
+  });
+});

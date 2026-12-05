@@ -63,7 +63,7 @@ const SEL = {
   mobileMenu: '[id="mobileMenuToggle"]', // guess
   accountSummaryItem: '[id="Account-Details_Account-Summary"]', // from PNB.py
   // Role and aria only: a class such as .modal also matches templates that CSS keeps hidden.
-  dialog: '[role="dialog"], [role="alertdialog"], [aria-modal="true"]',
+  dialog: '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]',
   popupOk: '[id="POPUP_OK"]', // guess: PNB.py clicks the button named "OK"
   // Account Summary (from PNB.py). PNB.py's selector was "#SummaryList tr.listwhiterow, tr.listgreyrow",
   // whose second part is not scoped, so rows are taken wherever they are, as long as they carry PNB's
@@ -87,20 +87,25 @@ const SEL = {
 } as const;
 
 /**
- * Sent with every action; the host refuses to act while one matches. The host checks presence
- * only, so these match the prompt in the context isSecurityPrompt requires (a form or a dialog
- * not hidden in markup), and a "Change Password" menu link or a hidden template does not stop
- * every click. A template hidden by CSS alone still matches (live-check item).
+ * Sent with every action; the host refuses to act while one matches, and it checks presence
+ * only. So they match the prompt only where isSecurityPrompt does: the password-change form, or
+ * the reset/change controls inside a dialog that its own markup does not hide. A "Change
+ * Password" menu link, a page-wide form around the menu, or a hidden template does not stop
+ * every click. A dialog hidden only by an ancestor or by CSS still matches (live-check item).
  */
-const SHOWING_DIALOG = ['dialog', 'alertdialog']
-  .map((r) => `[role="${r}"]:not([hidden]):not([style*="display: none"]):not([style*="display:none"])`)
-  .join(', ');
+const NOT_HIDDEN = [
+  ':not([hidden])',
+  ':not([inert])',
+  ':not([aria-hidden="true"])',
+  ':not([style*="display: none"])',
+  ':not([style*="display:none"])',
+  ':not([style*="visibility: hidden"])',
+  ':not([style*="visibility:hidden"])',
+].join('');
+const SHOWING_DIALOGS = ['[role="dialog"]', '[role="alertdialog"]', '[aria-modal="true"]', 'dialog[open]'].map((d) => `${d}${NOT_HIDDEN}`);
 const BLOCKERS: readonly string[] = [
-  'form#changePassword:not([hidden])',
-  ...['RESET_NOW', 'CHANGE_PASSWORD'].flatMap((id) => [
-    `form [id="${id}"]`,
-    ...SHOWING_DIALOG.split(', ').map((d) => `${d} [id="${id}"]`),
-  ]),
+  `form#changePassword${NOT_HIDDEN}`,
+  ...['RESET_NOW', 'CHANGE_PASSWORD'].flatMap((id) => SHOWING_DIALOGS.map((d) => `${d} [id="${id}"]`)),
 ];
 
 /** The popup PNB.py dismissed with OK. Only a popup whose text matches this is ever dismissed. */
@@ -198,7 +203,10 @@ function layoutOf(doc: Document): Layout {
 /** A visible forced password change or reset. A hidden template or a menu link does not count. */
 function isSecurityPrompt(doc: Document): boolean {
   if (shown(doc, SEL.securityForm)) return true;
-  const showing = (el: Element) => isActionable(el) && !!el.closest(`form, ${SEL.dialog}`);
+  // A reset/change control counts only inside a dialog, or a form that asks for a password (a page-wide
+  // form around the menu, as Finacle pages may have, does not make the menu's link a prompt).
+  const inPasswordForm = (el: Element) => !!el.closest('form')?.querySelector('input[type="password"]');
+  const showing = (el: Element) => isActionable(el) && (!!el.closest(SEL.dialog) || inPasswordForm(el));
   if (Array.from(doc.querySelectorAll(SEL.securityButton)).some(showing)) return true;
   return visibleDialogs(doc).some((d) => SECURITY_TEXT.test(text(d)));
 }
