@@ -204,6 +204,8 @@ describe('LocalPolicyStore', () => {
     // The stricter of the remembered cap and the closed default: still capped, prompt time kept.
     expect(await store.getLoginPolicy(LOGIN)).toMatchObject({ modeCap: 'user_types', lastSecurityPromptAt: 1000 });
     expect((await store.getLoginPolicy(LOGIN))!.raiseBlockedUntil).toBeGreaterThan(clock.now());
+    // The password-submit record stays fail-closed (pnb-block-retry): tries used up.
+    expect((await store.getLoginPolicy(LOGIN))!.loginAttempts).toMatchObject({ refusedSubmits: 1000 });
   });
 
   it('records the engine cap after a security prompt', async () => {

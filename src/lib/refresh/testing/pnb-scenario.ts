@@ -50,6 +50,8 @@ export interface PnbScenario {
   newTabUrl?: string;
   /** Every menu also has a "Change Password" link (as Finacle menus often do). */
   changePasswordLink?: boolean;
+  /** The password page's Log In always lands on PNB's "login is locked" page. */
+  lockOnSubmit?: boolean;
   /** What the vault returns. */
   username?: string;
   password?: string;
@@ -70,6 +72,7 @@ export function pnbHost(clock: FakeClock, sc: PnbScenario = {}, loginIds: string
     password: url(AUTH, `${p}-password`),
     wrongCaptcha: url(AUTH, `${p}-password-captcha`),
     badCredentials: url(AUTH, `${p}-password-bad`),
+    locked: url(AUTH, `${p}-locked`),
     otp: url(AUTH, `${p}-otp`),
     otpWrong: url(AUTH, `${p}-otp-wrong`),
     home: url(APP, `${p}-home`),
@@ -95,6 +98,7 @@ export function pnbHost(clock: FakeClock, sc: PnbScenario = {}, loginIds: string
   for (const u of [U.password, U.wrongCaptcha, U.badCredentials]) {
     on(u, SEL.loginSubmit, {
       decide: (f) => {
+        if (sc.lockOnSubmit) return { goto: U.locked };
         if (f.get(SEL.password) !== SENTINEL.password) return { goto: U.badCredentials };
         if (f.get(SEL.captcha) !== SENTINEL.captcha) return { goto: U.wrongCaptcha };
         return { goto: afterPassword };

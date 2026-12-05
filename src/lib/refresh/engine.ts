@@ -4,10 +4,21 @@ import type { NeedsUserKind, RefreshEvent, RefreshEventListener, RunSummary, Ste
 import { isActionable } from './dom';
 import { PageChangedError, type ActGuard, type RefreshHost } from './host';
 import { capAfterSecurityPrompt, effectiveLoginMode, COOL_OFF_MS } from './policy';
+import {
+  attemptLimitOf,
+  attemptState,
+  basePolicy,
+  copyLedger,
+  isRefusal,
+  loginStepHistory,
+  type AttemptState,
+  type BlockCause,
+  type LoginBlock,
+} from './attempts';
 import { materialize, planFull, planRetry } from './plan';
 import type { PromptRequest, ResultSink, UserPrompter } from './prompter';
 import { secretRef, type SecretRef } from './secrets';
-import type { RefreshRun, RefreshStep, RefreshStore } from './storage';
+import { MAX_LEDGER_STEPS, MAX_REFUSED_SUBMITS, type RefreshRun, type RefreshStep, type RefreshStore } from './storage';
 import type {
   AccountTarget,
   Classification,
@@ -128,6 +139,18 @@ interface StepCtx {
   loginDeadline: number | null;
   otp: CodeState;
   captcha: CodeState;
+  /** Set once the bank accepted the password in this step (attempts.ts). */
+  accepted: boolean;
+  /** Set once this step counted a password submit (filled by the app or submitted by the user on the page). */
+  passwordCounted: boolean;
+}
+
+/** A login's password-submit count during a run, for a bank with an attempt-lock limit. */
+interface LoginAttemptRun extends AttemptState {
+  bankLabel: string;
+  bankName: string;
+  /** Why the login will not be tried again after this run, or null. */
+  cause: BlockCause | null;
 }
 
 interface RunState {
@@ -140,6 +163,10 @@ interface RunState {
   accounts: Map<string, AccountProgress>;
   /** Set when a bank showed its security prompt: nothing else runs, the page stays as it is. */
   halted: boolean;
+  /** Login steps of earlier runs of the day and of the parent chain, newest run first. */
+  history: RefreshStep[];
+  /** Password-submit counts of the logins in this run whose bank declares an attempt-lock limit. */
+  attempts: Map<string, LoginAttemptRun>;
 }
 
 /** What identifies the page the engine last looked at. */
@@ -210,6 +237,9 @@ export class RefreshEngine {
       planned = planFull(input.logins);
     }
 
+    // Read before this run is stored, so the history holds only earlier runs.
+    const history = await this.persist(() => loginStepHistory(this.store, input.recordDate, parentRunId));
+
     const runId = this.newId();
     const run: RefreshRun = {
       id: runId,
@@ -221,6 +251,40 @@ export class RefreshEngine {
       finishedAt: null,
     };
     const steps = materialize(runId, planned, this.newId);
+
+    // Each login of this run whose bank locks after a few refused tries: its count and block,
+    // so the summary names every blocked login, also those a stop or a security halt never reached.
+    const attempts = new Map<string, LoginAttemptRun>();
+    const inRun = new Set(planned.map((p) => p.bankLoginId));
+    for (const login of input.logins) {
+      const adapter = this.adapters.get(login.bank);
+      if (!inRun.has(login.id) || !adapter || attemptLimitOf(adapter) === null) continue;
+      const policy = await this.persist(() => this.store.getLoginPolicy(login.id));
+      const st = attemptState(adapter, login.id, policy, history, this.opts.maxCaptchaAttempts);
+      if (!st) continue;
+      const a: LoginAttemptRun = { ...st, bankLabel: login.label, bankName: adapter.displayName, cause: st.blocked };
+      // Steps found in the history that this device did not run (another phone) join this device's
+      // record, so a block or count seen once is kept on later days too.
+      a.ledger.refusedSubmits = Math.min(MAX_REFUSED_SUBMITS, a.blocked ? Math.max(a.refused, a.limit - 1) : a.refused);
+      a.refused = a.ledger.refusedSubmits;
+      a.ledger.stepIds = [...a.ledger.stepIds, ...a.unknownStepIds].slice(-MAX_LEDGER_STEPS);
+      a.unknownStepIds = [];
+      if (a.blocked && a.blocked !== 'attempts_used') a.ledger.refusedWith ??= a.blocked;
+      attempts.set(login.id, a);
+    }
+    // A blocked login's steps are stored already skipped, so the block is on record for other
+    // devices even if this run is stopped, halted or cut off before it reaches that login.
+    const blockedAt = this.clock.now();
+    for (const s of steps) {
+      const a = attempts.get(s.bankLoginId);
+      if (!a?.blocked) continue;
+      // This device's own marker: known to its record, so it never reads as another device's block.
+      if (s.kind === 'login') a.ledger.stepIds = [...a.ledger.stepIds, s.id].slice(-MAX_LEDGER_STEPS);
+      s.status = 'skipped';
+      s.errorCode = s.kind === 'login' ? 'login_blocked' : 'login_failed';
+      s.finishedAt = blockedAt;
+    }
+
     await this.persist(() => this.store.createRun(run, steps));
 
     const rs: RunState = {
@@ -232,6 +296,8 @@ export class RefreshEngine {
       knownWindows: new Set(),
       accounts: new Map(),
       halted: false,
+      history,
+      attempts,
     };
     emit({
       type: 'run_started',
@@ -245,6 +311,15 @@ export class RefreshEngine {
 
     let storeError: unknown = null;
     try {
+      // A store may keep only the status of a new step (the Supabase one does), so the skip
+      // reason is written again as an update; then this device's record of each blocked login.
+      for (const s of steps) {
+        if (s.status !== 'skipped') continue;
+        await this.persist(() => this.store.updateStep(s.id, { status: s.status, errorCode: s.errorCode, finishedAt: s.finishedAt }));
+      }
+      for (const [bankLoginId, a] of attempts) {
+        if (a.blocked) await this.writeAttemptsTo(bankLoginId, a);
+      }
       try {
         for (const w of await this.host.windows(signal)) rs.knownWindows.add(w.id);
         // The user watches everything automation does: the bank page is shown now and never hidden.
@@ -321,6 +396,21 @@ export class RefreshEngine {
     }
 
     const policy = await this.persist(() => this.store.getLoginPolicy(login.id));
+    const attempts = rs.attempts.get(login.id) ?? null;
+    if (attempts && !attempts.blocked) await this.refreshAttempts(rs, login, adapter, attempts);
+    if (attempts?.blocked) {
+      // Stored skipped at run start; kept here as a second guard. The bank refused this login before,
+      // or the tries the app allows itself are used: the password is not submitted again, whatever
+      // the run mode, until the user clears the login.
+      await this.finishStep(rs, loginStep, 'skipped', 'login_blocked');
+      for (const s of rest) await this.finishStep(rs, s, 'skipped', 'login_failed');
+      return;
+    }
+    if (attempts) {
+      // This step joins the record before it runs.
+      attempts.ledger.stepIds = [...attempts.ledger.stepIds, loginStep.id].slice(-MAX_LEDGER_STEPS);
+      await this.writeAttempts(rs, login.id);
+    }
     const mode = effectiveLoginMode(login.loginMode, adapter.maxLoginMode, policy);
     const loginCtx = this.newCtx(rs, loginStep, login, adapter, mode);
     rs.emit({
@@ -334,6 +424,15 @@ export class RefreshEngine {
     });
 
     const loginCode = await this.runStep(loginCtx, () => this.doLogin(loginCtx));
+    if (attempts && loginCode !== null) {
+      if (isRefusal(loginCode)) {
+        attempts.ledger.refusedWith = loginCode;
+        attempts.cause = loginCode;
+        await this.writeAttempts(rs, login.id);
+      } else if (loginCode === 'login_blocked') {
+        attempts.cause = 'attempts_used';
+      }
+    }
     if (loginCode !== null) {
       const skipCode: ErrorCode = loginCode === 'cancelled' ? 'cancelled' : loginCode === 'security_prompt' ? 'security_prompt' : 'login_failed';
       for (const s of rest) await this.finishStep(rs, s, 'skipped', skipCode);
@@ -377,7 +476,78 @@ export class RefreshEngine {
       loginDeadline: null,
       otp: { deadline: null, attempts: 0, lastValue: null },
       captcha: { deadline: null, attempts: 0, lastValue: null },
+      accepted: false,
+      passwordCounted: false,
     };
+  }
+
+  // ---- password submits on banks that lock after a few refused tries (attempts.ts) ----
+
+  private attemptsOf(ctx: StepCtx): LoginAttemptRun | null {
+    return ctx.step.kind === 'login' ? (ctx.run.attempts.get(ctx.login.id) ?? null) : null;
+  }
+
+  /** Password submits this step may still make. Infinity for a bank with no limit. */
+  private submitsLeft(ctx: StepCtx): number {
+    const a = this.attemptsOf(ctx);
+    return a ? Math.max(0, a.limit - 1 - a.ledger.refusedSubmits) : Infinity;
+  }
+
+  /** Records a password submit before it can happen, so a failed write submits nothing. */
+  private async countPasswordSubmit(ctx: StepCtx): Promise<void> {
+    const a = this.attemptsOf(ctx);
+    if (!a) return;
+    a.ledger.refusedSubmits += 1;
+    a.refused = a.ledger.refusedSubmits;
+    ctx.passwordCounted = true;
+    await this.writeAttempts(ctx.run, ctx.login.id);
+  }
+
+  /** The bank took the password this step filled (the next page was the OTP page, or logged in): the count starts again. */
+  private async markAccepted(ctx: StepCtx): Promise<void> {
+    const a = this.attemptsOf(ctx);
+    // Only a step that put a password in front of the bank proves acceptance (a session reused from
+    // an earlier login reaches the logged-in page with no submit at all).
+    if (!a || ctx.accepted || !(ctx.passwordCounted || ctx.credentialsFilled.has('password'))) return;
+    ctx.accepted = true;
+    a.ledger = { refusedSubmits: 0, stepIds: [], settledStepId: ctx.step.id, refusedWith: null };
+    a.refused = 0;
+    a.cause = null;
+    await this.writeAttempts(ctx.run, ctx.login.id);
+  }
+
+  /**
+   * Reads the history again right before the login: another device may have run (and been refused
+   * by) this bank since this run started. Only ever makes the state stricter.
+   */
+  private async refreshAttempts(rs: RunState, login: LoginTarget, adapter: BankAdapter, a: LoginAttemptRun): Promise<void> {
+    const history = await this.persist(() => loginStepHistory(this.store, rs.run.recordDate, rs.run.parentRunId));
+    const policy = await this.persist(() => this.store.getLoginPolicy(login.id));
+    const own = new Set(rs.steps.map((s) => s.id));
+    const fresh = attemptState(adapter, login.id, policy, history.filter((s) => !own.has(s.id)), this.opts.maxCaptchaAttempts);
+    if (!fresh || (!fresh.blocked && fresh.refused <= a.refused)) return;
+    a.ledger.stepIds = [...new Set([...a.ledger.stepIds, ...fresh.unknownStepIds])].slice(-MAX_LEDGER_STEPS);
+    a.refused = Math.min(MAX_REFUSED_SUBMITS, Math.max(a.refused, fresh.refused, fresh.blocked ? a.limit - 1 : 0));
+    a.ledger.refusedSubmits = a.refused;
+    if (fresh.blocked) {
+      a.blocked = fresh.blocked;
+      a.cause = fresh.blocked;
+      if (fresh.blocked !== 'attempts_used') a.ledger.refusedWith ??= fresh.blocked;
+    }
+    await this.writeAttemptsTo(login.id, a);
+  }
+
+  private async writeAttempts(rs: RunState, bankLoginId: string): Promise<void> {
+    const a = rs.attempts.get(bankLoginId);
+    if (a) await this.writeAttemptsTo(bankLoginId, a);
+  }
+
+  private async writeAttemptsTo(bankLoginId: string, a: LoginAttemptRun): Promise<void> {
+    const loginAttempts = copyLedger(a.ledger);
+    await this.persist(async () => {
+      const cur = await this.store.getLoginPolicy(bankLoginId);
+      await this.store.setLoginPolicy({ ...(cur ?? basePolicy(bankLoginId)), loginAttempts });
+    });
   }
 
   /** Runs one step and records its outcome. Returns null on success, else the error code. */
@@ -427,7 +597,12 @@ export class RefreshEngine {
       to: 'user_types',
       raiseBlockedUntil: policy.raiseBlockedUntil as number,
     });
-    await this.persist(() => this.store.setLoginPolicy(policy), this.opts.storeAttempts + 2);
+    const ledger = ctx.run.attempts.get(ctx.login.id)?.ledger;
+    await this.persist(async () => {
+      // Keep the login's password-submit record: the cap replaces only the mode fields.
+      const loginAttempts = ledger ? copyLedger(ledger) : (await this.store.getLoginPolicy(ctx.login.id))?.loginAttempts;
+      await this.store.setLoginPolicy(loginAttempts ? { ...policy, loginAttempts } : policy);
+    }, this.opts.storeAttempts + 2);
   }
 
   // ---- login ----------------------------------------------------------------
@@ -513,6 +688,7 @@ export class RefreshEngine {
           await this.perform(ctx, next, r.state);
           continue;
         case 'ready':
+          if (goal.kind === 'login') await this.markAccepted(ctx);
           return r;
         case 'blocked': {
           if (next.reason === 'security_prompt') fail('security_prompt');
@@ -529,6 +705,7 @@ export class RefreshEngine {
             if (goal.kind !== 'login') fail('session_lost');
             await this.handleLoginPage(ctx, r);
           } else {
+            if (next.kind === 'otp' && goal.kind === 'login') await this.markAccepted(ctx);
             await this.handleCode(ctx, next.kind, r);
           }
           continue;
@@ -564,22 +741,38 @@ export class RefreshEngine {
       fail('login_rejected');
     }
 
+    // A bank that locks after a few refused tries: never submit the password once the tries the
+    // app allows itself (limit - 1, counted across runs) are used. A CAPTCHA refused on the last
+    // allowed try is the bank's refusal; otherwise the app stopped on its own.
+    const withPassword = present.includes('password');
+    const left = withPassword ? this.submitsLeft(ctx) : Infinity;
+    if (left <= 0) fail(wrongCaptcha ? 'captcha_wrong' : 'login_blocked');
+
     let captchaValue: string | null = null;
     let state = r.state;
     if (form.captcha && ctx.mode === 'auto') {
-      const got = await this.askCode(ctx, 'captcha', r, form.captcha.image, wrongCaptcha);
-      if (got === null) return; // The user submitted on the page
+      // Each CAPTCHA try in the login form submits the password again, so it is bounded by the submits left too.
+      const cap = Number.isFinite(left) ? Math.min(this.captchaCap(ctx), ctx.captcha.attempts + left) : undefined;
+      const got = await this.askCode(ctx, 'captcha', r, form.captcha.image, wrongCaptcha, cap);
+      if (got === null) {
+        // The user submitted the login page themselves: count it as a password submit.
+        if (withPassword) await this.countPasswordSubmit(ctx);
+        return;
+      }
       captchaValue = got.value;
       state = got.state;
     }
 
-    const fields: Array<[string, string | SecretRef, string]> = present.map((k) => [
+    const fields: Array<[string, string | SecretRef, string, 'username' | 'password' | 'captcha']> = present.map((k) => [
       form[k] as string,
       secretRef(ctx.login.id, k),
       k === 'username' ? 'Fill username' : 'Fill password',
+      k,
     ]);
-    if (form.captcha && captchaValue !== null) fields.push([form.captcha.input, captchaValue, 'Fill CAPTCHA']);
-    for (const [selector, value, label] of fields) {
+    if (form.captcha && captchaValue !== null) fields.push([form.captcha.input, captchaValue, 'Fill CAPTCHA', 'captcha']);
+    for (const [selector, value, label, key] of fields) {
+      // Counted before the password is typed: once it is in the page any tap or Enter submits it.
+      if (key === 'password') await this.countPasswordSubmit(ctx);
       const ok = await this.fillOnSamePage(ctx, state, selector, value, label);
       if (!ok) return; // the page changed under us; the next round looks at it again
     }
@@ -641,9 +834,11 @@ export class RefreshEngine {
     r: Read,
     imageSelector: string | undefined,
     wrongNotice: boolean,
+    /** A lower CAPTCHA cap for this ask (a login form whose every try submits the password). */
+    captchaMax?: number,
   ): Promise<{ value: string; state: PageState } | null> {
     const state = kind === 'otp' ? ctx.otp : ctx.captcha;
-    const max = kind === 'otp' ? 1 : this.captchaCap(ctx);
+    const max = kind === 'otp' ? 1 : Math.min(this.captchaCap(ctx), captchaMax ?? Infinity);
     if (kind === 'otp' && (wrongNotice || state.attempts > 0)) fail('otp_wrong');
     if (kind === 'captcha' && state.attempts >= max) fail('captcha_wrong');
     const deadline = (state.deadline ??= this.clock.now() + this.opts.userWaitMs);
@@ -1240,7 +1435,18 @@ export class RefreshEngine {
         skipped: steps.filter((s) => s.status === 'skipped').length,
       },
       retryableStepIds: steps.filter((s) => s.status !== 'done').map((s) => s.id),
+      blockedLogins: this.blockedLogins(rs),
     };
+  }
+
+  /** Logins this run leaves blocked: the next run, retry or full, will not submit their password. */
+  private blockedLogins(rs: RunState): LoginBlock[] {
+    const out: LoginBlock[] = [];
+    for (const [bankLoginId, a] of rs.attempts) {
+      const cause = a.cause ?? (a.ledger.refusedSubmits >= a.limit - 1 ? 'attempts_used' : null);
+      if (cause) out.push({ bankLoginId, bankLabel: a.bankLabel, bankName: a.bankName, cause, limit: a.limit });
+    }
+    return out;
   }
 }
 

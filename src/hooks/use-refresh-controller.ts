@@ -2,9 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  clearLoginBlock,
+  DEFAULT_ENGINE_OPTIONS,
   getRetryOffer,
+  loginBlocks,
   RefreshEngine,
   STALE_RUN_MS,
+  type LoginBlock,
   type LoginTarget,
   type RefreshRun,
   type RefreshStep,
@@ -36,10 +40,19 @@ export type ControllerState =
 
 export type RefreshBadge = 'idle' | 'running' | 'needs_you' | 'partial';
 
+/** A login the next run will not log in to by itself; `cleared` once the user said they checked it. */
+export interface BlockView extends LoginBlock {
+  cleared: boolean;
+}
+
 export interface RefreshController {
   state: ControllerState;
   logins: LoginTarget[];
   badge: RefreshBadge;
+  /** Logins the next run skips (shown with the retry choice and the summary). */
+  blocks: BlockView[];
+  /** "I checked, try this login again": clears one login's block. Resolves false when it could not be saved. */
+  clearBlock(bankLoginId: string): Promise<boolean>;
   /** Loads logins and the retry offer (or, on the web, the last run). */
   open(): Promise<void>;
   start(choice: RefreshChoice): Promise<void>;
@@ -75,10 +88,14 @@ function toStoredStep(st: StepView, runId: string): RefreshStep {
   };
 }
 
+/** The engine's CAPTCHA cap for this app, used to count a step another device ran. */
+const captchaMaxOf = (d: RefreshDeps) => d.engineOptions?.maxCaptchaAttempts ?? DEFAULT_ENGINE_OPTIONS.maxCaptchaAttempts;
+
 export function useRefreshController(deps: RefreshDeps): RefreshController {
   const [state, setState] = useState<ControllerState>({ phase: 'idle' });
   const [logins, setLogins] = useState<LoginTarget[]>([]);
   const [knownPartial, setKnownPartial] = useState(false);
+  const [blocks, setBlocks] = useState<BlockView[]>([]);
   const prompter = useMemo(() => new UiPrompter(), []);
   const runningRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
@@ -122,6 +139,7 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
     const seq = ++loadSeqRef.current;
     const live = () => seq === loadSeqRef.current && mountedRef.current;
     safeSet({ phase: 'loading' });
+    if (mountedRef.current) setBlocks([]);
     const today = recordDateOf(d.clock);
     try {
       const list = await d.loadLogins();
@@ -142,8 +160,10 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
         return;
       }
       const offer = await getRetryOffer(d.store, today, d.clock.now());
+      const blocked = await loginBlocks(d.store, d.platform.adapters, list, today, captchaMaxOf(d));
       if (!live()) return;
       setKnownPartial(offer !== null);
+      setBlocks(blocked.map((b) => ({ ...b, cleared: false })));
       safeSet({
         phase: 'ready',
         locked: false,
@@ -215,12 +235,18 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
             },
           });
           const done: RunView = view!;
-          if (mountedRef.current) setKnownPartial(done.summary?.status === 'partial' || done.summary?.status === 'cancelled');
+          if (mountedRef.current) {
+            setKnownPartial(done.summary?.status === 'partial' || done.summary?.status === 'cancelled');
+            setBlocks((done.summary?.blockedLogins ?? []).map((b) => ({ ...b, cleared: false })));
+          }
           safeSet({ phase: 'finished', view: done, storeFailed: false });
         } catch {
           const v: RunView | null = view;
           if (v && (v as RunView).summary) {
-            if (mountedRef.current) setKnownPartial(true);
+            if (mountedRef.current) {
+              setKnownPartial(true);
+              setBlocks(((v as RunView).summary?.blockedLogins ?? []).map((b) => ({ ...b, cleared: false })));
+            }
             safeSet({ phase: 'finished', view: v, storeFailed: true });
           } else {
             safeSet({ phase: 'start_failed' });
@@ -262,8 +288,24 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
   const reset = useCallback(() => {
     if (runningRef.current) return;
     loadSeqRef.current++;
+    if (mountedRef.current) setBlocks([]);
     safeSet({ phase: 'idle' });
   }, [safeSet]);
+
+  const clearBlock = useCallback(
+    async (bankLoginId: string) => {
+      if (runningRef.current) return false;
+      const d = depsRef.current;
+      try {
+        await clearLoginBlock(d.store, bankLoginId, recordDateOf(d.clock), d.clock.now());
+      } catch {
+        return false;
+      }
+      if (mountedRef.current) setBlocks((bs) => bs.map((b) => (b.bankLoginId === bankLoginId ? { ...b, cleared: true } : b)));
+      return true;
+    },
+    [],
+  );
 
   const badge: RefreshBadge =
     state.phase === 'running'
@@ -274,5 +316,5 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
         ? 'partial'
         : 'idle';
 
-  return { state, logins, badge, open, start, retryFailed, stop, answer, skip, reset };
+  return { state, logins, badge, blocks, clearBlock, open, start, retryFailed, stop, answer, skip, reset };
 }

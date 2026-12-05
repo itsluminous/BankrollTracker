@@ -9,6 +9,7 @@ import {
   MemoryRefreshStore,
   MemoryResultSink,
   RefreshEngine,
+  type BankAdapter,
   type CapturedImage,
   type LoginTarget,
   type PromptRequest,
@@ -27,16 +28,22 @@ export interface PreviewScenario {
   captcha?: boolean;
   otp?: boolean;
   landing?: string;
+  /** Logins whose stored password the synthetic bank refuses. */
+  wrongPasswordFor?: string[];
 }
 
-export function previewLogins(): LoginTarget[] {
+/** The example bank as a stand-in for PNB's attempt-lock limit (3), for the blocked-login scenes. */
+export const PREVIEW_LOCKING_BANK: BankAdapter = { ...exampleAdapter, bank: 'EXAMPLE_LOCKING', displayName: 'PNB', loginAttemptLimit: 3 };
+
+/** `locking`: the PNB login uses PREVIEW_LOCKING_BANK. */
+export function previewLogins(locking = false): LoginTarget[] {
   const accounts = (id: string) => [
     { id: `${id}-acc-1234`, kind: 'savings' as const, last4: '1234', hasFds: true },
     { id: `${id}-acc-5678`, kind: 'current' as const, last4: '5678', hasFds: false },
   ];
   return [
     { id: 'login-hdfc', bank: 'EXAMPLE', label: 'HDFC - User1', loginMode: 'auto', accounts: accounts('login-hdfc') },
-    { id: 'login-pnb', bank: 'EXAMPLE', label: 'PNB - User3', loginMode: 'auto', accounts: accounts('login-pnb') },
+    { id: 'login-pnb', bank: locking ? PREVIEW_LOCKING_BANK.bank : 'EXAMPLE', label: 'PNB - User3', loginMode: 'auto', accounts: accounts('login-pnb') },
   ];
 }
 
@@ -92,7 +99,7 @@ export function previewHost(clock: FakeClock, pages: Record<string, FakePage>, l
     on(`${D}${p}`, 'a#nav-deposits', { goto: `${D}/app/deposits` });
   }
   const secrets: Record<string, typeof CREDS> = {};
-  for (const l of logins) secrets[l.id] = CREDS;
+  for (const l of logins) secrets[l.id] = sc.wrongPasswordFor?.includes(l.id) ? { ...CREDS, password: 'SENTINEL-WRONG-0000' } : CREDS;
   const host = new FakeHost({ pages, clicks, secrets: fixedSecrets(secrets), clock });
   const capture = host.captureRect.bind(host);
   host.captureRect = async (selector, signal) => {
@@ -125,12 +132,14 @@ class AutoPrompter implements UserPrompter {
 /**
  * Runs one full refresh to the end in which the HDFC login's OTP times out,
  * so the store holds a partial run for the retry offer and the web panel.
+ * `locking`: the PNB login is on a bank with an attempt-lock limit and its
+ * password is refused, so the offer shows it blocked.
  */
-export async function seedPartialRun(clock: FakeClock, store: MemoryRefreshStore, pages: Record<string, FakePage>): Promise<void> {
-  const logins = previewLogins();
+export async function seedPartialRun(clock: FakeClock, store: MemoryRefreshStore, pages: Record<string, FakePage>, locking = false): Promise<void> {
+  const logins = previewLogins(locking);
   const engine = new RefreshEngine({
-    host: previewHost(clock, pages, logins, { captcha: false }),
-    adapters: [exampleAdapter],
+    host: previewHost(clock, pages, logins, { captcha: false, ...(locking ? { wrongPasswordFor: ['login-pnb'] } : {}) }),
+    adapters: [exampleAdapter, PREVIEW_LOCKING_BANK],
     store,
     sink: new MemoryResultSink(),
     prompter: new AutoPrompter(['login-hdfc']),

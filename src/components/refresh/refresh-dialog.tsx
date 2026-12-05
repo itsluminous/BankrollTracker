@@ -15,6 +15,7 @@ import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { RunPanel, RunSummaryView } from './run-panel';
 import { describeStoredStep } from './step-text';
+import { LoginBlockNotice } from './login-block-notice';
 import { WebRefreshPanel } from './web-refresh-panel';
 
 export interface RefreshDialogProps {
@@ -105,6 +106,12 @@ export function RefreshDialog({ open, onOpenChange, controller, platform, clock,
         ? t(view.mode === 'retry_failed' ? 'refresh.titleRetry' : 'refresh.titleFull')
         : t('refresh.title');
   const wide = !!view && !!platform;
+  // "Retry failed only" after a run only when it would run something: a blocked login's steps are skipped again.
+  const stillBlocked = new Set(controller.blocks.filter((b) => !b.cleared).map((b) => b.bankLoginId));
+  const finishedSummary = s.phase === 'finished' ? s.view.summary : null;
+  const retryWouldRun =
+    !!finishedSummary &&
+    finishedSummary.steps.some((st) => finishedSummary.retryableStepIds.includes(st.id) && !stillBlocked.has(st.bankLoginId));
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -147,6 +154,10 @@ export function RefreshDialog({ open, onOpenChange, controller, platform, clock,
         {s.phase === 'ready' && (
           <div className="space-y-3">
             <OfferChoice controller={controller} choice={choice} setChoice={setChoice} />
+            {/* Shown with or without a retry offer: a refresh on a later day skips a blocked login too. */}
+            {controller.blocks.map((b) => (
+              <LoginBlockNotice key={b.bankLoginId} block={b} where={s.offer ? 'offer' : 'start'} onClear={controller.clearBlock} canClear />
+            ))}
             {s.locked && (
               <Alert data-testid="vault-locked">
                 <Lock className="h-4 w-4" aria-hidden />
@@ -171,8 +182,10 @@ export function RefreshDialog({ open, onOpenChange, controller, platform, clock,
           <RunSummaryView
             view={s.view}
             storeFailed={s.storeFailed}
-            canRetry={!!platform && !!s.view.summary && s.view.summary.retryableStepIds.length > 0}
+            canRetry={!!platform && retryWouldRun}
             onRetry={() => void controller.retryFailed()}
+            blocks={controller.blocks}
+            onClearBlock={controller.clearBlock}
           />
         )}
 
