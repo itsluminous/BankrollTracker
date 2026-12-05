@@ -1,0 +1,1198 @@
+import type { Action, BankAdapter, Goal, ParsedPage } from './adapter';
+import { abortError, isAbortError, systemClock, type Clock } from './clock';
+import type { NeedsUserKind, RefreshEvent, RefreshEventListener, RunSummary, StepView, AccountResult } from './events';
+import { isActionable } from './dom';
+import { PageChangedError, type ActGuard, type RefreshHost } from './host';
+import { capAfterSecurityPrompt, effectiveLoginMode, COOL_OFF_MS } from './policy';
+import { materialize, planFull, planRetry } from './plan';
+import type { PromptRequest, ResultSink, UserPrompter } from './prompter';
+import { secretRef, type SecretRef } from './secrets';
+import type { RefreshRun, RefreshStep, RefreshStore } from './storage';
+import type {
+  AccountTarget,
+  Classification,
+  ErrorCode,
+  FdRead,
+  LoginMode,
+  LoginTarget,
+  PageNotice,
+  RunMode,
+  RunStatus,
+  StepStatus,
+  View,
+  WindowInfo,
+} from './types';
+
+export interface EngineDeps {
+  host: RefreshHost;
+  adapters: readonly BankAdapter[];
+  store: RefreshStore;
+  sink: ResultSink;
+  prompter: UserPrompter;
+  clock?: Clock;
+  newId?: () => string;
+  /** Inert HTML parsing; defaults to DOMParser, which runs no script and loads nothing. */
+  parseHtml?: (html: string) => Document;
+}
+
+export interface EngineOptions {
+  /** How long the user has for a login, OTP or CAPTCHA (5 minutes). */
+  userWaitMs: number;
+  /** How often the engine re-reads the page while waiting. */
+  pollMs: number;
+  /** How long to wait for a page to finish loading after an action. */
+  settleMs: number;
+  /** Pause between banks, as run.py did. */
+  betweenBanksMs: number;
+  /** CAPTCHA tries within one window. */
+  maxCaptchaAttempts: number;
+  /** Navigation rounds before a step gives up as layout_changed. */
+  maxRoundsPerStep: number;
+  coolOffMs: number;
+  /** Attempts for one store write before the run stops. */
+  storeAttempts: number;
+  /** After the engine submits, how long a bank that checks by XHR gets to change the page. */
+  submitResponseMs: number;
+}
+
+export const DEFAULT_ENGINE_OPTIONS: EngineOptions = {
+  userWaitMs: 5 * 60 * 1000,
+  pollMs: 1000,
+  settleMs: 15_000,
+  betweenBanksMs: 5000,
+  maxCaptchaAttempts: 3,
+  maxRoundsPerStep: 25,
+  coolOffMs: COOL_OFF_MS,
+  storeAttempts: 3,
+  submitResponseMs: 30_000,
+};
+
+export interface RunInput {
+  /** YYYY-MM-DD */
+  recordDate: string;
+  mode: RunMode;
+  logins: readonly LoginTarget[];
+  /** Required for retry_failed. */
+  parentRunId?: string;
+  signal?: AbortSignal;
+  onEvent?: RefreshEventListener;
+}
+
+/** A step ending with an error code. Carries no page content or value. */
+class StepFailure extends Error {
+  constructor(readonly code: ErrorCode) {
+    super(code);
+    this.name = 'StepFailure';
+  }
+}
+
+export { isActionable };
+
+/** The store kept failing; the run cannot record what it does, so it stops. */
+export class RefreshStoreError extends Error {
+  constructor() {
+    super('Refresh status could not be saved');
+    this.name = 'RefreshStoreError';
+  }
+}
+
+const fail = (code: ErrorCode): never => {
+  throw new StepFailure(code);
+};
+
+interface AccountProgress {
+  balance?: number;
+  fds?: FdRead[];
+  /** Steps of this run whose reads go into the next save. */
+  stepIds: string[];
+  saved: boolean;
+}
+
+/** Per-step state for OTP / CAPTCHA handling. Dropped when the step ends. */
+interface CodeState {
+  deadline: number | null;
+  /** Submissions seen so far: by the app, or by the user on the bank page. */
+  attempts: number;
+  lastValue: string | null;
+}
+
+interface StepCtx {
+  run: RunState;
+  step: RefreshStep;
+  login: LoginTarget;
+  adapter: BankAdapter;
+  mode: LoginMode;
+  credentialsFilled: boolean;
+  /** One deadline per step for a login typed on the bank page. */
+  loginDeadline: number | null;
+  otp: CodeState;
+  captcha: CodeState;
+}
+
+interface RunState {
+  run: RefreshRun;
+  steps: RefreshStep[];
+  logins: Map<string, LoginTarget>;
+  emit: (e: RefreshEvent) => void;
+  signal: AbortSignal;
+  knownWindows: Set<string>;
+  accounts: Map<string, AccountProgress>;
+  /** Set when a bank showed its security prompt: nothing else runs, the page stays as it is. */
+  halted: boolean;
+}
+
+/** What identifies the page the engine last looked at. */
+interface PageState {
+  loadId: string;
+  navSeq: number;
+  view: View;
+  notice: PageNotice | undefined;
+  origin: string;
+}
+
+interface Read {
+  page: ParsedPage;
+  c: Classification;
+  state: PageState;
+}
+
+type WaitOutcome = { outcome: 'answered'; value: string } | { outcome: 'page_moved_on' } | { outcome: 'timeout' } | { outcome: 'skipped' };
+
+const SAME = (a: PageState, b: PageState) =>
+  a.loadId === b.loadId && a.navSeq === b.navSeq && a.view === b.view && a.notice === b.notice;
+
+export class RefreshEngine {
+  private readonly host: RefreshHost;
+  private readonly adapters: Map<string, BankAdapter>;
+  private readonly store: RefreshStore;
+  private readonly sink: ResultSink;
+  private readonly prompter: UserPrompter;
+  private readonly clock: Clock;
+  private readonly newId: () => string;
+  private readonly parseHtml: (html: string) => Document;
+  private readonly opts: EngineOptions;
+
+  constructor(deps: EngineDeps, opts: Partial<EngineOptions> = {}) {
+    this.host = deps.host;
+    this.adapters = new Map(deps.adapters.map((a) => [a.bank, a]));
+    this.store = deps.store;
+    this.sink = deps.sink;
+    this.prompter = deps.prompter;
+    this.clock = deps.clock ?? systemClock;
+    this.newId = deps.newId ?? defaultId;
+    this.parseHtml = deps.parseHtml ?? ((html) => new DOMParser().parseFromString(html, 'text/html'));
+    this.opts = { ...DEFAULT_ENGINE_OPTIONS, ...opts };
+  }
+
+  async run(input: RunInput): Promise<RunSummary> {
+    const signal = input.signal ?? new AbortController().signal;
+    const listener = input.onEvent;
+    const emit = (e: RefreshEvent) => {
+      if (!listener) return;
+      try {
+        listener(e);
+      } catch {
+        // A broken UI listener must not stop a refresh.
+      }
+    };
+
+    let parentRunId: string | null = null;
+    let planned;
+    if (input.mode === 'retry_failed') {
+      if (!input.parentRunId) throw new Error('retry_failed needs parentRunId');
+      const parent = await this.store.getRun(input.parentRunId);
+      if (!parent) throw new Error('parent run not found');
+      if (parent.recordDate !== input.recordDate) throw new Error('parent run is for another day');
+      parentRunId = parent.id;
+      planned = planRetry(await this.store.listSteps(parent.id), input.logins);
+    } else {
+      planned = planFull(input.logins);
+    }
+
+    const runId = this.newId();
+    const run: RefreshRun = {
+      id: runId,
+      recordDate: input.recordDate,
+      mode: input.mode,
+      parentRunId,
+      status: 'running',
+      startedAt: this.clock.now(),
+      finishedAt: null,
+    };
+    const steps = materialize(runId, planned, this.newId);
+    await this.persist(() => this.store.createRun(run, steps));
+
+    const rs: RunState = {
+      run,
+      steps,
+      logins: new Map(input.logins.map((l) => [l.id, l])),
+      emit,
+      signal,
+      knownWindows: new Set(),
+      accounts: new Map(),
+      halted: false,
+    };
+    emit({
+      type: 'run_started',
+      at: this.clock.now(),
+      runId,
+      recordDate: run.recordDate,
+      mode: run.mode,
+      parentRunId,
+      steps: steps.map((s) => this.view(rs, s)),
+    });
+
+    let storeError: unknown = null;
+    try {
+      try {
+        for (const w of await this.host.windows(signal)) rs.knownWindows.add(w.id);
+        // The user watches everything automation does: the bank page is shown now and never hidden.
+        await this.host.setVisible(true);
+        emit({ type: 'bank_page', at: this.clock.now(), runId, visible: true, origin: null });
+      } catch (e) {
+        if (e instanceof RefreshStoreError) throw e;
+        // Without a visible host nothing can run; every step is skipped below.
+        await this.skipRemaining(rs, 'host_error');
+      }
+
+      const groups = groupByLogin(steps);
+      for (let g = 0; g < groups.length; g++) {
+        if (signal.aborted || rs.halted) break;
+        const group = groups[g];
+        if (group.every((s) => s.status !== 'pending')) continue;
+        if (g > 0) {
+          try {
+            await this.clock.sleep(this.opts.betweenBanksMs, signal);
+          } catch {
+            break;
+          }
+        }
+        await this.runGroup(rs, group);
+      }
+      if (signal.aborted) await this.skipRemaining(rs, 'cancelled');
+      if (rs.halted) await this.skipRemaining(rs, 'security_prompt');
+    } catch (e) {
+      if (!(e instanceof RefreshStoreError)) throw e;
+      storeError = e;
+    }
+
+    const status: RunStatus = signal.aborted
+      ? 'cancelled'
+      : steps.every((s) => s.status === 'done')
+        ? 'done'
+        : 'partial';
+    const finishedAt = this.clock.now();
+    run.status = status;
+    run.finishedAt = finishedAt;
+    try {
+      await this.persist(() => this.store.updateRun(runId, { status, finishedAt }));
+    } catch (e) {
+      storeError ??= e;
+    }
+    const summary = this.summary(rs);
+    emit({ type: 'run_finished', at: finishedAt, runId, summary });
+    if (storeError) throw storeError;
+    return summary;
+  }
+
+  /** Retries one store write; when it keeps failing the run stops with RefreshStoreError. */
+  private async persist<T>(write: () => Promise<T>, attempts = this.opts.storeAttempts): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await write();
+      } catch {
+        if (attempt >= attempts) throw new RefreshStoreError();
+        await this.clock.sleep(200 * attempt);
+      }
+    }
+  }
+
+  // ---- groups and steps -----------------------------------------------------
+
+  private async runGroup(rs: RunState, group: RefreshStep[]): Promise<void> {
+    const [loginStep, ...rest] = group;
+    const login = rs.logins.get(loginStep.bankLoginId);
+    const adapter = login ? this.adapters.get(login.bank) : undefined;
+    if (!login || !adapter || loginStep.kind !== 'login') {
+      await this.finishStep(rs, loginStep, 'failed', 'no_adapter');
+      for (const s of rest) await this.finishStep(rs, s, 'skipped', 'login_failed');
+      return;
+    }
+
+    const policy = await this.persist(() => this.store.getLoginPolicy(login.id));
+    const mode = effectiveLoginMode(login.loginMode, adapter.maxLoginMode, policy);
+    const loginCtx = this.newCtx(rs, loginStep, login, adapter, mode);
+    rs.emit({
+      type: 'login_mode',
+      at: this.clock.now(),
+      runId: rs.run.id,
+      stepId: loginStep.id,
+      bankLoginId: login.id,
+      requested: login.loginMode,
+      used: mode,
+    });
+
+    const loginCode = await this.runStep(loginCtx, () => this.doLogin(loginCtx));
+    if (loginCode !== null) {
+      const skipCode: ErrorCode = loginCode === 'cancelled' ? 'cancelled' : loginCode === 'security_prompt' ? 'security_prompt' : 'login_failed';
+      for (const s of rest) await this.finishStep(rs, s, 'skipped', skipCode);
+      return;
+    }
+
+    for (let i = 0; i < rest.length; i++) {
+      const step = rest[i];
+      if (rs.signal.aborted) return;
+      const account = login.accounts.find((a) => a.id === step.accountId);
+      if (!account) {
+        await this.finishStep(rs, step, 'failed', 'account_not_found');
+        continue;
+      }
+      const ctx = this.newCtx(rs, step, login, adapter, 'auto');
+      const isLastForAccount = !rest.slice(i + 1).some((s) => s.accountId === account.id);
+      const code = await this.runStep(ctx, async () => {
+        await this.doRead(ctx, account);
+        if (isLastForAccount) await this.saveAccount(ctx, account);
+      });
+      if (code === 'session_lost' || code === 'security_prompt' || code === 'locked' || code === 'cancelled') {
+        const skipCode: ErrorCode = code === 'cancelled' ? 'cancelled' : code === 'security_prompt' ? 'security_prompt' : 'login_failed';
+        for (const s of rest.slice(i + 1)) await this.finishStep(rs, s, 'skipped', skipCode);
+        // Keep what this login already read: an account whose later step was cut off still saves its balance.
+        for (const acc of login.accounts) await this.saveAccountQuietly(ctx, acc);
+        return;
+      }
+      // A failed balance read still lets the FD step run; the FD step saves what was read.
+      if (code !== null && isLastForAccount) await this.saveAccountQuietly(ctx, account);
+    }
+  }
+
+  private newCtx(run: RunState, step: RefreshStep, login: LoginTarget, adapter: BankAdapter, mode: LoginMode): StepCtx {
+    return {
+      run,
+      step,
+      login,
+      adapter,
+      mode,
+      credentialsFilled: false,
+      loginDeadline: null,
+      otp: { deadline: null, attempts: 0, lastValue: null },
+      captcha: { deadline: null, attempts: 0, lastValue: null },
+    };
+  }
+
+  /** Runs one step and records its outcome. Returns null on success, else the error code. */
+  private async runStep(ctx: StepCtx, body: () => Promise<void>): Promise<ErrorCode | null> {
+    const { run: rs, step } = ctx;
+    if (rs.signal.aborted) {
+      await this.finishStep(rs, step, 'skipped', 'cancelled');
+      return 'cancelled';
+    }
+    await this.setStatus(rs, step, { status: 'running', startedAt: this.clock.now() });
+    let code: ErrorCode | null = null;
+    try {
+      await body();
+    } catch (e) {
+      if (e instanceof RefreshStoreError) throw e;
+      if (rs.signal.aborted || (isAbortError(e) && rs.signal.aborted)) code = 'cancelled';
+      else if (e instanceof StepFailure) code = e.code;
+      else code = 'host_error';
+    } finally {
+      // The step's OTP / CAPTCHA values go now, whatever happened.
+      ctx.otp.lastValue = null;
+      ctx.captcha.lastValue = null;
+    }
+    if (code === 'security_prompt') rs.halted = true;
+    if (code === null) await this.finishStep(rs, step, 'done', null);
+    else await this.finishStep(rs, step, 'failed', code);
+    // The step is recorded as failed(security_prompt) before the cap is written, so the
+    // stop is on record even if the cap write then fails.
+    if (code === 'security_prompt') await this.onSecurityPrompt(ctx);
+    return code;
+  }
+
+  /**
+   * The bank showed its security prompt (HDFC: "Please reset your password").
+   * Nothing on it is clicked. The run stops here so the page stays exactly as
+   * the bank left it for the user, the same bank session is not used again, and
+   * the login is capped at user_types for the cool-off.
+   */
+  private async onSecurityPrompt(ctx: StepCtx): Promise<void> {
+    const policy = capAfterSecurityPrompt(ctx.login.id, this.clock.now(), this.opts.coolOffMs);
+    // Told to the UI first, so it can keep the cap in its local cache even if the store is down.
+    ctx.run.emit({
+      type: 'login_mode_lowered',
+      at: this.clock.now(),
+      runId: ctx.run.run.id,
+      bankLoginId: ctx.login.id,
+      to: 'user_types',
+      raiseBlockedUntil: policy.raiseBlockedUntil as number,
+    });
+    await this.persist(() => this.store.setLoginPolicy(policy), this.opts.storeAttempts + 2);
+  }
+
+  // ---- login ----------------------------------------------------------------
+
+  private async doLogin(ctx: StepCtx): Promise<void> {
+    const { adapter } = ctx;
+    this.assertAllowedUrl(adapter, adapter.loginUrl);
+    this.act(ctx, `Open ${adapter.displayName} login page`);
+    // A fresh login replaces whatever the window showed, so this one navigation is unguarded.
+    await this.host.navigate(adapter.loginUrl, null, ctx.run.signal);
+    await this.settle(ctx);
+    if (ctx.mode === 'user_types') {
+      // Nothing is injected into the login page: wait on the native URL alone until the bank shows a logged-in page.
+      await this.waitForPostLoginUrl(ctx);
+    }
+    await this.drive(ctx, { kind: 'login' });
+  }
+
+  /** user_types: the user types and taps on the bank page. Only host.windows() (native) is used. */
+  private async waitForPostLoginUrl(ctx: StepCtx): Promise<void> {
+    const deadline = this.loginDeadline(ctx);
+    await this.needsUser(ctx, 'login', false, 1, 1, deadline);
+    for (;;) {
+      const url = await this.focusedUrl(ctx);
+      if (url && this.isAllowedUrl(ctx.adapter, url) && ctx.adapter.urlState(url) === 'security_prompt') {
+        this.cleared(ctx, 'page_moved_on');
+        fail('security_prompt');
+      }
+      if (url && this.isAllowedUrl(ctx.adapter, url) && ctx.adapter.urlState(url) === 'post_login') {
+        this.cleared(ctx, 'answered');
+        await this.setStatus(ctx.run, ctx.step, { status: 'running' });
+        await this.settle(ctx);
+        return;
+      }
+      const left = deadline - this.clock.now();
+      if (left <= 0) {
+        this.cleared(ctx, 'timeout');
+        fail('login_timeout');
+      }
+      await this.clock.sleep(Math.min(this.opts.pollMs, left), ctx.run.signal);
+    }
+  }
+
+  // ---- the navigation loop --------------------------------------------------
+
+  /** Classify, act once, re-read, until the goal's page is reached. Returns that page. */
+  private async drive(ctx: StepCtx, goal: Goal): Promise<ParsedPage> {
+    let recovered = false;
+    for (let round = 0; round < this.opts.maxRoundsPerStep; round++) {
+      // Let a navigation in flight (the user pressed Enter on the page) finish before judging the page.
+      await this.settle(ctx);
+      const r = await this.read(ctx);
+      const { page, c } = r;
+
+      // Defence in depth: the engine itself stops on a security prompt, whatever the adapter returns.
+      if (c.view === 'security_prompt') fail('security_prompt');
+      if (c.notice === 'locked') fail('locked');
+      if (c.notice === 'bad_credentials') fail('login_rejected');
+
+      const next = ctx.adapter.next(goal, page, c);
+      switch (next.type) {
+        case 'click':
+        case 'navigate':
+        case 'waitFor':
+          await this.perform(ctx, next, r.state);
+          continue;
+        case 'ready':
+          return page;
+        case 'blocked': {
+          if (next.reason === 'security_prompt') fail('security_prompt');
+          if (next.reason === 'locked') fail('locked');
+          // An unrecognized page during a read: go back to a known logged-in page once, then retry.
+          const back = goal.kind !== 'login' && !recovered ? ctx.adapter.recoverUrl(c.layout) : null;
+          if (!back) fail('layout_changed');
+          recovered = true;
+          await this.perform(ctx, { type: 'navigate', url: back as string, label: `${ctx.adapter.displayName} home` }, r.state);
+          continue;
+        }
+        case 'needs_user':
+          if (next.kind === 'login') {
+            if (goal.kind !== 'login') fail('session_lost');
+            await this.handleLoginPage(ctx, r);
+          } else {
+            await this.handleCode(ctx, next.kind, r);
+          }
+          continue;
+      }
+    }
+    return fail('layout_changed');
+  }
+
+  private async handleLoginPage(ctx: StepCtx, r: Read): Promise<void> {
+    const { page, c } = r;
+    const wrongCaptcha = c.notice === 'wrong_captcha';
+    if (ctx.mode === 'user_types') {
+      await this.waitOnPage(ctx, 'login', r.state, this.loginDeadline(ctx));
+      return;
+    }
+    const form = ctx.adapter.loginForm(page, c);
+    if (!form) return fail('layout_changed');
+
+    // Credentials are filled once per step. Seeing the login page again means the bank refused them,
+    // unless it says the CAPTCHA in the form was wrong. Never re-submitting refused credentials avoids lockouts.
+    if (ctx.credentialsFilled) {
+      if (!wrongCaptcha || !form.captcha) fail('login_rejected');
+      if (ctx.mode === 'autofill') {
+        // The user typed that CAPTCHA on the page; count it.
+        ctx.captcha.attempts += 1;
+        if (ctx.captcha.attempts >= this.opts.maxCaptchaAttempts) fail('captcha_wrong');
+      }
+    } else if (wrongCaptcha && !form.captcha) {
+      fail('login_rejected');
+    }
+
+    let captchaValue: string | null = null;
+    let state = r.state;
+    if (form.captcha && ctx.mode === 'auto') {
+      const got = await this.askCode(ctx, 'captcha', r, form.captcha.image, wrongCaptcha);
+      if (got === null) return; // The user submitted on the page
+      captchaValue = got.value;
+      state = got.state;
+    }
+
+    const fields: Array<[string, string | SecretRef, string]> = [
+      [form.username, secretRef(ctx.login.id, 'username'), 'Fill username'],
+      [form.password, secretRef(ctx.login.id, 'password'), 'Fill password'],
+    ];
+    if (form.captcha && captchaValue !== null) fields.push([form.captcha.input, captchaValue, 'Fill CAPTCHA']);
+    for (const [selector, value, label] of fields) {
+      const ok = await this.fillOnSamePage(ctx, state, selector, value, label);
+      if (!ok) return; // the page changed under us; the next round looks at it again
+    }
+    ctx.credentialsFilled = true;
+    if (ctx.mode === 'autofill') {
+      await this.waitOnPage(ctx, 'login', state, this.loginDeadline(ctx));
+      return;
+    }
+    await this.submitOnce(ctx, state, form.submit, 'Submit login');
+  }
+
+  private loginDeadline(ctx: StepCtx): number {
+    return (ctx.loginDeadline ??= this.clock.now() + this.opts.userWaitMs);
+  }
+
+  /** OTP or CAPTCHA on its own page. */
+  private async handleCode(ctx: StepCtx, kind: 'otp' | 'captcha', r: Read): Promise<void> {
+    const { page, c } = r;
+    const state = kind === 'otp' ? ctx.otp : ctx.captcha;
+    if (ctx.mode === 'user_types') {
+      const deadline = (state.deadline ??= this.clock.now() + this.opts.userWaitMs);
+      await this.waitOnPage(ctx, kind, r.state, deadline);
+      return;
+    }
+    const captcha = kind === 'captcha' ? ctx.adapter.captchaForm(page, c) : null;
+    const form = kind === 'otp' ? ctx.adapter.otpForm(page, c) : captcha;
+    if (!form) return fail('layout_changed');
+    const wrong = kind === 'otp' ? c.notice === 'wrong_otp' : c.notice === 'wrong_captcha';
+    const got = await this.askCode(ctx, kind, r, captcha?.image, wrong);
+    if (got === null) return;
+
+    const ok = await this.fillOnSamePage(ctx, got.state, form.input, got.value, kind === 'otp' ? 'Fill OTP' : 'Fill CAPTCHA');
+    if (!ok) return;
+    if (ctx.mode === 'autofill') {
+      await this.waitOnPage(ctx, kind, got.state, state.deadline ?? this.clock.now() + this.opts.userWaitMs);
+      return;
+    }
+    await this.submitOnce(ctx, got.state, form.submit, kind === 'otp' ? 'Submit OTP' : 'Submit CAPTCHA');
+  }
+
+  /**
+   * Gets an OTP or CAPTCHA value from the user, with the page state it applies
+   * to, or null when the user submitted on the bank page instead (that counts as
+   * a submission). OTP: one submission; seeing the OTP page again after any
+   * submission, or a wrong-OTP notice, fails at once (otp_wrong). CAPTCHA: up
+   * to maxCaptchaAttempts submissions in one 5-minute window, which opens at
+   * the first prompt and is shared by every try.
+   */
+  private async askCode(
+    ctx: StepCtx,
+    kind: 'otp' | 'captcha',
+    r: Read,
+    imageSelector: string | undefined,
+    wrongNotice: boolean,
+  ): Promise<{ value: string; state: PageState } | null> {
+    const state = kind === 'otp' ? ctx.otp : ctx.captcha;
+    const max = kind === 'otp' ? 1 : this.opts.maxCaptchaAttempts;
+    if (kind === 'otp' && (wrongNotice || state.attempts > 0)) fail('otp_wrong');
+    if (kind === 'captcha' && state.attempts >= max) fail('captcha_wrong');
+    const deadline = (state.deadline ??= this.clock.now() + this.opts.userWaitMs);
+    const timeoutCode: ErrorCode = kind === 'otp' ? 'otp_timeout' : 'captcha_timeout';
+
+    for (let ask = 0; ; ask++) {
+      if (this.clock.now() >= deadline) fail(timeoutCode);
+      if (ask > 0) {
+        // A blank or repeated answer: pause before asking again so a stuck autofill source cannot spin.
+        await this.clock.sleep(Math.min(this.opts.pollMs, Math.max(0, deadline - this.clock.now())), ctx.run.signal);
+        if (this.clock.now() >= deadline) fail(timeoutCode);
+      }
+      const image = imageSelector ? await this.host.captureRect(imageSelector, ctx.run.signal) : undefined;
+      const req: PromptRequest = {
+        runId: ctx.run.run.id,
+        stepId: ctx.step.id,
+        bankLoginId: ctx.login.id,
+        kind,
+        attempt: state.attempts + 1,
+        maxAttempts: max,
+        deadline,
+        image,
+      };
+      await this.needsUser(ctx, kind, true, req.attempt, max, deadline, image);
+      let result: WaitOutcome;
+      try {
+        result = await this.raceUser(ctx, req, r.state);
+      } catch (e) {
+        this.cleared(ctx, 'cancelled'); // close the prompt in the UI whatever went wrong
+        throw e;
+      }
+      switch (result.outcome) {
+        case 'timeout':
+          this.cleared(ctx, 'timeout');
+          return fail(timeoutCode);
+        case 'skipped':
+          this.cleared(ctx, 'skipped');
+          return fail('user_skipped');
+        case 'page_moved_on': {
+          this.cleared(ctx, 'page_moved_on');
+          await this.setStatus(ctx.run, ctx.step, { status: 'running' });
+          await this.settle(ctx);
+          const now = await this.read(ctx);
+          // The user asked the bank for a new code on the page: not a submission, ask again in the same window.
+          if (now.c.view === r.c.view && now.c.notice === 'code_resent') {
+            r = now;
+            imageSelector = kind === 'captcha' ? (ctx.adapter.captchaForm(now.page, now.c)?.image ?? imageSelector) : undefined;
+            continue;
+          }
+          state.attempts += 1; // The user submitted on the bank page
+          return null;
+        }
+        case 'answered': {
+          const value = result.value.trim();
+          // The same value as the last submit, an empty one, or one with a line break is never submitted.
+          if (!value || value === state.lastValue || /[\r\n]/.test(value)) continue;
+          this.cleared(ctx, 'answered');
+          await this.setStatus(ctx.run, ctx.step, { status: 'running' });
+          // Let any navigation the user started on the page finish, then make sure it is still the same page.
+          await this.settle(ctx);
+          const now = await this.read(ctx);
+          if (!SAME(now.state, r.state)) {
+            state.attempts += 1;
+            return null;
+          }
+          state.attempts += 1;
+          state.lastValue = value;
+          return { value, state: now.state };
+        }
+      }
+    }
+  }
+
+  /**
+   * Races the in-app prompt (typed or SMS autofill), the page changing (the user
+   * answered on the bank page), the deadline, and a run cancel.
+   */
+  private async raceUser(ctx: StepCtx, req: PromptRequest, start: PageState): Promise<WaitOutcome> {
+    const ac = new AbortController();
+    const runSignal = ctx.run.signal;
+    const onRunAbort = () => ac.abort();
+    let onCancel: (() => void) | null = null;
+    if (runSignal.aborted) throw abortError();
+    runSignal.addEventListener('abort', onRunAbort, { once: true });
+    const quiet = <T>(p: Promise<T>): Promise<T> =>
+      p.catch((e) => {
+        if (ac.signal.aborted) return new Promise<T>(() => undefined);
+        throw e;
+      });
+    try {
+      const answer = quiet(
+        this.prompter.request(req, ac.signal).then(
+          (value): WaitOutcome => ({ outcome: 'answered', value: String(value) }),
+          (e): WaitOutcome => {
+            if (ac.signal.aborted) throw e;
+            return { outcome: 'skipped' };
+          },
+        ),
+      );
+      const moved = quiet(this.pollUntilPageChanges(ctx, start, ac.signal).then((): WaitOutcome => ({ outcome: 'page_moved_on' })));
+      const timeout = quiet(
+        this.clock.sleep(Math.max(0, req.deadline - this.clock.now()), ac.signal).then((): WaitOutcome => ({ outcome: 'timeout' })),
+      );
+      const cancelled = new Promise<never>((_, reject) => {
+        onCancel = () => reject(abortError());
+        runSignal.addEventListener('abort', onCancel, { once: true });
+      });
+      cancelled.catch(() => undefined);
+      return await Promise.race([answer, moved, timeout, cancelled]);
+    } finally {
+      runSignal.removeEventListener('abort', onRunAbort);
+      if (onCancel) runSignal.removeEventListener('abort', onCancel);
+      ac.abort();
+    }
+  }
+
+  /** Resolves once the page is no longer `start`: a new document, another view, or a new notice. */
+  private async pollUntilPageChanges(ctx: StepCtx, start: PageState, signal: AbortSignal): Promise<void> {
+    for (;;) {
+      await this.clock.sleep(this.opts.pollMs, signal);
+      try {
+        const now = await this.read(ctx, signal, false);
+        if (!SAME(now.state, start)) return;
+      } catch (e) {
+        if (signal.aborted) throw e;
+        if (e instanceof StepFailure) return; // let the main loop see the new page and decide
+        // transient host error: keep polling
+      }
+    }
+  }
+
+  /**
+   * Waits for the user to act on the bank page (user_types and autofill). It
+   * ends when the page is no longer `start`. Before login in user_types only
+   * the native URL and load id are read, so nothing is injected.
+   */
+  private async waitOnPage(ctx: StepCtx, kind: NeedsUserKind, start: PageState, deadline: number): Promise<void> {
+    await this.needsUser(ctx, kind, false, 1, 1, deadline);
+    const startUrl = await this.focusedUrl(ctx);
+    const urlOnly = ctx.mode === 'user_types' && (!startUrl || ctx.adapter.urlState(startUrl) !== 'post_login');
+    for (;;) {
+      const left = deadline - this.clock.now();
+      if (left <= 0) {
+        this.cleared(ctx, 'timeout');
+        fail(kind === 'otp' ? 'otp_timeout' : kind === 'captcha' ? 'captcha_timeout' : 'login_timeout');
+      }
+      await this.clock.sleep(Math.min(this.opts.pollMs, left), ctx.run.signal);
+      if (urlOnly) {
+        const url = await this.focusedUrl(ctx);
+        const st = url && this.isAllowedUrl(ctx.adapter, url) ? ctx.adapter.urlState(url) : 'unknown';
+        if (st === 'security_prompt') {
+          this.cleared(ctx, 'page_moved_on');
+          fail('security_prompt');
+        }
+        if (st === 'post_login') break;
+      } else {
+        try {
+          const now = await this.read(ctx, ctx.run.signal, false);
+          if (!SAME(now.state, start)) break;
+        } catch (e) {
+          if (e instanceof StepFailure) break;
+          if (ctx.run.signal.aborted) throw e;
+        }
+      }
+    }
+    this.cleared(ctx, 'page_moved_on');
+    await this.setStatus(ctx.run, ctx.step, { status: 'running' });
+  }
+
+  /**
+   * Types into one field, but only on the page the engine decided on: it lets
+   * any navigation settle, re-reads, requires the same document, view and
+   * notice, and passes a guard so the host refuses if the page changes before
+   * it types (a redirect cannot receive a credential). Returns false, without
+   * typing, when the page changed (the accidental-Enter case).
+   */
+  private async fillOnSamePage(ctx: StepCtx, expect: PageState, selector: string, value: string | SecretRef, label: string): Promise<boolean> {
+    await this.settle(ctx);
+    const now = await this.read(ctx);
+    if (!SAME(now.state, expect)) return false;
+    const el = now.page.doc.querySelector(selector);
+    if (!el || !isActionable(el)) fail('layout_changed');
+    this.act(ctx, label);
+    try {
+      await this.host.fill(selector, value, this.guard(ctx, now.state), ctx.run.signal);
+    } catch (e) {
+      if (e instanceof PageChangedError) return false;
+      throw e;
+    }
+    return true;
+  }
+
+  /** Clicks submit only if the same page is still showing and the button is showing and enabled. */
+  private async submitOnce(ctx: StepCtx, expect: PageState, submit: string, label: string): Promise<void> {
+    await this.settle(ctx);
+    const now = await this.read(ctx);
+    if (!SAME(now.state, expect)) return; // The user already submitted on the page
+    const btn = now.page.doc.querySelector(submit);
+    if (!btn || !isActionable(btn)) fail('layout_changed');
+    this.act(ctx, label);
+    try {
+      await this.host.click(submit, this.guard(ctx, now.state), ctx.run.signal);
+    } catch (e) {
+      if (e instanceof PageChangedError) return;
+      throw e;
+    }
+    await this.settle(ctx);
+    await this.awaitResponse(ctx, now.state);
+  }
+
+  /**
+   * A bank that checks a submit by XHR keeps the same page for a while. Wait
+   * (bounded) for the page to change before judging the submit, so a slow
+   * check is not taken for a refusal.
+   */
+  private async awaitResponse(ctx: StepCtx, before: PageState): Promise<void> {
+    const end = this.clock.now() + this.opts.submitResponseMs;
+    for (;;) {
+      try {
+        const now = await this.read(ctx, ctx.run.signal, false);
+        if (!SAME(now.state, before)) return;
+      } catch (e) {
+        if (e instanceof StepFailure) return;
+        throw e;
+      }
+      const left = end - this.clock.now();
+      if (left <= 0) return;
+      await this.clock.sleep(Math.min(this.opts.pollMs, left), ctx.run.signal);
+    }
+  }
+
+  private async perform(ctx: StepCtx, action: Action, at: PageState): Promise<void> {
+    switch (action.type) {
+      case 'click':
+        this.act(ctx, `Click "${safeLabel(action.label)}"`);
+        try {
+          await this.host.click(action.selector, this.guard(ctx, at), ctx.run.signal);
+        } catch (e) {
+          if (!(e instanceof PageChangedError)) throw e;
+        }
+        await this.settle(ctx);
+        return;
+      case 'navigate':
+        this.assertAllowedUrl(ctx.adapter, action.url);
+        this.act(ctx, `Open ${safeLabel(action.label)}`);
+        try {
+          await this.host.navigate(action.url, this.guard(ctx, at), ctx.run.signal);
+        } catch (e) {
+          if (!(e instanceof PageChangedError)) throw e;
+        }
+        await this.settle(ctx);
+        return;
+      case 'waitFor':
+        this.act(ctx, `Wait for ${safeLabel(action.label)}`);
+        await this.host.waitFor(action.condition, Math.min(action.timeoutMs, this.opts.userWaitMs), ctx.run.signal);
+        return;
+    }
+  }
+
+  // ---- reads ----------------------------------------------------------------
+
+  private async doRead(ctx: StepCtx, account: AccountTarget): Promise<void> {
+    const kind = ctx.step.kind;
+    const goal: Goal = kind === 'fds' ? { kind: 'fds', account } : { kind: 'balance', account };
+    const page = await this.drive(ctx, goal);
+    const progress = this.progress(ctx.run, account.id);
+    if (kind === 'balance') {
+      const reads = ctx.adapter.extractAccounts(page);
+      const match = reads.find((r) => r.last4 === account.last4 && (r.kind === null || r.kind === account.kind));
+      if (!match) return fail('account_not_found');
+      if (typeof match.balance !== 'number' || !Number.isFinite(match.balance)) fail('layout_changed');
+      progress.balance = match.balance;
+    } else {
+      // Rebuilt from known keys only, so nothing else an adapter returns (such as page text) reaches the sink.
+      progress.fds = ctx.adapter.extractFds(page, account).map(cleanFd);
+    }
+    progress.stepIds.push(ctx.step.id);
+  }
+
+  private progress(rs: RunState, accountId: string): AccountProgress {
+    let p = rs.accounts.get(accountId);
+    if (!p) {
+      p = { stepIds: [], saved: false };
+      rs.accounts.set(accountId, p);
+    }
+    return p;
+  }
+
+  private async saveAccount(ctx: StepCtx, account: AccountTarget): Promise<void> {
+    const p = this.progress(ctx.run, account.id);
+    if (p.balance === undefined && p.fds === undefined) return;
+    try {
+      await this.sink.saveAccount(
+        { runId: ctx.run.run.id, bankLoginId: ctx.login.id, accountId: account.id, balance: p.balance, fds: p.fds },
+        ctx.run.signal,
+      );
+    } catch {
+      // Earlier steps of this account read fine but nothing was stored: mark them failed so a retry reads them again.
+      for (const id of p.stepIds) {
+        const s = ctx.run.steps.find((x) => x.id === id);
+        if (s && s.id !== ctx.step.id && s.status === 'done') await this.finishStep(ctx.run, s, 'failed', 'save_failed');
+      }
+      fail('save_failed');
+    }
+    p.saved = true;
+    ctx.run.emit({
+      type: 'account_saved',
+      at: this.clock.now(),
+      runId: ctx.run.run.id,
+      accountId: account.id,
+      last4: account.last4,
+      ...(p.balance !== undefined ? { balance: p.balance } : {}),
+      ...(p.fds !== undefined ? { fdCount: p.fds.length } : {}),
+    });
+  }
+
+  /** Saves what an account read before a later step of it failed. Errors were already recorded. */
+  private async saveAccountQuietly(ctx: StepCtx, account: AccountTarget): Promise<void> {
+    const p = this.progress(ctx.run, account.id);
+    if (p.saved || (p.balance === undefined && p.fds === undefined)) return;
+    try {
+      await this.saveAccount(ctx, account);
+    } catch (e) {
+      if (e instanceof RefreshStoreError) throw e;
+      // saveAccount already marked the reading steps failed.
+    }
+  }
+
+  // ---- host helpers -----------------------------------------------------------
+
+  /**
+   * Snapshots the focused window and classifies it. A new tab the bank opened
+   * is followed first. A tab still on about:blank is given time to load.
+   */
+  private async read(ctx: StepCtx, signal: AbortSignal = ctx.run.signal, follow = true): Promise<Read> {
+    if (follow) await this.followNewWindows(ctx, signal);
+    let snap = await this.host.snapshot(signal);
+    for (let i = 0; i < 3 && snap.url === 'about:blank'; i++) {
+      await this.host.waitFor({ kind: 'idle' }, this.opts.settleMs, signal);
+      snap = await this.host.snapshot(signal);
+    }
+    if (!this.isAllowedUrl(ctx.adapter, snap.url)) fail('unexpected_origin');
+    const page: ParsedPage = { url: snap.url, title: snap.title, doc: this.parseHtml(snap.html) };
+    const c = ctx.adapter.classify(page);
+    return {
+      page,
+      c,
+      state: { loadId: snap.loadId, navSeq: snap.navSeq, view: c.view, notice: c.notice, origin: originOf(snap.url) as string },
+    };
+  }
+
+  /**
+   * The bank opened a new tab (PNB does after login): switch to the newest one
+   * on the bank's origins. A tab on any other site is left alone. A window is
+   * remembered as seen only once handled, so a failed switch is tried again.
+   */
+  private async followNewWindows(ctx: StepCtx, signal: AbortSignal, checkOld = true): Promise<string | null> {
+    const wins = await this.host.windows(signal);
+    const fresh = wins.filter((w) => !ctx.run.knownWindows.has(w.id));
+    const bankTabs = fresh.filter((w) => w.url === 'about:blank' || this.isAllowedUrl(ctx.adapter, w.url));
+    for (const w of fresh) if (!bankTabs.includes(w)) ctx.run.knownWindows.add(w.id);
+    const target = bankTabs[bankTabs.length - 1];
+    if (target && checkOld) {
+      // Before leaving the current tab, make sure the bank did not put its security prompt there.
+      const current = wins.find((w) => w.focused);
+      if (current && this.isAllowedUrl(ctx.adapter, current.url)) {
+        const snap = await this.host.snapshot(signal);
+        const c = ctx.adapter.classify({ url: snap.url, title: snap.title, doc: this.parseHtml(snap.html) });
+        if (c.view === 'security_prompt') fail('security_prompt');
+      }
+    }
+    if (!target && !wins.some((w) => w.focused)) {
+      const back = await this.refocus(ctx, wins, signal);
+      if (back) return back;
+    }
+    if (target) {
+      this.act(ctx, 'Switch to the new bank tab');
+      await this.host.focusWindow(target.id, signal);
+      for (const w of bankTabs) ctx.run.knownWindows.add(w.id);
+      await this.host.waitFor({ kind: 'idle' }, this.opts.settleMs, signal);
+      return target.url;
+    }
+    return wins.find((w) => w.focused)?.url ?? null;
+  }
+
+  /** The focused window's URL, read natively (no script). Follows a new bank tab first. */
+  private async focusedUrl(ctx: StepCtx): Promise<string | null> {
+    // Native only: the old tab is not read here (user_types before login).
+    await this.followNewWindows(ctx, ctx.run.signal, false);
+    const wins = await this.host.windows(ctx.run.signal);
+    return wins.find((w) => w.focused)?.url ?? null;
+  }
+
+  /** The focused tab closed itself (a popup): go back to the newest bank tab. Native calls only. */
+  private async refocus(ctx: StepCtx, wins: WindowInfo[], signal: AbortSignal): Promise<string | null> {
+    const back = [...wins].reverse().find((w) => this.isAllowedUrl(ctx.adapter, w.url));
+    if (!back) return null;
+    this.act(ctx, 'Return to the bank tab');
+    await this.host.focusWindow(back.id, signal);
+    return back.url;
+  }
+
+  /** Native wait until no navigation is in flight (see the host contract). */
+  private async settle(ctx: StepCtx): Promise<void> {
+    const wins = await this.host.windows(ctx.run.signal);
+    if (wins.length && !wins.some((w) => w.focused)) await this.refocus(ctx, wins, ctx.run.signal);
+    await this.host.waitFor({ kind: 'idle' }, this.opts.settleMs, ctx.run.signal);
+  }
+
+  private isAllowedUrl(adapter: BankAdapter, url: string): boolean {
+    const origin = originOf(url);
+    return origin !== null && origin.startsWith('https://') && adapter.origins.includes(origin);
+  }
+
+  private assertAllowedUrl(adapter: BankAdapter, url: string): void {
+    if (!this.isAllowedUrl(adapter, url)) fail('unexpected_origin');
+  }
+
+  private guard(ctx: StepCtx, s: PageState): ActGuard {
+    return { origin: s.origin, loadId: s.loadId, navSeq: s.navSeq, blockers: ctx.adapter.blockers };
+  }
+
+  // ---- status, events, summary ----------------------------------------------
+
+  private async setStatus(rs: RunState, step: RefreshStep, patch: { status: StepStatus; startedAt?: number }): Promise<void> {
+    if (step.status === patch.status && patch.startedAt === undefined) return;
+    Object.assign(step, patch);
+    await this.persist(() => this.store.updateStep(step.id, patch));
+    rs.emit({ type: 'step_changed', at: this.clock.now(), runId: rs.run.id, step: this.view(rs, step) });
+  }
+
+  private async finishStep(rs: RunState, step: RefreshStep, status: StepStatus, errorCode: ErrorCode | null): Promise<void> {
+    const patch = { status, errorCode, finishedAt: this.clock.now() };
+    Object.assign(step, patch);
+    await this.persist(() => this.store.updateStep(step.id, patch));
+    rs.emit({ type: 'step_changed', at: this.clock.now(), runId: rs.run.id, step: this.view(rs, step) });
+  }
+
+  private async skipRemaining(rs: RunState, code: ErrorCode): Promise<void> {
+    for (const s of rs.steps) {
+      if (s.status === 'pending') await this.finishStep(rs, s, 'skipped', code);
+    }
+  }
+
+  private async needsUser(
+    ctx: StepCtx,
+    kind: NeedsUserKind,
+    inApp: boolean,
+    attempt: number,
+    maxAttempts: number,
+    deadline: number,
+    image?: PromptRequest['image'],
+  ): Promise<void> {
+    const rs = ctx.run;
+    await this.setStatus(rs, ctx.step, { status: 'needs_user' });
+    rs.emit({
+      type: 'needs_user',
+      at: this.clock.now(),
+      runId: rs.run.id,
+      stepId: ctx.step.id,
+      bankLoginId: ctx.login.id,
+      kind,
+      inApp,
+      attempt,
+      maxAttempts,
+      deadline,
+      ...(image ? { image } : {}),
+    });
+  }
+
+  private cleared(ctx: StepCtx, outcome: 'answered' | 'page_moved_on' | 'timeout' | 'skipped' | 'cancelled'): void {
+    ctx.run.emit({ type: 'needs_user_cleared', at: this.clock.now(), runId: ctx.run.run.id, stepId: ctx.step.id, outcome });
+  }
+
+  private act(ctx: StepCtx, description: string): void {
+    ctx.run.emit({ type: 'action', at: this.clock.now(), runId: ctx.run.run.id, stepId: ctx.step.id, description });
+  }
+
+  private view(rs: RunState, s: RefreshStep): StepView {
+    const login = rs.logins.get(s.bankLoginId);
+    const account = s.accountId ? login?.accounts.find((a) => a.id === s.accountId) : undefined;
+    return {
+      id: s.id,
+      order: s.order,
+      kind: s.kind,
+      status: s.status,
+      errorCode: s.errorCode,
+      bankLoginId: s.bankLoginId,
+      bankLabel: login?.label ?? '',
+      accountId: s.accountId,
+      accountLast4: account?.last4 ?? null,
+      accountKind: account?.kind ?? null,
+      retryOf: s.retryOf,
+      startedAt: s.startedAt,
+      finishedAt: s.finishedAt,
+    };
+  }
+
+  private summary(rs: RunState): RunSummary {
+    const steps = rs.steps.map((s) => this.view(rs, s));
+    const accounts: AccountResult[] = [];
+    const seen = new Set<string>();
+    for (const s of rs.steps) {
+      if (!s.accountId || seen.has(s.accountId)) continue;
+      seen.add(s.accountId);
+      const login = rs.logins.get(s.bankLoginId);
+      const acc = login?.accounts.find((a) => a.id === s.accountId);
+      if (!login || !acc) continue;
+      const p = rs.accounts.get(acc.id);
+      accounts.push({
+        accountId: acc.id,
+        bankLoginId: login.id,
+        bankLabel: login.label,
+        last4: acc.last4,
+        kind: acc.kind,
+        balance: p?.balance ?? null,
+        fdCount: p?.fds ? p.fds.length : null,
+        fdTotal: p?.fds ? p.fds.reduce((t, f) => t + f.principal, 0) : null,
+        saved: p?.saved ?? false,
+      });
+    }
+    return {
+      runId: rs.run.id,
+      recordDate: rs.run.recordDate,
+      mode: rs.run.mode,
+      parentRunId: rs.run.parentRunId,
+      status: rs.run.status,
+      startedAt: rs.run.startedAt,
+      finishedAt: rs.run.finishedAt ?? this.clock.now(),
+      steps,
+      accounts,
+      counts: {
+        total: steps.length,
+        done: steps.filter((s) => s.status === 'done').length,
+        failed: steps.filter((s) => s.status === 'failed').length,
+        skipped: steps.filter((s) => s.status === 'skipped').length,
+      },
+      retryableStepIds: steps.filter((s) => s.status !== 'done').map((s) => s.id),
+    };
+  }
+}
+
+function groupByLogin(steps: RefreshStep[]): RefreshStep[][] {
+  const groups: RefreshStep[][] = [];
+  for (const s of steps) {
+    const last = groups[groups.length - 1];
+    if (last && last[0].bankLoginId === s.bankLoginId) last.push(s);
+    else groups.push([s]);
+  }
+  return groups;
+}
+
+/** Adapter labels are shown to the user; anything that does not look like a short fixed label is replaced. */
+function safeLabel(label: string): string {
+  return /^[A-Za-z0-9 .,'()&/-]{1,40}$/.test(label) ? label : 'page control';
+}
+
+const LAST4 = /^\d{4}$/;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function cleanFd(fd: FdRead): FdRead {
+  if (typeof fd.principal !== 'number' || !Number.isFinite(fd.principal) || fd.principal < 0) fail('layout_changed');
+  if (typeof fd.maturityDate !== 'string' || !ISO_DATE.test(fd.maturityDate)) fail('layout_changed');
+  const out: FdRead = { principal: fd.principal, maturityDate: fd.maturityDate };
+  if (typeof fd.linkedLast4 === 'string' && LAST4.test(fd.linkedLast4)) out.linkedLast4 = fd.linkedLast4;
+  return out;
+}
+
+export function originOf(url: string): string | null {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
+function defaultId(): string {
+  const c = globalThis.crypto;
+  if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+  const bytes = new Uint8Array(16);
+  c.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
