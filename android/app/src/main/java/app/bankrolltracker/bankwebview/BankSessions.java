@@ -16,14 +16,15 @@ import java.util.function.Supplier;
  * never touched.
  *
  * {@link #begin()} retires the current session and creates a profile under a
- * name no profile has. A retired profile has its cookies and web storage
- * cleared at once. WebView cannot delete a profile it loaded in this process
+ * name no profile has. The clear of a retired profile's cookies and web
+ * storage is requested at once (it completes asynchronously, on a profile no
+ * window uses). WebView cannot delete a profile it loaded in this process
  * ("Cannot delete in-use profile", even after every WebView using it was
- * destroyed), so this instance never tries to delete a profile it created;
- * retired profiles stay pending and are deleted by the first {@link #begin()}
- * of a later run, which deletes every session profile it finds left on disk.
- * A leftover that cannot be deleted is cleared instead, stays pending and
- * never stops a new session. Only names with {@link #PREFIX} are ever cleared or deleted.
+ * destroyed), so no profile created in this process, by any instance, is
+ * deleted or treated as a leftover here; retired profiles stay pending and
+ * are deleted by the first {@link #begin()} of a later run, which deletes
+ * every session profile it finds left on disk. A leftover that cannot be
+ * deleted is cleared instead, stays pending and never stops a new session. Only names with {@link #PREFIX} are ever cleared or deleted.
  *
  * Pure Java (no android.*), so it runs in JVM unit tests. Main thread only.
  */
@@ -47,8 +48,11 @@ final class BankSessions {
     private final Store store;
     private final Supplier<String> ids;
     private final Set<String> retired = new LinkedHashSet<>();
-    /** Profiles this instance created: loaded in this process, so WebView will not delete them. */
-    private final Set<String> loaded = new HashSet<>();
+    /** Profiles created in this process (shared by every instance): WebView will not delete them. */
+    private static final Set<String> PROCESS_LOADED = new HashSet<>();
+
+    /** Profiles created in this process; never deleted, and never a leftover, here. */
+    private final Set<String> loaded;
     /** Leftovers from an earlier run that could not be deleted and were cleared instead. */
     private final Set<String> clearedLeftovers = new HashSet<>();
     private String current;
@@ -59,8 +63,14 @@ final class BankSessions {
     }
 
     BankSessions(Store store, Supplier<String> ids) {
+        this(store, ids, PROCESS_LOADED);
+    }
+
+    /** Tests: `loaded` stands for one process; a new set is a new run of the app. */
+    BankSessions(Store store, Supplier<String> ids, Set<String> loaded) {
         this.store = store;
         this.ids = ids;
+        this.loaded = loaded;
     }
 
     /** The profile name of the open session, or null when none is open. */
@@ -80,7 +90,8 @@ final class BankSessions {
     String begin() {
         if (!sweptEarlierRuns) {
             for (String n : store.names()) {
-                if (n.startsWith(PREFIX)) retired.add(n);
+                // Another instance's profile in this process may be in use: never a leftover.
+                if (n.startsWith(PREFIX) && !loaded.contains(n)) retired.add(n);
             }
             sweptEarlierRuns = true;
         }
@@ -133,12 +144,13 @@ final class BankSessions {
                 continue;
             }
             done = false;
-            if (clearedLeftovers.add(n)) {
+            if (!clearedLeftovers.contains(n)) {
                 // It may still hold an earlier login's data; empty it while it waits.
                 try {
                     store.clear(n);
+                    clearedLeftovers.add(n);
                 } catch (RuntimeException e) {
-                    // Deleted by a later run.
+                    // Tried again at the next sweep; deleted by a later run.
                 }
             }
         }

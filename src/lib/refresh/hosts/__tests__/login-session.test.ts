@@ -5,10 +5,12 @@
  * that contract; the native half is proved on a device by
  * BankWebViewInstrumentedTest#aSecondLoginOfTheSameBankSeesNoneOfTheFirstLoginsSession.
  *
- * Only "a refused session ..." failed before the fix (the host kept the
- * previous login's scope when the new session was refused). The others pin
- * the ordering the native fix relies on (a setScope right before every
- * login's first page, and close at the end); they already held on master.
+ * Failing first on master: the two refused-session tests (the host kept the
+ * previous login's scope when the new session was refused) and the
+ * new-window test (the engine took each login's own new window for a tab the
+ * bank opened). The others pin the ordering the native fix relies on (a
+ * setScope right before every login's first page, and close at the end);
+ * they already held on master.
  */
 import { exampleAdapter } from '../../adapters/example';
 import { FakeClock } from '../../clock';
@@ -69,6 +71,18 @@ describe('a login opens its own bank session', () => {
     await expect(host.fill('#user', 'v', loginOne)).rejects.toBeInstanceOf(OutOfScopeError);
     await expect(host.click('#submit', loginOne)).rejects.toBeInstanceOf(OutOfScopeError);
     expect(plugin.calls.slice(before).map((c) => c.method)).toEqual(['setScope']);
+  });
+
+  it("a login window native cannot open leaves nothing in scope", async () => {
+    const { host, plugin } = setup();
+    plugin.failNext.navigate = 'SESSION_FAILED';
+    const err = await host.navigate(`${D}/login`, null).catch((e: unknown) => e);
+    expect((err as BankWebViewError).code).toBe('SESSION_FAILED');
+    const before = plugin.calls.length;
+    const g = { origin: D, loadId: 'l', navSeq: 0, blockers: exampleAdapter.blockers };
+    await expect(host.fill('#user', 'v', g)).rejects.toBeInstanceOf(OutOfScopeError);
+    await expect(host.navigate(`${D}/app/home`, g)).rejects.toBeInstanceOf(OutOfScopeError);
+    expect(plugin.calls.length).toBe(before);
   });
 
   it('closing the bank page ends the session natively', async () => {

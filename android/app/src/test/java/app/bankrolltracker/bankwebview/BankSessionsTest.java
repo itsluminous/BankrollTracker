@@ -54,9 +54,14 @@ public class BankSessionsTest {
         }
     }
 
+    /** A new BankSessions in a new app process (its own set of profiles loaded in the process). */
     private static BankSessions sessions(FakeStore store, String... ids) {
+        return inProcess(new HashSet<>(), store, ids);
+    }
+
+    private static BankSessions inProcess(Set<String> process, FakeStore store, String... ids) {
         Deque<String> q = new ArrayDeque<>(Arrays.asList(ids));
-        return new BankSessions(store, q::removeFirst);
+        return new BankSessions(store, q::removeFirst, process);
     }
 
     @Test
@@ -126,6 +131,44 @@ public class BankSessionsTest {
         store.inUse.clear();
         assertTrue(s.sweep());
         assertFalse(store.profiles.contains("bank-session-old"));
+    }
+
+    @Test
+    public void aSecondInstanceInTheSameProcessNeverClearsOrDeletesTheFirstOnesProfiles() {
+        FakeStore store = new FakeStore();
+        Set<String> process = new HashSet<>();
+        BankSessions first = inProcess(process, store, "a");
+        first.begin();
+        store.inUse.add("bank-session-a");
+        BankSessions second = inProcess(process, store, "b");
+        second.begin();
+        assertEquals("bank-session-a", first.current());
+        assertFalse(store.log.contains("clear bank-session-a"));
+        assertFalse(store.log.contains("delete bank-session-a"));
+        assertTrue(second.pending().isEmpty());
+    }
+
+    @Test
+    public void aLeftoverWhoseClearThrowsIsClearedAgainAtTheNextSweep() {
+        int[] clears = new int[1];
+        FakeStore store = new FakeStore() {
+            @Override
+            public boolean delete(String name) {
+                return false;
+            }
+
+            @Override
+            public void clear(String name) {
+                super.clear(name);
+                if (++clears[0] == 1) throw new RuntimeException("busy");
+            }
+        };
+        store.profiles.add("bank-session-old");
+        BankSessions s = sessions(store, "a");
+        s.begin();
+        s.sweep();
+        s.sweep();
+        assertEquals(2, store.log.stream().filter("clear bank-session-old"::equals).count());
     }
 
     @Test

@@ -208,7 +208,14 @@ export class CapacitorRefreshHost implements BankRefreshHost {
       this.blankSince.clear();
       await this.call(() => this.plugin.setScope({ origins: [...adapter.origins] }), signal);
       this.scope = [...adapter.origins];
-      await this.call(() => this.plugin.navigate({ url }), signal);
+      try {
+        await this.call(() => this.plugin.navigate({ url }), signal);
+      } catch (e) {
+        // Native ends the session when it cannot open the login's window; keep nothing in scope then.
+        // An abort leaves it: native still finishes that load in the open session.
+        if (!isAbortError(e)) this.scope = null;
+        throw e;
+      }
       return;
     }
     if (!this.inScope(origin) || !this.inScope(guard.origin)) throw new OutOfScopeError();
