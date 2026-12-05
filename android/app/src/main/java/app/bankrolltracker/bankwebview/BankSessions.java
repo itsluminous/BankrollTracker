@@ -24,7 +24,8 @@ import java.util.function.Supplier;
  * deleted or treated as a leftover here; retired profiles stay pending and
  * are deleted by the first {@link #begin()} of a later run, which deletes
  * every session profile it finds left on disk. A leftover that cannot be
- * deleted is cleared instead, stays pending and never stops a new session. Only names with {@link #PREFIX} are ever cleared or deleted.
+ * deleted is cleared instead, stays pending and never stops a new session.
+ * Only names with {@link #PREFIX} are ever cleared or deleted.
  *
  * Pure Java (no android.*), so it runs in JVM unit tests. Main thread only.
  */
@@ -48,13 +49,18 @@ final class BankSessions {
     private final Store store;
     private final Supplier<String> ids;
     private final Set<String> retired = new LinkedHashSet<>();
-    /** Profiles created in this process (shared by every instance): WebView will not delete them. */
-    private static final Set<String> PROCESS_LOADED = new HashSet<>();
+    /** What one app process knows, shared by every instance in it. */
+    static final class Process {
+        /** Profiles loaded in this process: WebView will not delete them, and they are never leftovers here. */
+        final Set<String> loaded = new HashSet<>();
+        /** Retired profiles whose cookies and web storage must still be cleared. */
+        final Set<String> needsClear = new LinkedHashSet<>();
+    }
 
-    /** Profiles created in this process; never deleted, and never a leftover, here. */
+    private static final Process THIS_PROCESS = new Process();
+
     private final Set<String> loaded;
-    /** Retired profiles whose cookies and web storage must still be cleared. */
-    private final Set<String> needsClear = new LinkedHashSet<>();
+    private final Set<String> needsClear;
     private String current;
     private boolean sweptEarlierRuns;
 
@@ -63,14 +69,15 @@ final class BankSessions {
     }
 
     BankSessions(Store store, Supplier<String> ids) {
-        this(store, ids, PROCESS_LOADED);
+        this(store, ids, THIS_PROCESS);
     }
 
-    /** Tests: `loaded` stands for one process; a new set is a new run of the app. */
-    BankSessions(Store store, Supplier<String> ids, Set<String> loaded) {
+    /** Tests: a new Process is a new run of the app. */
+    BankSessions(Store store, Supplier<String> ids, Process process) {
         this.store = store;
         this.ids = ids;
-        this.loaded = loaded;
+        this.loaded = process.loaded;
+        this.needsClear = process.needsClear;
     }
 
     /** The profile name of the open session, or null when none is open. */
@@ -142,6 +149,7 @@ final class BankSessions {
             // A leftover that will not go may still hold an earlier login's data.
             else needsClear.add(n);
         }
+        // Process-wide, so an earlier instance's failed clear is retried here too.
         for (String n : new ArrayList<>(needsClear)) {
             try {
                 store.clear(n);

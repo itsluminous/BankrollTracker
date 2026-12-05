@@ -56,10 +56,10 @@ public class BankSessionsTest {
 
     /** A new BankSessions in a new app process (its own set of profiles loaded in the process). */
     private static BankSessions sessions(FakeStore store, String... ids) {
-        return inProcess(new HashSet<>(), store, ids);
+        return inProcess(new BankSessions.Process(), store, ids);
     }
 
-    private static BankSessions inProcess(Set<String> process, FakeStore store, String... ids) {
+    private static BankSessions inProcess(BankSessions.Process process, FakeStore store, String... ids) {
         Deque<String> q = new ArrayDeque<>(Arrays.asList(ids));
         return new BankSessions(store, q::removeFirst, process);
     }
@@ -139,13 +139,39 @@ public class BankSessionsTest {
     }
 
     @Test
+    public void aClearAnEarlierInstanceCouldNotFinishIsRetriedByTheNextOne() {
+        int[] clears = new int[1];
+        FakeStore store = new FakeStore() {
+            @Override
+            public void clear(String name) {
+                if (++clears[0] == 1) {
+                    log.add("clear " + name);
+                    throw new RuntimeException("busy");
+                }
+                super.clear(name);
+            }
+        };
+        BankSessions.Process process = new BankSessions.Process();
+        BankSessions first = inProcess(process, store, "a");
+        first.begin();
+        assertFalse(first.end());
+        assertFalse(store.cleared.contains("bank-session-a"));
+        // The plugin is re-created in the same process (activity recreation).
+        inProcess(process, store, "b").begin();
+        assertTrue(store.cleared.contains("bank-session-a"));
+    }
+
+    @Test
     public void aClearThatFailsForTheEndedSessionIsTriedAgain() {
         int[] clears = new int[1];
         FakeStore store = new FakeStore() {
             @Override
             public void clear(String name) {
+                if (++clears[0] == 1) {
+                    log.add("clear " + name);
+                    throw new RuntimeException("busy");
+                }
                 super.clear(name);
-                if (++clears[0] == 1) throw new RuntimeException("busy");
             }
         };
         BankSessions s = sessions(store, "a");
@@ -158,7 +184,7 @@ public class BankSessionsTest {
     @Test
     public void aSecondInstanceInTheSameProcessNeverClearsOrDeletesTheFirstOnesProfiles() {
         FakeStore store = new FakeStore();
-        Set<String> process = new HashSet<>();
+        BankSessions.Process process = new BankSessions.Process();
         BankSessions first = inProcess(process, store, "a");
         first.begin();
         store.inUse.add("bank-session-a");
@@ -181,8 +207,11 @@ public class BankSessionsTest {
 
             @Override
             public void clear(String name) {
+                if (++clears[0] == 1) {
+                    log.add("clear " + name);
+                    throw new RuntimeException("busy");
+                }
                 super.clear(name);
-                if (++clears[0] == 1) throw new RuntimeException("busy");
             }
         };
         store.profiles.add("bank-session-old");

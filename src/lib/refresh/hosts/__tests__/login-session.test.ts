@@ -85,6 +85,18 @@ describe('a login opens its own bank session', () => {
     expect(plugin.calls.length).toBe(before);
   });
 
+  it('a login navigate that fails for another reason keeps the session, as native does', async () => {
+    const { host, plugin } = setup();
+    plugin.failNext.navigate = 'CLOSED';
+    await expect(host.navigate(`${D}/login`, null)).rejects.toBeInstanceOf(BankWebViewError);
+    expect(plugin.scope).toEqual([...exampleAdapter.origins]);
+    // The host still treats the bank as in scope: an action reaches native (which then judges it).
+    const before = plugin.calls.length;
+    const g = { origin: D, loadId: 'l', navSeq: 0, blockers: exampleAdapter.blockers };
+    await host.click('#submit', g).catch(() => undefined);
+    expect(plugin.calls.slice(before).map((c) => c.method)).toContain('click');
+  });
+
   it('closing the bank page ends the session natively', async () => {
     const { host, plugin } = setup();
     await host.navigate(`${D}/login`, null);
