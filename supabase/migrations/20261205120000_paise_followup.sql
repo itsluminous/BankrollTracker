@@ -273,13 +273,14 @@ alter table public.bank_logins add constraint bank_logins_login_cap_reason_check
 alter table public.bank_logins add constraint bank_logins_login_cap_reason_set_at_check
   check ((login_cap_reason is null) = (login_cap_set_at is null));
 
--- Lowering a cap or lengthening its cool-off is allowed, as long as a running
--- cool-off is not shortened. A lowered cap (a lower mode than before, on
+-- Lowering a cap or lengthening its cool-off is allowed; a running cool-off is
+-- never shortened. A lowered cap (a lower mode than before, on
 -- insert or update) gets a cool-off ending at least 7 days from the
 -- database's own clock (whole milliseconds), the engine's cool-off, so a
 -- client clock that runs behind cannot store one that has already ended.
 -- Times are compared in whole milliseconds with 1 ms of slack, so a client
--- writing back the end it read is never refused for its time parsing.
+-- writing back the end it read is never refused for its time parsing; such a
+-- write keeps the stored end, so the slack cannot add up over writes.
 -- Raising the cap (a higher mode, or none), or ending the cool-off early, is
 -- refused with SQLSTATE BR001 while login_cap_blocked_until is in the future,
 -- whoever asks: the engine's raise rule, enforced where every client meets it.
@@ -319,6 +320,9 @@ begin
              < date_trunc('milliseconds', old.login_cap_blocked_until) - interval '1 millisecond') then
     raise exception 'this login''s cap cannot be raised until its cool-off ends'
       using errcode = 'BR001', hint = 'The cool-off ends at bank_logins.login_cap_blocked_until.';
+  end if;
+  if old.login_cap_blocked_until > now() then
+    new.login_cap_blocked_until := greatest(new.login_cap_blocked_until, old.login_cap_blocked_until);
   end if;
   return new;
 end

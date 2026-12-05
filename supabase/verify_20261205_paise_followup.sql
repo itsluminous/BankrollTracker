@@ -477,13 +477,19 @@ begin
   exception when invalid_parameter_value then null;
   end;
   update public.bank_logins set login_cap_blocked_until = now() + interval '8 days' where id = 'aaaa1111-0000-4000-8000-0000000000a1';
-  -- A client writes back the microsecond end it read, truncated to milliseconds or 1 ms low: accepted.
-  update public.bank_logins set login_cap_blocked_until = date_trunc('milliseconds', now() + interval '8 days')
-  where id = 'aaaa1111-0000-4000-8000-0000000000a1';
-  update public.bank_logins set login_cap_blocked_until = date_trunc('milliseconds', now() + interval '8 days') - interval '1 millisecond'
-  where id = 'aaaa1111-0000-4000-8000-0000000000a1';
+  -- A client writes back the microsecond end it read, truncated to milliseconds or 1 ms low, many
+  -- times: accepted, and the stored end does not move, so the slack cannot add up.
+  for i in 1..5 loop
+    update public.bank_logins set login_cap_blocked_until = date_trunc('milliseconds', login_cap_blocked_until)
+    where id = 'aaaa1111-0000-4000-8000-0000000000a1';
+    update public.bank_logins set login_cap_blocked_until = date_trunc('milliseconds', login_cap_blocked_until) - interval '1 millisecond'
+    where id = 'aaaa1111-0000-4000-8000-0000000000a1';
+  end loop;
+  if (select login_cap_blocked_until from public.bank_logins where id = 'aaaa1111-0000-4000-8000-0000000000a1') <> now() + interval '8 days' then
+    raise exception 'FAIL cap: writing back the end it read moved a running cool-off';
+  end if;
   begin
-    update public.bank_logins set login_cap_blocked_until = date_trunc('milliseconds', now() + interval '8 days') - interval '3 milliseconds'
+    update public.bank_logins set login_cap_blocked_until = date_trunc('milliseconds', now() + interval '8 days') - interval '2 milliseconds'
     where id = 'aaaa1111-0000-4000-8000-0000000000a1';
     raise exception 'FAIL cap: a cool-off was shortened by more than the 1 ms slack';
   exception when sqlstate 'BR001' then null;

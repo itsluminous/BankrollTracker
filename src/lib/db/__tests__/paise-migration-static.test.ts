@@ -86,6 +86,8 @@ describe('paise migration: shape', () => {
     expect(cap).toContain("now() + interval '30 days'");
     // Shortening is judged in whole milliseconds with 1 ms of slack for client time parsing.
     expect(cap).toContain("date_trunc('milliseconds',new.login_cap_blocked_until) < date_trunc('milliseconds',old.login_cap_blocked_until) - interval '1 millisecond'");
+    // A write inside the slack keeps the stored end, so the slack cannot add up.
+    expect(cap).toContain("if old.login_cap_blocked_until > now() then new.login_cap_blocked_until := greatest(new.login_cap_blocked_until,old.login_cap_blocked_until); end if; return new;");
     // A lowered cap's cool-off is floored on the database clock.
     expect(cap).toContain("if v_new_rank < v_old_rank then new.login_cap_blocked_until := greatest(new.login_cap_blocked_until,date_trunc('milliseconds',now()) + interval '7 days'); end if;");
     expect(stmts).toContain(
