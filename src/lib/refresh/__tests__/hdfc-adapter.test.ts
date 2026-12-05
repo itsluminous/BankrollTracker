@@ -455,3 +455,12 @@ describe('HDFC review round 2 (code-review.md)', () => {
     expect(hdfcAdapter.logout!(not.page, not.c)).toBeNull();
   });
 });
+
+describe('HDFC review round 3 (code-review.md)', () => {
+  it('R3-URL: only the sign-in pages count as one; other credential actions are prompts; the /retail-app/ shell is part of the login', () => {
+    expect(hdfcAdapter.urlState(`${O}/auth/realms/retail/account`)).toBe('unknown');
+    expect(hdfcAdapter.urlState(`${O}/auth/realms/retail/login-actions/required-action?execution=RESET_CREDENTIALS`)).toBe('security_prompt');
+    const shell = parsePage(`${O}/retail-app/`, '<html><body><p>Loading</p></body></html>');
+    expect(hdfcAdapter.classify(shell).view).toBe('login');
+  });
+});

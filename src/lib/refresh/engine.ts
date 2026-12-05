@@ -130,8 +130,12 @@ interface StepCtx {
   captcha: CodeState;
   /** Selectors the engine clicked, per document (loadId and navSeq). */
   tapped: Map<string, Set<string>>;
-  /** Click attempts per document and selector, whatever the click did. */
+  /** Clicks in a row of one control on one document that left the page's view unchanged. */
   clickCount: Map<string, number>;
+  /** The last click made, to tell a repeat from a click after the page moved on. */
+  lastClicked: { key: string; view: View } | null;
+  /** A login page with a credential form was read in this login (by the app or for the person). */
+  sawLoginForm: boolean;
   /** The login window was already extended once for a late in-between page. */
   graceUsed: boolean;
   /** Polls in a row on which the focused URL was a sign-in page; 2 or more: the person had a sign-in page. */
@@ -429,6 +433,8 @@ export class RefreshEngine {
       captcha: { deadline: null, attempts: 0, lastValue: null },
       tapped: new Map(),
       clickCount: new Map(),
+      lastClicked: null,
+      sawLoginForm: false,
       graceUsed: false,
       preLoginPolls: 0,
     };
@@ -502,9 +508,9 @@ export class RefreshEngine {
       await this.waitForPostLoginUrl(ctx);
     }
     await this.drive(ctx, { kind: 'login', mode: ctx.mode });
-    // The app filled no credential: a login that still ended logged in was a session left open
-    // (it can arrive late, by the bank's own client-side redirect). Never read on in it.
-    if (ctx.mode !== 'user_types' && ctx.credentialsFilled.size === 0) fail('session_open');
+    // No login form was ever on the page: a login that still ended logged in was a session left
+    // open (it can arrive late, by the bank's own client-side redirect). Never read on in it.
+    if (ctx.mode !== 'user_types' && !ctx.sawLoginForm) fail('session_open');
   }
 
   /** user_types: the user types and taps on the bank page. Only host.windows() (native) is used. */
@@ -582,9 +588,11 @@ export class RefreshEngine {
             // However the page changes in between (a clock, a carousel, a toggle), one control is
             // clicked at most a few times on one document.
             const key = `${docKey(r.state)}|${next.selector}`;
-            const count = (ctx.clickCount.get(key) ?? 0) + 1;
+            const repeat = ctx.lastClicked?.key === key && ctx.lastClicked.view === r.state.view;
+            const count = repeat ? (ctx.clickCount.get(key) ?? 0) + 1 : 1;
             if (count > MAX_CLICKS_PER_DOC) fail('layout_changed');
             ctx.clickCount.set(key, count);
+            ctx.lastClicked = { key, view: r.state.view };
           }
           lastClick = { selector: next.selector, state: r.state, waited: false };
           if (await this.perform(ctx, next, r.state)) {
@@ -631,6 +639,7 @@ export class RefreshEngine {
     }
     const form = ctx.adapter.loginForm(page, c);
     const present = form ? (['username', 'password'] as const).filter((k) => typeof form[k] === 'string' && form[k] !== '') : [];
+    if (form && present.length > 0) ctx.sawLoginForm = true;
     if (!form || present.length === 0) {
       // Autofill, after the credentials went in: a login page with nothing to fill (a bank's
       // "continue here" or OTP-method page the adapter left to the person) waits for the person,
@@ -639,11 +648,16 @@ export class RefreshEngine {
       // session still open) ends as session_open below, never as a login.
       if (ctx.mode === 'autofill' && ctx.adapter.waitsOnLoginSteps === true) {
         // A page reached late in the login window (after a slow OTP) still gets a short grace.
-        if (!ctx.graceUsed) {
+        if (!ctx.graceUsed && this.clock.now() + LOGIN_STEP_GRACE_MS > this.loginDeadline(ctx)) {
           ctx.graceUsed = true;
-          ctx.loginDeadline = Math.max(this.loginDeadline(ctx), this.clock.now() + LOGIN_STEP_GRACE_MS);
+          ctx.loginDeadline = this.clock.now() + LOGIN_STEP_GRACE_MS;
         }
-        await this.waitOnPage(ctx, 'login', r.state, this.loginDeadline(ctx));
+        // Also ends when the bank draws the credential fields into this page after it loaded.
+        const hasFields = (x: Read) => {
+          const f = ctx.adapter.loginForm(x.page, x.c);
+          return !!f && (!!f.username || !!f.password);
+        };
+        await this.waitOnPage(ctx, 'login', r.state, this.loginDeadline(ctx), hasFields);
         return;
       }
       return fail('layout_changed');
@@ -880,7 +894,7 @@ export class RefreshEngine {
    * ends when the page is no longer `start`. Before login in user_types only
    * the native URL and load id are read, so nothing is injected.
    */
-  private async waitOnPage(ctx: StepCtx, kind: NeedsUserKind, start: PageState, deadline: number): Promise<void> {
+  private async waitOnPage(ctx: StepCtx, kind: NeedsUserKind, start: PageState, deadline: number, until?: (r: Read) => boolean): Promise<void> {
     await this.needsUser(ctx, kind, false, 1, 1, deadline);
     const startUrl = await this.focusedUrl(ctx);
     const urlOnly = ctx.mode === 'user_types' && (!startUrl || ctx.adapter.urlState(startUrl) !== 'post_login');
@@ -902,7 +916,7 @@ export class RefreshEngine {
       } else {
         try {
           const now = await this.read(ctx, ctx.run.signal, false);
-          if (!SAME(now.state, start)) break;
+          if (!SAME(now.state, start) || until?.(now)) break;
         } catch (e) {
           if (e instanceof StepFailure) break;
           if (ctx.run.signal.aborted) throw e;
@@ -934,7 +948,7 @@ export class RefreshEngine {
       // The host refused on a page that did not change: a blocker showed. Stop rather than
       // resolve and offer the secret again and again.
       const after = await this.read(ctx);
-      if (SAME(after.state, now.state)) fail(after.c.view === 'security_prompt' ? 'security_prompt' : 'layout_changed');
+      if (SAME(after.state, now.state) && ctx.adapter.blockers.some((b) => after.page.doc.querySelector(b))) fail('layout_changed');
       return false;
     }
     return true;
@@ -1021,6 +1035,12 @@ export class RefreshEngine {
     // FDs that name no account go to the one account marked as having FDs; with two marked, never guess.
     if (kind === 'fds' && ctx.adapter.fdsUnlinked && ctx.login.accounts.filter((a) => a.hasFds).length > 1) {
       fail('fd_owner_ambiguous');
+    }
+    // FDs that name no account are trusted to be this login's only if the page showed one of its
+    // accounts: when every balance read of the login found none, the bank is showing someone else.
+    if (kind === 'fds' && ctx.adapter.fdsUnlinked) {
+      const balances = ctx.run.steps.filter((s) => s.bankLoginId === ctx.login.id && s.kind === 'balance' && (s.status === 'done' || s.status === 'failed'));
+      if (balances.length > 0 && balances.every((s) => s.errorCode === 'account_not_found')) fail('account_not_found');
     }
     const r = await this.driveRead(ctx, goal);
     const page = r.page;
@@ -1376,7 +1396,7 @@ const MAX_LOGOUT_CLICKS = 2;
 /** In autofill, a login page with nothing to fill gets at least this long, even late in the login window. */
 const LOGIN_STEP_GRACE_MS = 60_000;
 /** One control on one document: enough for popups the page shows one after another in place. */
-const MAX_CLICKS_PER_DOC = 3;
+const MAX_CLICKS_PER_DOC = 5;
 
 const docKey = (s: PageState) => `${s.loadId}|${s.navSeq}`;
 

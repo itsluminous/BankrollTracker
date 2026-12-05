@@ -361,3 +361,13 @@ describe('HDFC end to end: review round 2 (code-review.md)', () => {
     expect(r.sink.saves).toEqual([]);
   });
 });
+
+describe('HDFC end to end: review round 3 (code-review.md)', () => {
+  it('R3-FDS: when the page shows none of this login\'s accounts, its FDs are not saved under it', async () => {
+    const login = hdfcLogin('hdfc-1', { accounts: [{ id: 'x', kind: 'savings', last4: '4444', hasFds: true }] });
+    const r = hdfcRig('user_types', { login });
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual(['login=done', 'balance:4444=failed(account_not_found)', 'fds:4444=failed(account_not_found)']);
+    expect(r.sink.saves).toEqual([]);
+  });
+});

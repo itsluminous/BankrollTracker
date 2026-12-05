@@ -231,7 +231,8 @@ function hasSignInStep(doc: Document): boolean {
 function onSignInPage(url: string): boolean {
   try {
     const u = new URL(url);
-    return u.origin === ORIGIN && (u.pathname.startsWith('/auth/realms/retail/') || /^\/retail-app\/select-context\/?$/.test(u.pathname));
+    // /retail-app/ itself is the shell that hands over to sign-in: still part of the login.
+    return u.origin === ORIGIN && (u.pathname.startsWith('/auth/realms/retail/') || /^\/retail-app(\/|\/select-context\/?)?$/.test(u.pathname));
   } catch {
     return false;
   }
@@ -406,8 +407,9 @@ export function urlStateOf(url: string): UrlState {
   // Another required action (terms, profile) is a sign-in page the person handles; the app clicks
   // nothing on it.
   const action = (u.searchParams.get('execution') ?? u.searchParams.get('kc_action') ?? '').toUpperCase();
-  if (p.startsWith('/auth/realms/retail/') && action.includes('PASSWORD')) return 'security_prompt';
-  if (p.startsWith('/auth/realms/retail/')) return 'pre_login';
+  if (p.startsWith('/auth/realms/retail/') && /PASS|PWD|CREDENTIAL/.test(action)) return 'security_prompt';
+  // Only the sign-in pages themselves: Keycloak's account console and the like are not proof of one.
+  if (/^\/auth\/realms\/retail\/(protocol\/openid-connect|login-actions)\//.test(p)) return 'pre_login';
   // /retail-app/ itself only hands over to sign-in or, with a session open, to the app: neither yet.
   if (p === '/retail-app' || p === '/retail-app/') return 'unknown';
   // Where sign-in hands over to the app: not logged in yet, so the engine keeps waiting.

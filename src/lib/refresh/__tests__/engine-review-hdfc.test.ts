@@ -10,6 +10,8 @@ import { blockNetwork } from '../testing/network-guard';
 import { stepCodes } from '../testing/rig';
 import { STUB, STUB_SEL, stubAdapter, stubHost, stubLogin, stubPerson, type StubOptions, type StubScenario } from '../testing/stub-bank';
 import type { LoginMode } from '../types';
+import { rig } from '../testing/rig';
+import { SENTINEL } from '../testing/scenario';
 
 blockNetwork();
 
@@ -77,11 +79,11 @@ describe('review: logout reads only logged-in pages', () => {
 });
 
 describe('review round 2: engine', () => {
-  it('R2-CAP: a click that does nothing on a page whose markup keeps changing is made at most 3 times, then layout_changed', async () => {
+  it('R2-CAP: a click that does nothing on a page whose markup keeps changing is made at most 5 times, then layout_changed', async () => {
     const { r } = rigOf('user_types', { afterLogin: '/app/tick1' }, { typesCredentials: true });
     const summary = await r.run();
     expect(stepCodes(summary)).toEqual(['login=done', 'balance:1234=failed(layout_changed)']);
-    expect(r.host.clicks().filter((s) => s === STUB_SEL.accounts)).toHaveLength(3);
+    expect(r.host.clicks().filter((s) => s === STUB_SEL.accounts)).toHaveLength(5);
   });
 
   it('R2-GRACE: the grace for a late page is given once; a person who never finishes still times out near the window', async () => {
@@ -106,5 +108,28 @@ describe('review round 2: engine', () => {
     expect(summary.steps[0]).toMatchObject({ status: 'failed', errorCode: 'layout_changed' });
     expect(r.host.log.filter((a) => a.op === 'refused')).toHaveLength(1);
     expect(fills(r.host)).toEqual([]);
+  });
+});
+
+describe('review round 3: engine', () => {
+  it('R3-FORM: auto with the CAPTCHA in the form, the person typing everything and submitting on the page, is a login, not session_open', async () => {
+    let r: ReturnType<typeof rig>;
+    r = rig({
+      scenario: { layout: 'mobile' },
+      answers: [
+        {
+          onPage: () => {
+            r.host.userType('input[name="uid"]', SENTINEL.username);
+            r.host.userType('input[name="pwd"]', SENTINEL.password);
+            r.host.userType('input[name="cap"]', SENTINEL.captcha);
+            r.host.userClick('button.m-submit');
+          },
+        },
+        { value: SENTINEL.otp },
+      ],
+    });
+    const summary = await r.run();
+    expect(summary.steps[0]).toMatchObject({ kind: 'login', status: 'done' });
+    expect(fills(r.host).filter((s) => /uid|pwd/.test(s))).toEqual([]);
   });
 });
