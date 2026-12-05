@@ -57,7 +57,9 @@ export type WaitCondition =
  *   logs or retains the plain value. A SecretRef does not survive a bridge
  *   (it serializes to "[redacted]"): the app-side host resolves it through
  *   the vault and hands the plain value to the native typing call as its
- *   last step, with bridge-argument logging off for that call.
+ *   last step, with bridge-argument logging off for that call. So a
+ *   SecretUnavailableError from `fill` means nothing was typed (the engine
+ *   relies on this to take back a password submit it counted).
  * - Errors must not carry filled values or page HTML.
  * - All calls act on the focused window. New windows opened by the page (the
  *   bank's "open in new tab") must be reported by `windows` and must not be

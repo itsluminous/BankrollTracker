@@ -19,6 +19,7 @@ import type { FakeHost } from '@/lib/refresh/testing/fake-host';
 import { pnbHost, SEL as PNB_SEL } from '@/lib/refresh/testing/pnb-scenario';
 import { hdfcHost, hdfcPerson, SEL as HDFC_SEL } from '@/lib/refresh/testing/hdfc-scenario';
 import { SENTINEL } from '@/lib/refresh/testing/scenario';
+import { POLICY_STORAGE_KEY } from '@/lib/refresh-ui/local-policy-store';
 import { createVault, toBankLoginSecretColumns, type UnlockedVault } from '@/lib/vault';
 import { UnlockedVault as UnlockedVaultClass } from '@/lib/vault/vault';
 import { productionRefreshDeps } from '../production-deps';
@@ -133,7 +134,11 @@ const flush = () => new Promise((res) => setTimeout(res, 0));
 
 /** Advances the fake clock until `until()`; waits real time when only WebCrypto is pending. */
 let debugState: () => unknown = () => null;
-/** Resolves still decrypting (real WebCrypto): the fake clock must not jump past them, as a real clock never would. */
+/**
+ * Resolves still in flight (the fake Supabase read and the real WebCrypto decrypt). The fake clock
+ * must not jump past them: hdfcPerson polls the page on clock.sleep and would tap Sign in between the
+ * username and password fills, which no real person can do in the milliseconds a decrypt takes.
+ */
 let resolving = 0;
 async function drive(clock: FakeClock, until: () => boolean, onTick?: () => void): Promise<void> {
   let idle = 0;
@@ -183,6 +188,7 @@ const loginStep = (hook: R, id: string) => viewOf(hook)?.summary?.steps.find((s)
 // The device's attempt ledger lives in localStorage: each test starts with none.
 beforeEach(() => {
   window.localStorage.clear();
+  resolving = 0;
 });
 
 afterEach(() => {
@@ -291,7 +297,7 @@ describe('refresh credentials from the vault (production deps)', () => {
     expect(stored?.error_code).toBe('credentials_unreadable');
   });
 
-  it('an unreadable password counts no submit: later runs still try the login instead of blocking it', async () => {
+  it('an unreadable password counts no submit on this device: later runs still try the login instead of blocking it', async () => {
     const r = rig({ bank: 'PNB', unlock: freshVault });
     await seedLogin(r.sb, PNB_A, 'PNB', { username: SENTINEL.username, password: SENTINEL.password }, 'auto', 0);
     const [rowA] = r.sb.tables.bank_logins;
@@ -306,6 +312,10 @@ describe('refresh credentials from the vault (production deps)', () => {
       unmount();
     }
     expect(fillsOf(r.hosts).some((f) => f.selector === PNB_SEL.password)).toBe(false);
+    // This device's ledger holds no refused submit. Another device reading these failed steps from
+    // history still counts each one (attempts.ts, fail closed): it cannot tell whether a password went in.
+    const stored = JSON.parse(window.localStorage.getItem(POLICY_STORAGE_KEY) ?? '{}');
+    expect(stored.attempts?.[PNB_A]?.refusedSubmits).toBe(0);
   });
 
   it('locking the vault mid-run stops every later fill, and the dialog says so', async () => {
