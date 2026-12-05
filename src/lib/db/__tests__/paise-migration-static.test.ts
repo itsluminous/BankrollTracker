@@ -85,7 +85,7 @@ describe('paise migration: shape', () => {
     expect(cap).toContain("errcode = 'BR001'");
     expect(cap).toContain("now() + interval '30 days'");
     // A lowered cap's cool-off is floored on the database clock.
-    expect(cap).toContain("if v_new_rank < v_old_rank then new.login_cap_blocked_until := greatest(new.login_cap_blocked_until,now() + interval '7 days'); end if;");
+    expect(cap).toContain("if v_new_rank < v_old_rank then new.login_cap_blocked_until := greatest(new.login_cap_blocked_until,date_trunc('milliseconds',now()) + interval '7 days'); end if;");
     expect(stmts).toContain(
       'create trigger bank_logins_cap_rules before insert or update of login_mode_cap,login_cap_blocked_until on public.bank_logins for each row execute function public.enforce_bank_login_cap()',
     );

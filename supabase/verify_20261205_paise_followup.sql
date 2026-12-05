@@ -486,16 +486,23 @@ begin
   -- A lowered cap gets at least 7 days on the database clock, whatever the client sent.
   update public.bank_logins set login_mode_cap = 'autofill', login_cap_blocked_until = now() - interval '1 day'
   where id = 'aaaa1111-0000-4000-8000-0000000000a2';
-  if (select login_cap_blocked_until from public.bank_logins where id = 'aaaa1111-0000-4000-8000-0000000000a2') <> now() + interval '7 days' then
+  if (select login_cap_blocked_until from public.bank_logins where id = 'aaaa1111-0000-4000-8000-0000000000a2')
+     <> date_trunc('milliseconds', now()) + interval '7 days' then
     raise exception 'FAIL cap: a lowered cap kept a cool-off that had already ended';
   end if;
+  -- A client reads the stored end in milliseconds and writes it back with a newer prompt time: not a shortening.
+  update public.bank_logins
+  set login_cap_blocked_until = date_trunc('milliseconds', login_cap_blocked_until), login_cap_reason = 'security_prompt',
+      login_cap_set_at = now()
+  where id = 'aaaa1111-0000-4000-8000-0000000000a2';
   insert into public.bank_logins (id, bank, holder_name, username_ct, username_iv, password_ct, password_iv, login_mode_cap)
   values ('aaaa1111-0000-4000-8000-0000000000a3', 'PNB', 'Synthetic A',
           decode(repeat('41', 17), 'hex'), decode(repeat('42', 12), 'hex'), decode(repeat('43', 17), 'hex'), decode(repeat('44', 12), 'hex'), 'user_types');
-  if (select login_cap_blocked_until from public.bank_logins where id = 'aaaa1111-0000-4000-8000-0000000000a3') <> now() + interval '7 days' then
+  if (select login_cap_blocked_until from public.bank_logins where id = 'aaaa1111-0000-4000-8000-0000000000a3')
+     <> date_trunc('milliseconds', now()) + interval '7 days' then
     raise exception 'FAIL cap: a login inserted with a cap got no cool-off';
   end if;
-  raise notice 'PASS cap: a lowered or inserted cap gets a cool-off of at least 7 days on the database clock';
+  raise notice 'PASS cap: a lowered or inserted cap gets a cool-off of at least 7 days on the database clock, and writing it back in milliseconds is accepted';
   -- A cap with an autofill limit can still be lowered inside its cool-off.
   update public.bank_logins set login_mode_cap = 'user_types' where id = 'aaaa1111-0000-4000-8000-0000000000a2';
   if (select login_mode_cap from public.bank_logins where id = 'aaaa1111-0000-4000-8000-0000000000a2') <> 'user_types' then
@@ -576,9 +583,16 @@ begin
   where id = 'aaaa1111-0000-4000-8000-0000000000a2';
   get diagnostics v_n = row_count;
   if v_n <> 0 then raise exception 'FAIL rls: B capped A''s login'; end if;
-  update public.bank_logins set login_mode_cap = null, login_cap_blocked_until = null where id = 'bbbb1111-0000-4000-8000-0000000000b1';
+  update public.bank_logins set login_mode_cap = 'user_types' where id = 'bbbb1111-0000-4000-8000-0000000000b1';
   get diagnostics v_n = row_count;
-  if v_n <> 1 then raise exception 'FAIL rls: B could not write B''s own uncapped login'; end if;
+  if v_n <> 1 or (select login_cap_blocked_until from public.bank_logins where id = 'bbbb1111-0000-4000-8000-0000000000b1') is null then
+    raise exception 'FAIL rls: B could not cap B''s own login';
+  end if;
+  begin
+    update public.bank_logins set login_mode_cap = null, login_cap_blocked_until = null where id = 'bbbb1111-0000-4000-8000-0000000000b1';
+    raise exception 'FAIL cap: B lifted B''s own cap inside its cool-off';
+  exception when sqlstate 'BR001' then null;
+  end;
   if exists (select 1 from public.refresh_steps where user_id <> 'bbbbbbbb-0000-4000-8000-000000000002')
      or exists (select 1 from public.accounts where user_id <> 'bbbbbbbb-0000-4000-8000-000000000002') then
     raise exception 'FAIL rls: B can read A''s steps or accounts';
