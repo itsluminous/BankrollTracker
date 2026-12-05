@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/use-auth';
 import { VaultProvider } from '@/components/vault/vault-provider';
+import { RefreshPolicyProvider } from '@/components/refresh-policy-provider';
 
 /** Dev-only preview routes (src/app/dev, *.dev.tsx) mount their own fake client. */
 export const DEV_PREVIEW_PREFIX = '/dev/';
@@ -18,7 +19,7 @@ function RealProviders({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   return (
     <VaultProvider client={supabase} userId={user?.id ?? null}>
-      {children}
+      <RefreshPolicyProvider>{children}</RefreshPolicyProvider>
     </VaultProvider>
   );
 }

@@ -32,7 +32,11 @@ export type RaiseResult = { ok: true } | { ok: false; reason: 'cool_off'; until:
  * Settings calls this when the user raises a login's mode. Inside the cool-off
  * it refuses; afterwards it lifts the cap (the adapter's max still applies).
  */
-export async function raiseLoginModeCap(store: RefreshStore, bankLoginId: string, now: number): Promise<RaiseResult> {
+export async function raiseLoginModeCap(
+  store: Pick<RefreshStore, 'getLoginPolicy' | 'setLoginPolicy'>,
+  bankLoginId: string,
+  now: number,
+): Promise<RaiseResult> {
   const policy = await store.getLoginPolicy(bankLoginId);
   if (!policy || policy.modeCap === null) return { ok: true };
   if (policy.raiseBlockedUntil !== null && now < policy.raiseBlockedUntil) {

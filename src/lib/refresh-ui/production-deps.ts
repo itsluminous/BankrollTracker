@@ -2,7 +2,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { listBankAccounts, listBankLogins } from '@/lib/db/bank-refresh-repo';
 import { systemClock, type LoginTarget, type ResultSink } from '@/lib/refresh';
 import type { GetUnlockedVault, RefreshDeps, RefreshPlatform } from './deps';
-import { browserStorage, LocalPolicyStore } from './local-policy-store';
+import { appPolicyStore } from './app-policy-store';
+import type { PolicyStore } from './local-policy-store';
 import { SupabaseRefreshStore } from './supabase-store';
 
 /**
@@ -56,6 +57,8 @@ export function productionRefreshDeps(o: {
   platform?: RefreshPlatform | null;
   getUnlockedVault?: GetUnlockedVault;
   sink?: ResultSink;
+  /** Per-login policies; defaults to the app's shared store, which Settings reads too. */
+  policies?: PolicyStore;
 }): RefreshDeps {
   let logins: LoginTarget[] = [];
   const platform = o.platform ?? null;
@@ -65,7 +68,7 @@ export function productionRefreshDeps(o: {
       client: o.client,
       device: platform?.device ?? 'Web app',
       getLogins: () => logins,
-      policies: new LocalPolicyStore(browserStorage()),
+      policies: o.policies ?? appPolicyStore(),
     }),
     sink: o.sink ?? unwiredSink,
     loadLogins: async () => {

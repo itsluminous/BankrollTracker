@@ -20,8 +20,9 @@ import {
 import type { LoginWithAccounts } from './use-bank-logins';
 
 /**
- * Where Settings reads the refresh engine's per-login cap. Null (the default)
- * until the refresh store is on this branch; see lib/settings/login-mode.ts.
+ * Where Settings reads the refresh engine's per-login cap. The app provides
+ * it with RefreshPolicyProvider (components/refresh-policy-provider.tsx);
+ * with no provider (null) Settings shows no cap.
  */
 export const LoginPolicyContext = React.createContext<LoginPolicySource | null>(null);
 

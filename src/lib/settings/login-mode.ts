@@ -44,19 +44,18 @@ export function modeForBank(bank: Bank, stored: LoginMode): LoginMode | undefine
 }
 
 /**
- * Seam for the refresh engine's per-login policy (src/lib/refresh on branch
- * pnb-adapter: LoginPolicy in storage.ts, raiseLoginModeCap in policy.ts).
+ * Settings' view of the refresh engine's per-login policy (LoginPolicy in
+ * src/lib/refresh/storage.ts, raiseLoginModeCap in src/lib/refresh/policy.ts).
  * After a bank's security prompt the engine caps a login at 'user_types' and
- * blocks raising it for a cool-off. That store is not on this branch yet;
- * once the branches are combined, AppProviders passes an adapter over
- * RefreshStore here. Without one, Settings shows no cap.
- * The shapes match pnb-adapter's so the adapter is a thin pass-through.
+ * blocks raising it for a cool-off. RefreshPolicyProvider (in AppProviders)
+ * supplies loginPolicySourceOver(appPolicyStore()), a pass-through over the
+ * store the engine writes. Without a provider, Settings shows no cap.
  *
  * Settings is not the enforcement point. login_mode is the user's preference;
- * the engine must run min(login_mode, adapter maximum, modeCap) and must
- * refuse a raise inside the cool-off itself (pnb-adapter: effectiveLoginMode
- * in engine.ts and raiseLoginModeCap). A stale or hand-edited row, or a
- * Settings view that could not read the policy, must not change what runs.
+ * the engine runs min(login_mode, adapter maximum, modeCap) and refuses a
+ * raise inside the cool-off itself (effectiveLoginMode in engine.ts and
+ * raiseLoginModeCap). A stale or hand-edited row, or a Settings view that
+ * could not read the policy, must not change what runs.
  */
 export interface LoginPolicyView {
   bankLoginId: string;
