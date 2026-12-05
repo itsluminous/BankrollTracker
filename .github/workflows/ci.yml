@@ -1,26 +1,99 @@
 name: CI
 
+# Runs on pushes and pull requests to master. Uses no repository secrets:
+# the web export and the APKs are built with placeholder Supabase values.
+# No step opens a bank site: the Android unit tests are plain JUnit and
+# nothing here runs an emulator, Robolectric or a browser. The debug APK is
+# not uploaded, because it contains the debug-only bank login probe.
 on:
   push:
     branches: [ master ]
   pull_request:
     branches: [ master ]
 
-jobs:
-  test:
-    runs-on: ubuntu-latest
+permissions:
+  contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Distinct hosts, so the gating check can tell the Supabase URL was inlined.
+  NEXT_PUBLIC_SUPABASE_URL: https://supabase-ci-placeholder.invalid
+  NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-anon-key
+  NEXT_PUBLIC_APP_URL: https://app-ci-placeholder.invalid
+  NEXT_TELEMETRY_DISABLED: '1'
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-    - uses: actions/checkout@v3
-    - name: Use Node.js
-      uses: actions/setup-node@v3
-      with:
-        node-version: '20.x'
-    - name: Install dependencies
-      run: npm install
-    - name: Run lint
-      run: npm run lint
-    - name: Run typecheck
-      run: npm run typecheck
-    - name: Run tests
-      run: npm test
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.x'
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Run lint
+        run: npm run lint
+      - name: Run typecheck
+        run: npm run typecheck
+      - name: Run tests
+        run: npm test
+      - name: Build static export
+        run: |
+          npm run build
+          test -f out/index.html
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Use Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.x'
+          cache: npm
+      - name: Use JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Install dependencies
+        run: npm ci
+      - name: Build web assets and sync Capacitor
+        run: |
+          npm run build
+          test -f out/index.html
+          npx cap sync android
+      - name: Build, unit test and lint the app
+        working-directory: android
+        run: ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug assembleRelease
+      - name: Check the release APK has no debug probe
+        run: >-
+          .github/scripts/check-release-gating.sh
+          android/app/build/outputs/apk/release/app-release-unsigned.apk
+          android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Upload test and lint reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-reports
+          path: |
+            android/app/build/reports/
+            android/app/build/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
