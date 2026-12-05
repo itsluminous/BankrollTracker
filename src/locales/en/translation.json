@@ -17,6 +17,7 @@
     "emailRequiredDescription": "Please enter your email address to reset your password.",
     "passwordResetTitle": "Password Reset Email Sent",
     "passwordResetDescription": "Check your email for a link to reset your password.",
+    "passwordResetUnavailable": "Password reset is not available in the app. Reset your password from the web app instead.",
     "errorTitle": "Error"
   },
   "bankroll": {

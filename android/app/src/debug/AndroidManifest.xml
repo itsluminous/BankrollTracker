@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Merged into DEBUG builds only. Release builds contain none of this. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application android:networkSecurityConfig="@xml/network_security_config">
+
+        <!-- Not exported: reachable only through the alias below. It runs in
+             its own process and task, and never reads its launching intent. -->
+        <activity
+            android:name=".probe.BankProbeActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density|fontScale|layoutDirection|colorMode|fontWeightAdjustment"
+            android:exported="false"
+            android:label="@string/probe_label"
+            android:process=":probe"
+            android:taskAffinity="app.bankrolltracker.probe"
+            android:theme="@android:style/Theme.Material.Light.DarkActionBar"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Launcher icon "Bank probe (debug)". A launcher entry must be
+             exported; the target ignores every intent extra, data URI and
+             action, so other apps can at most open the empty probe screen. -->
+        <activity-alias
+            android:name=".probe.BankProbeLauncher"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/probe_label"
+            android:targetActivity=".probe.BankProbeActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+    </application>
+</manifest>

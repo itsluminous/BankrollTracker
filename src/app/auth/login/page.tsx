@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
+import { getPasswordResetRedirect } from '@/lib/auth-redirect';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -65,9 +66,19 @@ export default function LoginPage() {
       return;
     }
 
+    const redirectTo = getPasswordResetRedirect();
+    if (!redirectTo) {
+      toast({
+        title: t('login.errorTitle'),
+        description: t('login.passwordResetUnavailable'),
+        variant: 'destructive',
+      });
+      return;
+    }
+
     setLoading(true);
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${process.env.NEXT_PUBLIC_APP_URL || window.location.origin}`,
+      redirectTo,
     });
 
     if (error) {

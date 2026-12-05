@@ -2,7 +2,10 @@ import type {NextConfig} from 'next';
 require('dotenv').config();
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // Static export: the same out/ folder is served by Vercel and bundled into
+  // the Capacitor Android app (webDir 'out'). The app is client-only Supabase,
+  // so it needs no server runtime.
+  output: 'export',
   typescript: {
     ignoreBuildErrors: true,
   },
