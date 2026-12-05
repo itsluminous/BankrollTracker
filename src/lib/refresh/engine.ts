@@ -130,6 +130,12 @@ interface StepCtx {
   captcha: CodeState;
   /** Selectors the engine clicked, per document (loadId and navSeq). */
   tapped: Map<string, Set<string>>;
+  /** Click attempts per document and selector, whatever the click did. */
+  clickCount: Map<string, number>;
+  /** The login window was already extended once for a late in-between page. */
+  graceUsed: boolean;
+  /** Polls in a row on which the focused URL was a sign-in page; 2 or more: the person had a sign-in page. */
+  preLoginPolls: number;
 }
 
 interface RunState {
@@ -422,6 +428,9 @@ export class RefreshEngine {
       otp: { deadline: null, attempts: 0, lastValue: null },
       captcha: { deadline: null, attempts: 0, lastValue: null },
       tapped: new Map(),
+      clickCount: new Map(),
+      graceUsed: false,
+      preLoginPolls: 0,
     };
   }
 
@@ -493,6 +502,9 @@ export class RefreshEngine {
       await this.waitForPostLoginUrl(ctx);
     }
     await this.drive(ctx, { kind: 'login', mode: ctx.mode });
+    // The app filled no credential: a login that still ended logged in was a session left open
+    // (it can arrive late, by the bank's own client-side redirect). Never read on in it.
+    if (ctx.mode !== 'user_types' && ctx.credentialsFilled.size === 0) fail('session_open');
   }
 
   /** user_types: the user types and taps on the bank page. Only host.windows() (native) is used. */
@@ -505,7 +517,17 @@ export class RefreshEngine {
         this.cleared(ctx, 'page_moved_on');
         fail('security_prompt');
       }
+      // A sign-in page seen on two polls in a row was a page to sign in on, not a redirect the bank
+      // passed through with a session already open.
+      if (url && this.isAllowedUrl(ctx.adapter, url) && ctx.adapter.urlState(url) === 'pre_login') ctx.preLoginPolls += 1;
+      else if (ctx.preLoginPolls < 2) ctx.preLoginPolls = 0;
       if (url && this.isAllowedUrl(ctx.adapter, url) && ctx.adapter.urlState(url) === 'post_login') {
+        // Logged in without ever showing a sign-in page: a session was still open (perhaps
+        // another login's, reached by a late client-side redirect). Nothing is read.
+        if (ctx.preLoginPolls < 2) {
+          this.cleared(ctx, 'page_moved_on');
+          fail('session_open');
+        }
         this.cleared(ctx, 'answered');
         await this.setStatus(ctx.run, ctx.step, { status: 'running' });
         await this.settle(ctx);
@@ -556,10 +578,20 @@ export class RefreshEngine {
             await this.awaitResponse(ctx, r.state);
             continue;
           }
+          {
+            // However the page changes in between (a clock, a carousel, a toggle), one control is
+            // clicked at most a few times on one document.
+            const key = `${docKey(r.state)}|${next.selector}`;
+            const count = (ctx.clickCount.get(key) ?? 0) + 1;
+            if (count > MAX_CLICKS_PER_DOC) fail('layout_changed');
+            ctx.clickCount.set(key, count);
+          }
           lastClick = { selector: next.selector, state: r.state, waited: false };
-          if (!ctx.tapped.has(docKey(r.state))) ctx.tapped.set(docKey(r.state), new Set());
-          (ctx.tapped.get(docKey(r.state)) as Set<string>).add(next.selector);
-          await this.perform(ctx, next, r.state);
+          if (await this.perform(ctx, next, r.state)) {
+            // Told to the adapter only once the host really clicked (a refused click is not a tap).
+            if (!ctx.tapped.has(docKey(r.state))) ctx.tapped.set(docKey(r.state), new Set());
+            (ctx.tapped.get(docKey(r.state)) as Set<string>).add(next.selector);
+          }
           continue;
         case 'navigate':
         case 'waitFor':
@@ -603,9 +635,15 @@ export class RefreshEngine {
       // Autofill, after the credentials went in: a login page with nothing to fill (a bank's
       // "continue here" or OTP-method page the adapter left to the person) waits for the person,
       // in the same login window, as user_types does.
-      if (ctx.mode === 'autofill' && ctx.credentialsFilled.size > 0 && ctx.adapter.waitsOnLoginSteps === true) {
+      // Before any fill it is waited on too: a bank's hand-over page that then shows the app (a
+      // session still open) ends as session_open below, never as a login.
+      if (ctx.mode === 'autofill' && ctx.adapter.waitsOnLoginSteps === true) {
         // A page reached late in the login window (after a slow OTP) still gets a short grace.
-        await this.waitOnPage(ctx, 'login', r.state, Math.max(this.loginDeadline(ctx), this.clock.now() + LOGIN_STEP_GRACE_MS));
+        if (!ctx.graceUsed) {
+          ctx.graceUsed = true;
+          ctx.loginDeadline = Math.max(this.loginDeadline(ctx), this.clock.now() + LOGIN_STEP_GRACE_MS);
+        }
+        await this.waitOnPage(ctx, 'login', r.state, this.loginDeadline(ctx));
         return;
       }
       return fail('layout_changed');
@@ -892,8 +930,12 @@ export class RefreshEngine {
     try {
       await this.host.fill(selector, value, this.guard(ctx, now.state), ctx.run.signal);
     } catch (e) {
-      if (e instanceof PageChangedError) return false;
-      throw e;
+      if (!(e instanceof PageChangedError)) throw e;
+      // The host refused on a page that did not change: a blocker showed. Stop rather than
+      // resolve and offer the secret again and again.
+      const after = await this.read(ctx);
+      if (SAME(after.state, now.state)) fail(after.c.view === 'security_prompt' ? 'security_prompt' : 'layout_changed');
+      return false;
     }
     return true;
   }
@@ -937,17 +979,21 @@ export class RefreshEngine {
     }
   }
 
-  private async perform(ctx: StepCtx, action: Action, at: PageState): Promise<void> {
+  /** Returns whether the host acted (false: it refused because the page changed or a blocker showed). */
+  private async perform(ctx: StepCtx, action: Action, at: PageState): Promise<boolean> {
     switch (action.type) {
-      case 'click':
+      case 'click': {
         this.act(ctx, `Click "${safeLabel(action.label)}"`);
+        let acted = true;
         try {
           await this.host.click(action.selector, this.guard(ctx, at), ctx.run.signal);
         } catch (e) {
           if (!(e instanceof PageChangedError)) throw e;
+          acted = false;
         }
         await this.settle(ctx);
-        return;
+        return acted;
+      }
       case 'navigate':
         this.assertAllowedUrl(ctx.adapter, action.url);
         this.act(ctx, `Open ${safeLabel(action.label)}`);
@@ -955,13 +1001,15 @@ export class RefreshEngine {
           await this.host.navigate(action.url, this.guard(ctx, at), ctx.run.signal);
         } catch (e) {
           if (!(e instanceof PageChangedError)) throw e;
+          await this.settle(ctx);
+          return false;
         }
         await this.settle(ctx);
-        return;
+        return true;
       case 'waitFor':
         this.act(ctx, `Wait for ${safeLabel(action.label)}`);
         await this.host.waitFor(action.condition, Math.min(action.timeoutMs, this.opts.userWaitMs), ctx.run.signal);
-        return;
+        return true;
     }
   }
 
@@ -1327,6 +1375,8 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_LOGOUT_CLICKS = 2;
 /** In autofill, a login page with nothing to fill gets at least this long, even late in the login window. */
 const LOGIN_STEP_GRACE_MS = 60_000;
+/** One control on one document: enough for popups the page shows one after another in place. */
+const MAX_CLICKS_PER_DOC = 3;
 
 const docKey = (s: PageState) => `${s.loadId}|${s.navSeq}`;
 

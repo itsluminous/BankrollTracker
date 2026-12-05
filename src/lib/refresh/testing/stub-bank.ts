@@ -40,12 +40,15 @@ const PAGES = {
   [`${STUB}/radio`]: page('<p id="interim">Choose</p><input type="radio" id="pick"><button id="next">Next</button>'),
   // Two popups that a single-page app shows one after the other in the same document.
   [`${STUB}/app/popup1`]: page('<div id="home"><a id="acc">Accounts</a></div><div role="dialog"><p>First tip</p><button id="later">Later</button></div>'),
+  // A page whose markup keeps changing (a clock) while a click on it does nothing.
+  [`${STUB}/app/tick1`]: page('<div id="home"><a id="acc">Accounts</a><span>10:00:01</span></div>'),
+  [`${STUB}/app/tick2`]: page('<div id="home"><a id="acc">Accounts</a><span>10:00:02</span></div>'),
   [`${STUB}/app/popup2`]: page('<div id="home"><a id="acc">Accounts</a></div><div role="dialog"><p>Second tip</p><button id="later">Later</button></div>'),
 };
 
 export interface StubScenario {
   /** Where Log in goes when the credentials are right. */
-  afterLogin?: '/step' | '/wait' | '/app/home' | '/app/reset' | '/radio' | '/app/popup1';
+  afterLogin?: '/step' | '/wait' | '/app/home' | '/app/reset' | '/radio' | '/app/popup1' | '/app/tick1';
   /** The login URL already shows a logged-in page (a session still open). */
   sessionOpen?: boolean;
   /** Where the Accounts link goes. */
@@ -70,6 +73,8 @@ export function stubHost(clock: FakeClock, sc: StubScenario = {}, loginId = 'stu
   let popups = 0;
   on('/app/popup1', '#later', { decide: () => ({ morph: `${STUB}${++popups === 1 ? '/app/popup2' : '/app/home'}` }) });
   on('/app/popup1', STUB_SEL.accounts, { goto: `${STUB}/app/accounts` });
+  let ticks = 0;
+  on('/app/tick1', STUB_SEL.accounts, { decide: () => ({ morph: `${STUB}${++ticks % 2 ? '/app/tick2' : '/app/tick1'}` }) });
   on('/app/home', STUB_SEL.accounts, { goto: `${STUB}${sc.accountsTo ?? '/app/accounts'}` });
   for (const u of ['/app/home', '/app/accounts']) on(u, STUB_SEL.logout, { goto: `${STUB}${sc.logoutTo ?? '/app/confirm'}` });
   for (const u of ['/app/confirm', '/app/confirm-blocked']) on(u, STUB_SEL.logoutYes, { goto: `${STUB}/app/bye` });

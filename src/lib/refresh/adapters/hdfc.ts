@@ -106,10 +106,14 @@ const OWN_DIALOG_BUTTONS = [SEL.doItLater, SEL.proceedHere, SEL.logoutConfirm];
  * buttons blocks: the real reset modal's markup is not known, and every other dialog stops the
  * read anyway. (A dialog that does hold one of those buttons is judged by its text at the read.)
  */
+/** Inside an element its own markup hides: not showing, so not a blocker. */
+const HIDDEN_ANCESTOR = ':not(:is([hidden], [inert], [aria-hidden="true"], [style*="display: none"], [style*="display:none"]) *)';
 const BLOCKERS: readonly string[] = [
-  `${SEL.passwordUpdateForm}${NOT_HIDDEN}`,
-  ...SHOWING_DIALOGS.map((d) => `${d} ${SEL.resetPassword}`),
-  ...SHOWING_DIALOGS.map((d) => `${d}${OWN_DIALOG_BUTTONS.map((b) => `:not(:has(${b}))`).join('')}`),
+  `${SEL.passwordUpdateForm}${NOT_HIDDEN}${HIDDEN_ANCESTOR}`,
+  ...SHOWING_DIALOGS.map((d) => `${d}${HIDDEN_ANCESTOR} ${SEL.resetPassword}`),
+  ...SHOWING_DIALOGS.map(
+    (d) => `${d}${HIDDEN_ANCESTOR}${OWN_DIALOG_BUTTONS.map((b) => `:not(:has(${b}))`).join('')}`,
+  ),
 ];
 
 /** In a dialog: any mention of a password (a reset, change or expiry prompt), or a security warning. */
@@ -277,7 +281,10 @@ function noticeOf(doc: Document, view: View): PageNotice | undefined {
  */
 function signInTap(doc: Document, tapped: readonly string[]): Action | null {
   if (hasCredentialField(doc)) return null;
-  if (shown(doc, SEL.proceedHere, /^proceed here$/i)) return { type: 'click', selector: SEL.proceedHere, label: 'Proceed Here' };
+  // Each button once per page: a Get OTP tapped twice would send a second OTP.
+  if (!tapped.includes(SEL.proceedHere) && shown(doc, SEL.proceedHere, /^proceed here$/i)) {
+    return { type: 'click', selector: SEL.proceedHere, label: 'Proceed Here' };
+  }
   const sms = smsRadio(doc);
   // A radio's checked state is a live property the snapshot may not show: once tapped on this
   // page, it counts as chosen.
@@ -285,7 +292,7 @@ function signInTap(doc: Document, tapped: readonly string[]): Action | null {
   if (sms && sel && isActionable(sms) && !checked(sms) && !tapped.includes(sel)) {
     return { type: 'click', selector: sel, label: 'SMS option' };
   }
-  if (shown(doc, SEL.getOtp, /^get otp$/i)) return { type: 'click', selector: SEL.getOtp, label: 'Get OTP' };
+  if (!tapped.includes(SEL.getOtp) && shown(doc, SEL.getOtp, /^get otp$/i)) return { type: 'click', selector: SEL.getOtp, label: 'Get OTP' };
   return null;
 }
 
@@ -395,12 +402,14 @@ export function urlStateOf(url: string): UrlState {
   }
   if (u.origin !== ORIGIN) return 'unknown';
   const p = u.pathname;
-  // Keycloak's required actions (a new password, and any other it forces) are the bank stopping
-  // the login: guess, live-check item.
+  // Keycloak's required action for a password is the bank's reset prompt (guess: live-check item).
+  // Another required action (terms, profile) is a sign-in page the person handles; the app clicks
+  // nothing on it.
   const action = (u.searchParams.get('execution') ?? u.searchParams.get('kc_action') ?? '').toUpperCase();
-  if (p.startsWith('/auth/realms/retail/') && (action === 'UPDATE_PASSWORD' || p.includes('/login-actions/required-action'))) return 'security_prompt';
-  if (p === '/retail-app' || p === '/retail-app/') return 'pre_login';
+  if (p.startsWith('/auth/realms/retail/') && action.includes('PASSWORD')) return 'security_prompt';
   if (p.startsWith('/auth/realms/retail/')) return 'pre_login';
+  // /retail-app/ itself only hands over to sign-in or, with a session open, to the app: neither yet.
+  if (p === '/retail-app' || p === '/retail-app/') return 'unknown';
   // Where sign-in hands over to the app: not logged in yet, so the engine keeps waiting.
   if (/^\/retail-app\/select-context\/?$/.test(p)) return 'unknown';
   // Only the logged-in pages the reads use; a logout, error or other app route is not proof of a login.
@@ -521,7 +530,12 @@ export const hdfcAdapter: BankAdapter = {
     const doc = page.doc;
     const dialogs = visibleDialogs(doc);
     const confirm = shown(doc, SEL.logoutConfirm, /^log ?out$/i);
-    const asksToLogOut = (d: Element) => /\b(sure|confirm)\b/i.test(text(d)) && /log ?out/i.test(text(d));
+    // The confirmation is a dialog that is about logging out (its wording is a guess, so any).
+    const asksToLogOut = (d: Element) => {
+      const body = d.cloneNode(true) as Element;
+      for (const b of Array.from(body.querySelectorAll('button, a'))) b.remove();
+      return /log ?out|sign ?out/i.test(text(body));
+    };
     if (confirm && dialogs.length === 1 && dialogs[0].contains(confirm) && asksToLogOut(dialogs[0])) {
       return { type: 'click', selector: SEL.logoutConfirm, label: 'Confirm logout' };
     }

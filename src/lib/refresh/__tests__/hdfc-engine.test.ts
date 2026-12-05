@@ -350,3 +350,14 @@ describe('HDFC end to end: review round 1 (code-review.md)', () => {
     expect(fd.finishedAt! - fd.startedAt!).toBeLessThan(5 * 60 * 1000);
   });
 });
+
+describe('HDFC end to end: review round 2 (code-review.md)', () => {
+  it.each<LoginMode>(['user_types', 'autofill'])('R2-SESSION (%s): a session open behind a late client-side redirect is session_open; nothing is filled, clicked or saved', async (mode) => {
+    const r = hdfcRig(mode, { scenario: { sessionOpen: 'late' }, person: false });
+    const summary = await r.run();
+    expect(summary.steps[0]).toMatchObject({ status: 'failed', errorCode: 'session_open' });
+    expect(fills(r.host)).toEqual([]);
+    expect(r.host.clicks()).toEqual([]);
+    expect(r.sink.saves).toEqual([]);
+  });
+});

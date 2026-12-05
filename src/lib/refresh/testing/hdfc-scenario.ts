@@ -57,8 +57,8 @@ export interface HdfcScenario {
    * and Do It Later popups replace each other in place (same URL and load).
    */
   spa?: boolean;
-  /** /retail-app/ lands on a logged-in dashboard: a session is still open. */
-  sessionOpen?: boolean;
+  /** /retail-app/ lands on a logged-in dashboard: a session is still open. 'late': via select-context, after a moment. */
+  sessionOpen?: boolean | 'late';
 }
 
 export function hdfcHost(clock: FakeClock, sc: HdfcScenario = {}, loginIds: string[] = ['hdfc-1']): FakeHost {
@@ -165,11 +165,16 @@ export function hdfcHost(clock: FakeClock, sc: HdfcScenario = {}, loginIds: stri
   const secrets: Record<string, { username: string; password: string }> = {};
   for (const id of loginIds) secrets[id] = { username: SENTINEL.username, password: sc.password ?? SENTINEL.password };
 
+  if (sc.sessionOpen === 'late') {
+    void clock.sleep(1500).then(() => {
+      if (host.currentUrl === selectContext) host.userNavigate(dashboard);
+    });
+  }
   host = new FakeHost({
     pages,
     clicks,
     // /retail-app/ sends the browser to the Keycloak sign-in page.
-    redirects: { [`${HDFC}/retail-app/`]: sc.sessionOpen ? dashboard : urlOf('login') },
+    redirects: { [`${HDFC}/retail-app/`]: sc.sessionOpen === 'late' ? selectContext : sc.sessionOpen ? dashboard : urlOf('login') },
     secrets: fixedSecrets(secrets),
     clock,
   });

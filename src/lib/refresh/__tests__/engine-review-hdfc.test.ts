@@ -75,3 +75,36 @@ describe('review: logout reads only logged-in pages', () => {
     expect(r.host.currentUrl).toBe(`${STUB}/login`);
   });
 });
+
+describe('review round 2: engine', () => {
+  it('R2-CAP: a click that does nothing on a page whose markup keeps changing is made at most 3 times, then layout_changed', async () => {
+    const { r } = rigOf('user_types', { afterLogin: '/app/tick1' }, { typesCredentials: true });
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual(['login=done', 'balance:1234=failed(layout_changed)']);
+    expect(r.host.clicks().filter((s) => s === STUB_SEL.accounts)).toHaveLength(3);
+  });
+
+  it('R2-GRACE: the grace for a late page is given once; a person who never finishes still times out near the window', async () => {
+    const { r } = rigOf('autofill', { afterLogin: '/wait' }, { typesCredentials: false, tapLoginAfterMs: 290_000, leaveWaitPage: false });
+    const t0 = r.clock.now();
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual(['login=failed(login_timeout)', 'balance:1234=skipped(login_failed)']);
+    expect(summary.steps[0].finishedAt! - t0).toBeLessThan(5 * 60 * 1000 + 90_000);
+  });
+
+  it('R2-FILL: a fill the host refuses because a blocker shows on an unchanged page stops the step after one try', async () => {
+    const { r } = rigOf('autofill', {}, { typesCredentials: false });
+    // The blocker appears right after the engine first reads the login page, before it fills.
+    let shown = false;
+    r.host.onSnapshot = (snap) => {
+      if (!shown && snap.url === `${STUB}/login`) {
+        shown = true;
+        r.host.pageOverlay('<div class="blocker"></div>');
+      }
+    };
+    const summary = await r.run();
+    expect(summary.steps[0]).toMatchObject({ status: 'failed', errorCode: 'layout_changed' });
+    expect(r.host.log.filter((a) => a.op === 'refused')).toHaveLength(1);
+    expect(fills(r.host)).toEqual([]);
+  });
+});

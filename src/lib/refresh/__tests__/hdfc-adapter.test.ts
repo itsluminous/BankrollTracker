@@ -102,8 +102,8 @@ describe('HDFC parsing', () => {
 
 describe('HDFC URLs', () => {
   it.each([
-    [`${O}/retail-app/`, 'pre_login'],
-    [`${O}/retail-app`, 'pre_login'],
+    [`${O}/retail-app/`, 'unknown'],
+    [`${O}/retail-app`, 'unknown'],
     [`${O}/auth/realms/retail/protocol/openid-connect/auth?client_id=bb-web-client&state=PLACEHOLDER`, 'pre_login'],
     [`${O}/auth/realms/retail/login-actions/authenticate?tab_id=PLACEHOLDER`, 'pre_login'],
     [`${O}/auth/realms/retail/login-actions/required-action?execution=UPDATE_PASSWORD`, 'security_prompt'],
@@ -385,10 +385,12 @@ describe('HDFC review round 1 (code-review.md)', () => {
     expect(hdfcAdapter.next(BALANCE, blank, hdfcAdapter.classify(blank))).toEqual({ type: 'blocked', reason: 'unknown_page' });
   });
 
-  it('R-URL: only the pages the reads use are logged in; any Keycloak required action is a security prompt', () => {
+  it('R-URL: only the pages the reads use are logged in; a Keycloak password action is a security prompt', () => {
     for (const p of ['/retail-app/logout', '/retail-app/error', '/retail-app/profile', '/retail-app/select-context']) expect(hdfcAdapter.urlState(`${O}${p}`)).toBe('unknown');
     for (const p of ['/retail-app/dashboard', '/retail-app/accounts/', '/retail-app/deposits/fixed']) expect(hdfcAdapter.urlState(`${O}${p}`)).toBe('post_login');
-    expect(hdfcAdapter.urlState(`${O}/auth/realms/retail/login-actions/required-action?execution=CONFIGURE_TOTP`)).toBe('security_prompt');
+    // Another required action is a sign-in page the person handles; a password one is the reset prompt.
+    expect(hdfcAdapter.urlState(`${O}/auth/realms/retail/login-actions/required-action?execution=CONFIGURE_TOTP`)).toBe('pre_login');
+    expect(hdfcAdapter.urlState(`${O}/auth/realms/retail/login-actions/required-action?execution=UPDATE_PASSWORD`)).toBe('security_prompt');
   });
 
   it('R-LOGOUT: never from an unknown page, and only into a dialog that asks to log out', () => {
@@ -420,5 +422,36 @@ describe('HDFC review round 1 (code-review.md)', () => {
   it('R-DUP: two visible copies of a nav target are not clicked (the click would hit the first match)', () => {
     const two = dash('<nav><a data-role="nav-accounts" href="#">Accounts</a></nav>');
     expect(hdfcAdapter.next(BALANCE, two.page, two.c)).toEqual({ type: 'blocked', reason: 'unknown_page' });
+  });
+});
+
+describe('HDFC review round 2 (code-review.md)', () => {
+  const dash = (extra: string) => {
+    const p = parsePage(fx('desktop/dashboard.html').url, fx('desktop/dashboard.html').html.replace('</body>', `${extra}</body>`));
+    return { page: p, c: hdfcAdapter.classify(p) };
+  };
+  it('R2-LIMITS: the blockers fit the Android plugin (at most 16 selectors of at most 512 characters)', () => {
+    expect(hdfcAdapter.blockers.length).toBeLessThanOrEqual(16);
+    for (const b of hdfcAdapter.blockers) expect(b.length).toBeLessThanOrEqual(512);
+  });
+
+  it('R2-HIDDEN: a dialog inside a container its markup hides is not a blocker', () => {
+    const p = dash('<div hidden><div role="dialog"><p>Template</p></div></div>');
+    expect(p.c.view).toBe('home');
+    expect(hdfcAdapter.blockers.some((b) => p.page.doc.querySelector(b))).toBe(false);
+  });
+
+  it('R2-ONCE: Get OTP and Proceed Here are tapped once per page; after that the page is the person\'s', () => {
+    const otp = parsed('desktop/otp-method-sms.html');
+    expect(hdfcAdapter.next({ kind: 'login', mode: 'autofill', tapped: ['button[data-role="get-otp"]'] }, otp.page, otp.c)).toEqual(NEEDS_LOGIN);
+    const ph = parsed('desktop/proceed-here.html');
+    expect(hdfcAdapter.next({ kind: 'login', mode: 'autofill', tapped: ['button[data-role="proceed-here"]'] }, ph.page, ph.c)).toEqual(NEEDS_LOGIN);
+  });
+
+  it('R2-CONFIRM: a logout confirmation in other words is accepted; a dialog not about logging out is not', () => {
+    const ok = dash('<div role="dialog"><p>Do you want to log out of NetBanking?</p><button data-role="logout-confirm">Logout</button></div>');
+    expect(hdfcAdapter.logout!(ok.page, ok.c)).toEqual(click('button[data-role="logout-confirm"]', 'Confirm logout'));
+    const not = dash('<div role="dialog"><p>Your session will expire soon.</p><button data-role="logout-confirm">Logout</button></div>');
+    expect(hdfcAdapter.logout!(not.page, not.c)).toBeNull();
   });
 });
