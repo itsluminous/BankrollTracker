@@ -84,6 +84,11 @@ export interface BankAdapter {
   /** Highest login mode the engine may use for this bank (HDFC: user_types). */
   maxLoginMode: LoginMode;
   /**
+   * CAPTCHA tries in one window, when the bank needs fewer than the engine's
+   * default (a bank that may count a wrong CAPTCHA toward locking the login).
+   */
+  maxCaptchaAttempts?: number;
+  /**
    * Selectors that match the bank's security prompt. Sent with every action so
    * the host refuses to act if the prompt appeared after the engine's read.
    */

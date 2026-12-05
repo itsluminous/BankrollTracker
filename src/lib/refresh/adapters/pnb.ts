@@ -62,7 +62,8 @@ const SEL = {
   manageAccounts: '[id="Manage_Accounts"] > a', // from PNB.py (hovered there)
   mobileMenu: '[id="mobileMenuToggle"]', // guess
   accountSummaryItem: '[id="Account-Details_Account-Summary"]', // from PNB.py
-  dialog: '[role="dialog"], [role="alertdialog"], [aria-modal="true"], .modal',
+  // Role and aria only: a class such as .modal also matches templates that CSS keeps hidden.
+  dialog: '[role="dialog"], [role="alertdialog"], [aria-modal="true"]',
   popupOk: '[id="POPUP_OK"]', // guess: PNB.py clicks the button named "OK"
   // Account Summary (from PNB.py). PNB.py's selector was "#SummaryList tr.listwhiterow, tr.listgreyrow",
   // whose second part is not scoped, so rows are taken wherever they are, as long as they carry PNB's
@@ -154,11 +155,18 @@ function summaryRows(doc: Document): Element[] {
   return Array.from(doc.querySelectorAll(SEL.summaryRowCandidates)).filter((row) => row.querySelector(SEL.rowType));
 }
 
-/** The row's index in PNB's ...ARRAY[i] ids, from the link that opens it. */
+/**
+ * The row's index in PNB's ...ARRAY[i] ids, from the link that opens it. '' (so the engine fails
+ * the step) when that id is not unique on the page, for example if a second table restarts at 0.
+ */
 function rowIndex(row: Element): string {
   const id = row.querySelector(SEL.rowName)?.getAttribute('id') ?? '';
-  return /\[(\d{1,4})\]$/.exec(id)?.[1] ?? '';
+  const index = /\[(\d{1,4})\]$/.exec(id)?.[1] ?? '';
+  if (!index) return '';
+  return row.ownerDocument.querySelectorAll(nameLink(index)).length === 1 ? index : '';
 }
+
+const nameLink = (index: string) => `[id="HREF_AccountSummaryFG.ACCOUNT_NAME_ARRAY[${index}]"]`;
 
 function accountNumberText(row: Element): string {
   const head = text(row.querySelector(SEL.rowNumber));
@@ -170,9 +178,18 @@ function layoutOf(doc: Document): Layout {
   return doc.querySelector(MOBILE_MARKER) ? 'mobile' : 'desktop';
 }
 
+/** A visible forced password change or reset. A hidden template or a menu link does not count. */
 function isSecurityPrompt(doc: Document): boolean {
-  if (doc.querySelector(SEL.securityForm) || doc.querySelector(SEL.securityButton)) return true;
-  return Array.from(doc.querySelectorAll(SEL.dialog)).some((d) => SECURITY_TEXT.test(text(d)));
+  if (shown(doc, SEL.securityForm)) return true;
+  const showing = (el: Element) => isActionable(el) && !!el.closest(`form, ${SEL.dialog}`);
+  if (Array.from(doc.querySelectorAll(SEL.securityButton)).some(showing)) return true;
+  return visibleDialogs(doc).some((d) => SECURITY_TEXT.test(text(d)));
+}
+
+/** Visible dialogs, outermost only (a dialog nested in another is one dialog). */
+function visibleDialogs(doc: Document): Element[] {
+  const all = Array.from(doc.querySelectorAll(SEL.dialog)).filter((d) => isActionable(d));
+  return all.filter((d) => !all.some((o) => o !== d && o.contains(d)));
 }
 
 function classifyView(doc: Document): View {
@@ -197,7 +214,8 @@ function classifyView(doc: Document): View {
 function noticeOf(doc: Document, view: View): PageNotice | undefined {
   if (view !== 'login' && view !== 'otp') return undefined;
   const err = Array.from(doc.querySelectorAll(SEL.errorMessage)).map(text).join(' ');
-  if (/\b(has been|is|been|are) (temporarily |permanently )?(locked|disabled|blocked)\b|\blocked out\b/i.test(err)) return 'locked';
+  const warnsOfLock = /\b(will be|before|after|until|attempts? (left|remaining))\b[^.]{0,60}\b(locked|disabled|blocked)\b/i.test(err);
+  if (!warnsOfLock && /\b(has been|is|been|are) (temporarily |permanently )?(locked|disabled|blocked)\b|\blocked out\b/i.test(err)) return 'locked';
   if (view === 'login' && /user ?id|password|credential/i.test(err)) return 'bad_credentials';
   if (view === 'otp' && /\botp\b|one time password/i.test(err)) return 'wrong_otp';
   if (view === 'login' && /captcha|characters shown/i.test(err)) return 'wrong_captcha';
@@ -211,7 +229,7 @@ function noticeOf(doc: Document, view: View): PageNotice | undefined {
  * its own OK button; any other dialog stops the read and nothing on it is clicked.
  */
 function dialogStep(doc: Document): Action | Stage | null {
-  const dialogs = Array.from(doc.querySelectorAll(SEL.dialog)).filter((d) => isActionable(d));
+  const dialogs = visibleDialogs(doc);
   if (dialogs.length === 0) return null;
   const ok = dialogs.length === 1 && INFO_POPUP_TEXT.test(text(dialogs[0])) ? dialogs[0].querySelector(SEL.popupOk) : null;
   if (ok && isActionable(ok)) return { type: 'click', selector: SEL.popupOk, label: 'OK' };
@@ -239,6 +257,9 @@ export const pnbAdapter: BankAdapter = {
   // No separate CAPTCHA page (it is in the password form); one summary page serves balances and FDs.
   views: ['login', 'otp', 'home', 'accounts', 'fd_detail', 'security_prompt', 'unknown'],
   maxLoginMode: 'auto',
+  // Each CAPTCHA try re-submits the password, and PNB warns it locks the User ID after 3 invalid
+  // attempts; whether a wrong CAPTCHA counts is not known, so stay below that.
+  maxCaptchaAttempts: 2,
   blockers: [SEL.securityForm, SEL.securityButton],
   fdsUnlinked: true,
 
@@ -350,14 +371,17 @@ export const pnbAdapter: BankAdapter = {
     },
     open(page: ParsedPage, ref: string): Action | null {
       if (!/^\d{1,4}$/.test(ref)) return null;
-      const selector = `[id="HREF_AccountSummaryFG.ACCOUNT_NAME_ARRAY[${ref}]"]`;
+      const selector = nameLink(ref);
+      if (page.doc.querySelectorAll(selector).length !== 1) return null;
       return shown(page.doc, selector) ? { type: 'click', selector, label: 'Open deposit' } : null;
     },
     // No amount is compared: the detail page's principal and the summary's balance can differ
-    // (interest added), so the deposit's own number confirms the right row was opened.
+    // (interest added), so the deposit's own number confirms the right row was opened. Without
+    // that number, or under a dialog, nothing is read (an empty date fails the step).
     read(page: ParsedPage): FdDetail {
       const l4 = last4(text(page.doc.querySelector(SEL.fdNumber)));
-      return { maturityDate: parseDate(text(page.doc.querySelector(SEL.fdMaturity))), ...(l4 ? { last4: l4 } : {}) };
+      if (!l4 || dialogStep(page.doc)) return { maturityDate: '' };
+      return { maturityDate: parseDate(text(page.doc.querySelector(SEL.fdMaturity))), last4: l4 };
     },
   },
 };

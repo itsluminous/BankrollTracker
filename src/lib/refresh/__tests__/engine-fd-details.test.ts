@@ -273,7 +273,8 @@ describe('RefreshEngine: review round 1 (code-review.md)', () => {
   it('R4: a detail page showing another deposit number than the row is layout_changed', async () => {
     const r = run({
       fds: [{ amt: '50,000.00', mat: '15/03/2027', no: '9001' }],
-      detail: { 0: page('<div id="fd-detail"><span id="no">9999</span><span id="mat">15/03/2027</span><a id="back">Back</a></div>') },
+      // Same amount as the row, so only the deposit number can fail it.
+      detail: { 0: page('<div id="fd-detail"><span id="no">9999</span><span id="amt">50,000.00</span><span id="mat">15/03/2027</span><a id="back">Back</a></div>') },
     });
     const summary = await r.run();
     expect(summary.steps[2]).toMatchObject({ status: 'failed', errorCode: 'layout_changed' });
@@ -322,5 +323,27 @@ describe('RefreshEngine: review round 1 (code-review.md)', () => {
       'balance:2222=failed(layout_changed)',
     ]);
     expect(r.host.clicks().filter((s) => s === 'a#summary')).toHaveLength(3);
+  });
+});
+
+describe('RefreshEngine: review round 2 (code-review.md)', () => {
+  it('S1: a detail page the adapter is blocked on (a dialog) fails the step before anything is read from it', async () => {
+    const wary: BankAdapter = {
+      ...detailAdapter,
+      next: (g, p, c) => (c.view === 'fd_detail' && p.doc.querySelector('#dlg') ? { type: 'blocked', reason: 'unknown_page' } : detailAdapter.next(g, p, c)),
+    };
+    let reads = 0;
+    const counting: BankAdapter = { ...wary, fdDetails: { ...wary.fdDetails!, read: (p) => (reads++, wary.fdDetails!.read(p)) } };
+    const r = run(
+      {
+        fds: [{ amt: '50,000.00', mat: '15/03/2027' }],
+        detail: { 0: page('<div id="fd-detail"><div id="dlg"></div><span id="amt">50,000.00</span><span id="mat">15/03/2027</span><a id="back">Back</a></div>') },
+      },
+      counting,
+    );
+    const summary = await r.run();
+    expect(summary.steps[2]).toMatchObject({ status: 'failed', errorCode: 'layout_changed' });
+    expect(reads).toBe(0);
+    expect(r.sink.saves[0].fds).toBeUndefined();
   });
 });

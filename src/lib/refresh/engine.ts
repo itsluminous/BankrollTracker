@@ -558,7 +558,7 @@ export class RefreshEngine {
       if (ctx.mode === 'autofill') {
         // The user typed that CAPTCHA on the page; count it.
         ctx.captcha.attempts += 1;
-        if (ctx.captcha.attempts >= this.opts.maxCaptchaAttempts) fail('captcha_wrong');
+        if (ctx.captcha.attempts >= this.captchaCap(ctx)) fail('captcha_wrong');
       }
     } else if (wrongCaptcha && !form.captcha) {
       fail('login_rejected');
@@ -590,6 +590,12 @@ export class RefreshEngine {
       return;
     }
     await this.submitOnce(ctx, state, form.submit, 'Submit login');
+  }
+
+  /** CAPTCHA tries per window: the engine's cap, lowered by the adapter when its bank needs fewer. */
+  private captchaCap(ctx: StepCtx): number {
+    const own = ctx.adapter.maxCaptchaAttempts;
+    return typeof own === 'number' && Number.isInteger(own) && own >= 1 ? Math.min(own, this.opts.maxCaptchaAttempts) : this.opts.maxCaptchaAttempts;
   }
 
   private loginDeadline(ctx: StepCtx): number {
@@ -637,7 +643,7 @@ export class RefreshEngine {
     wrongNotice: boolean,
   ): Promise<{ value: string; state: PageState } | null> {
     const state = kind === 'otp' ? ctx.otp : ctx.captcha;
-    const max = kind === 'otp' ? 1 : this.opts.maxCaptchaAttempts;
+    const max = kind === 'otp' ? 1 : this.captchaCap(ctx);
     if (kind === 'otp' && (wrongNotice || state.attempts > 0)) fail('otp_wrong');
     if (kind === 'captcha' && state.attempts >= max) fail('captcha_wrong');
     const deadline = (state.deadline ??= this.clock.now() + this.opts.userWaitMs);
@@ -964,6 +970,9 @@ export class RefreshEngine {
       if (d.c.notice === 'locked') fail('locked');
       if (d.c.view === 'login') fail('session_lost');
       if (d.c.view !== 'fd_detail') fail('layout_changed');
+      // A dialog or prompt on the detail page stops the read before anything is taken from it.
+      const verdict = ctx.adapter.next(goal, d.page, d.c);
+      if (verdict.type === 'blocked') fail(verdict.reason === 'security_prompt' ? 'security_prompt' : verdict.reason === 'locked' ? 'locked' : 'layout_changed');
       const detail = reader.read(d.page);
       if (detail.principal !== undefined && !sameAmount(detail.principal, row.principal)) fail('layout_changed');
       if (row.last4 !== undefined && detail.last4 !== undefined && detail.last4 !== row.last4) fail('layout_changed');

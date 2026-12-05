@@ -218,3 +218,30 @@ describe('RefreshEngine: a combined login form (review round 1, R8)', () => {
     expect(r.host.clicks()).toEqual(['#both-go']);
   });
 });
+
+describe('RefreshEngine: an adapter may lower the CAPTCHA tries (review round 2, S6)', () => {
+  it('two tries when the adapter says 2', async () => {
+    const r = adapterRig({
+      adapter: { ...twoStepAdapter(), maxCaptchaAttempts: 2 },
+      host: (c) => twoStepHost(c),
+      logins: [login()],
+      answers: [{ value: 'AAAA' }, { value: 'BBBB' }, { value: 'CCCC' }],
+    });
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual(['login=failed(captcha_wrong)']);
+    expect(r.prompter.requests.map((q) => q.maxAttempts)).toEqual([2, 2]);
+    expect(r.host.clicks().filter((s) => s === '#pw-go')).toHaveLength(2);
+  });
+
+  it('never more than the engine cap, whatever the adapter says', async () => {
+    const r = adapterRig({
+      adapter: { ...twoStepAdapter(), maxCaptchaAttempts: 9 },
+      host: (c) => twoStepHost(c),
+      logins: [login()],
+      answers: [{ value: 'AAAA' }, { value: 'BBBB' }, { value: 'CCCC' }, { value: 'DDDD' }],
+    });
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual(['login=failed(captcha_wrong)']);
+    expect(r.prompter.requests).toHaveLength(3);
+  });
+});

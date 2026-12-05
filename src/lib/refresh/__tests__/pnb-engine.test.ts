@@ -182,11 +182,15 @@ describe('PNB end to end: failures', () => {
     expect(fills(r.host)).toEqual([SEL.userId]);
   });
 
-  it('three wrong CAPTCHAs are captcha_wrong', async () => {
+  it('two wrong CAPTCHAs are captcha_wrong: PNB allows two tries, below its 3-attempt lock', async () => {
     const r = pnbRig({ answers: [{ value: 'AAAA' }, { value: 'BBBB' }, { value: 'CCCC' }] });
     const summary = await r.run();
     expect(summary.steps[0]).toMatchObject({ status: 'failed', errorCode: 'captcha_wrong' });
-    expect(r.prompter.requests.map((q) => q.attempt)).toEqual([1, 2, 3]);
+    expect(r.prompter.requests.map((q) => [q.attempt, q.maxAttempts])).toEqual([
+      [1, 2],
+      [2, 2],
+    ]);
+    expect(r.host.clicks().filter((s) => s === SEL.loginSubmit)).toHaveLength(2);
   });
 
   it('a wrong OTP is otp_wrong, with no second OTP submit', async () => {

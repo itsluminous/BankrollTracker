@@ -342,7 +342,7 @@ describe('PNB review round 1 (code-review.md)', () => {
     expect(next('desktop/summary-dialog.html', BALANCE)).toEqual({ type: 'blocked', reason: 'unknown_page' });
     expect(next('desktop/summary-dialog.html', FDS)).toEqual({ type: 'blocked', reason: 'unknown_page' });
     const fd = fx('desktop/fd-1.html');
-    const covered = parsePage(fd.url, fd.html.replace('</body>', '<div class="modal">Session will expire soon</div></body>'));
+    const covered = parsePage(fd.url, fd.html.replace('</body>', '<div role="dialog">Session will expire soon</div></body>'));
     expect(pnbAdapter.next(FDS, covered, pnbAdapter.classify(covered))).toEqual({ type: 'blocked', reason: 'unknown_page' });
   });
 
@@ -371,5 +371,59 @@ describe('PNB review round 1 (code-review.md)', () => {
     expect(parseAmount('(-) 2,500.00')).toBeNaN();
     expect(parseAmount('-500.00 Cr.')).toBeNaN();
     expect(parseAmount('Rs. 1,000.00 Dr')).toBe(-1000);
+  });
+});
+
+describe('PNB review round 2 (code-review.md)', () => {
+  const page = (file: string, edit: (html: string) => string) => {
+    const f = fx(file);
+    return parsePage(f.url, edit(f.html));
+  };
+  const nextOn = (p: ReturnType<typeof parsePage>, goal: Goal) => pnbAdapter.next(goal, p, pnbAdapter.classify(p));
+
+  it('S1: nothing is read from an FD detail page under a dialog', () => {
+    const p = page('desktop/fd-1.html', (h) => h.replace('</body>', '<div role="dialog">Please update your email address.</div></body>'));
+    expect(pnbAdapter.fdDetails!.read(p)).toEqual({ maturityDate: '' });
+  });
+
+  it('S3: an FD detail page without the deposit number is not read', () => {
+    const p = page('desktop/fd-1.html', (h) => h.replace(/<span id="HREF_accountNumberOutput">[^<]*<\/span>/, ''));
+    expect(pnbAdapter.fdDetails!.read(p)).toEqual({ maturityDate: '' });
+  });
+
+  it('S4: a dialog template hidden in markup, or a plain .modal, does not block; a dialog nested in the known popup is one popup', () => {
+    const hidden = page('desktop/home.html', (h) => h.replace('</body>', '<div role="dialog" hidden><p>Session timeout</p></div><div class="modal">x</div></body>'));
+    expect(nextOn(hidden, BALANCE)).toMatchObject({ type: 'click', label: 'Manage Accounts' });
+    const nested = page('desktop/home-popup.html', (h) =>
+      h.replace('<div role="dialog" class="popup">', '<div aria-modal="true"><div role="dialog" class="popup">').replace('</button></div>', '</button></div></div>'),
+    );
+    expect(nextOn(nested, BALANCE)).toEqual({ type: 'click', selector: '[id="POPUP_OK"]', label: 'OK' });
+  });
+
+  it('S5: a "Change Password" menu link or a hidden reset dialog is not the security prompt', () => {
+    const link = page('desktop/home.html', (h) => h.replace('<li id="Fund_Transfer">', '<li><a id="CHANGE_PASSWORD">Change Password</a></li><li id="Fund_Transfer">'));
+    expect(pnbAdapter.classify(link).view).toBe('home');
+    const tpl = page('desktop/home.html', (h) => h.replace('</body>', '<div role="dialog" style="display: none"><p>Please reset your password.</p><button id="RESET_NOW">Reset</button></div></body>'));
+    expect(pnbAdapter.classify(tpl).view).toBe('home');
+    expect(parsed('desktop/security-prompt.html').c.view).toBe('security_prompt');
+    expect(parsed('mobile/security-prompt.html').c.view).toBe('security_prompt');
+  });
+
+  it('S8: when a row index id is not unique on the page, the row has no key and cannot be opened', () => {
+    const p = page('desktop/summary-split.html', (h) => h.replace('ACCOUNT_NAME_ARRAY[2]', 'ACCOUNT_NAME_ARRAY[0]'));
+    const rows = pnbAdapter.fdDetails!.list(p, account);
+    expect(rows[0].ref).toBe('');
+    expect(pnbAdapter.fdDetails!.open(p, '0')).toBeNull();
+  });
+
+  it('S10: a warning that the User ID will be locked is not a locked account', () => {
+    const p = page('desktop/login-wrong-captcha.html', (h) =>
+      h.replace('The CAPTCHA entered is incorrect. Please try again.', 'Incorrect CAPTCHA. 1 attempt left before your User ID is locked.'),
+    );
+    expect(pnbAdapter.classify(p).notice).not.toBe('locked');
+  });
+
+  it('S6: PNB allows two CAPTCHA tries', () => {
+    expect(pnbAdapter.maxCaptchaAttempts).toBe(2);
   });
 });
