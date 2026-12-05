@@ -11,3 +11,14 @@ describe('dev-only preview routes', () => {
     }
   });
 });
+
+describe('static export and the dev preview routes', () => {
+  // refresh-ui's preview page is force-dynamic (it reads fixtures and the query
+  // on the server); next dev refuses such a page while output is 'export'.
+  it('exports in every build phase but not under next dev', () => {
+    expect(nextConfig(PHASE_DEVELOPMENT_SERVER).output).toBeUndefined();
+    for (const phase of [PHASE_PRODUCTION_BUILD, PHASE_PRODUCTION_SERVER, PHASE_EXPORT, 'unknown']) {
+      expect(nextConfig(phase).output).toBe('export');
+    }
+  });
+});
