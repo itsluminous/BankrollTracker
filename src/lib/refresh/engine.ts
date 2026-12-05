@@ -622,9 +622,9 @@ export class RefreshEngine {
       if (rs.signal.aborted || (isAbortError(e) && rs.signal.aborted)) code = 'cancelled';
       else if (e instanceof StepFailure) code = e.code;
       else code = 'host_error';
-      // Defensive (no path reaches it today: session_open is only raised before any fill).
-      // session_open means no password went in, and attempts.ts does not count it, so a step that
-      // filled one is recorded as layout_changed, which is counted.
+      // Invariant kept here, not only by the fail sites: session_open means no password went in,
+      // and attempts.ts does not count it, so a step that filled one is recorded as layout_changed,
+      // which is counted.
       if (code === 'session_open' && (ctx.passwordCounted || ctx.credentialsFilled.has('password'))) code = 'layout_changed';
     } finally {
       // The step's OTP / CAPTCHA values go now, whatever happened.

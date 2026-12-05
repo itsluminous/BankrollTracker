@@ -111,6 +111,30 @@ describe('history across a date boundary, clock ahead (review round 3)', () => {
   });
 });
 
+describe("history across a date boundary, this device's own settle point (review round 4)", () => {
+  it('a login this device had accepted under the next date still settles its own earlier refusal', async () => {
+    const runs = new MemoryRefreshStore();
+    const clock = new FakeClock();
+    const login = hdfcLogin('hdfc-1', { loginMode: 'autofill' });
+    const store = new DeviceStore(runs);
+    const refusedRig = adapterRig({ adapter: hdfcAdapter, host: (c) => hdfcHost(c, { password: 'WRONG-PASS' }, [login.id]), logins: [login], store: store as unknown as MemoryRefreshStore, clock });
+    hdfcPerson(refusedRig.clock, refusedRig.host, { typesCredentials: false, tapsSignIn: true, typesOtp: false });
+    expect((await refusedRig.run({ recordDate: '2026-12-05' })).steps[0]).toMatchObject({ errorCode: 'login_rejected' });
+    await clearLoginBlock(store, login.id, '2026-12-05', clock.now());
+    clock.advance(60_000);
+    // Next day, the bank accepts the login on this device: its record settles at that step.
+    const ok = adapterRig({ adapter: hdfcAdapter, host: (c) => hdfcHost(c, {}, [login.id]), logins: [login], store: store as unknown as MemoryRefreshStore, clock });
+    hdfcPerson(ok.clock, ok.host, { typesCredentials: false, tapsSignIn: true, typesOtp: true });
+    expect((await ok.run({ recordDate: '2026-12-06' })).steps[0]).toMatchObject({ kind: 'login', status: 'done' });
+    // Then a run for the earlier date (the device's clock moved back): not blocked by the settled refusal.
+    const back = adapterRig({ adapter: hdfcAdapter, host: (c) => hdfcHost(c, {}, [login.id]), logins: [login], store: store as unknown as MemoryRefreshStore, clock });
+    hdfcPerson(back.clock, back.host, { typesCredentials: false, tapsSignIn: true, typesOtp: true });
+    const onBack = await back.run({ recordDate: '2026-12-05', mode: 'full' });
+    expect(onBack.steps[0]).toMatchObject({ kind: 'login', status: 'done' });
+    expect(onBack.blockedLogins).toEqual([]);
+  });
+});
+
 describe('a clear racing a cap lifted on another device (DbPolicyStore)', () => {
   it('writes only the attempts record: the lifted cap is not written back', async () => {
     const LOGIN = 'aaaaaaaa-0000-4000-8000-0000000000a1';

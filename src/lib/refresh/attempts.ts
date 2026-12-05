@@ -26,6 +26,13 @@ export type BlockCause = RefusalCode | 'attempts_used';
 /** Login step outcomes that show the bank accepted the password (the next page was the OTP page). */
 const ACCEPTED_CODES: readonly ErrorCode[] = ['otp_timeout', 'otp_wrong'];
 
+/**
+ * Accepted login steps from runs stored under a date after the record date (another device's
+ * clock or time zone ahead). They are in the history so this device's own settle point is found,
+ * but they never settle a count themselves. Keyed by the step objects loginStepHistory returns.
+ */
+const cannotSettle = new WeakSet<RefreshStep>();
+
 /** Runs looked at, per chain, when counting a login's earlier submits. */
 export const MAX_HISTORY_RUNS = 20;
 /** Days of run history looked at: the record date and the days before it (plus the day after, see loginStepHistory). */
@@ -68,7 +75,8 @@ export const basePolicy = (bankLoginId: string): LoginPolicy => ({
 /**
  * Login steps of the runs that matter for counting, newest first: the day's
  * latest run and its parent chain, the chain of `parentRunId`, and every
- * other run of the day (listRuns), for the record date, the day after it and each of the HISTORY_DAYS - 1 days before, sorted once across all
+ * other run of the day (listRuns), for the record date, the day after it
+ * (whose accepted steps settle nothing, see cannotSettle) and each of the HISTORY_DAYS - 1 days before, sorted once across all
  * of them. The walk stops at the first accepted step, so each step is placed
  * where it is least able to hide a refusal: an accepted step at its start
  * (the earliest the password can have been accepted), any other step at its
@@ -99,8 +107,9 @@ export async function loginStepHistory(
   };
   await day(recordDate, parentRunId);
   // The day after too: another device whose clock or time zone is ahead may already store its runs
-  // under the next date. A refusal there must still be seen here; an accepted step there is left
-  // out, because a clock that is ahead could place it above a later refusal and settle it.
+  // under the next date. A refusal there must still be seen here. An accepted step of a later date
+  // is kept (it may be this device's own settle point) but never settles anything by itself
+  // (cannotSettle): a clock that is ahead could place it above a later refusal.
   const nextDay = daysBefore(recordDate, -1);
   if (nextDay) await day(nextDay, null);
   for (let n = 1; n < HISTORY_DAYS; n++) {
@@ -111,7 +120,7 @@ export async function loginStepHistory(
   for (const run of runs) {
     for (const s of await store.listSteps(run.id)) {
       if (s.kind !== 'login') continue;
-      if (run.recordDate === nextDay && isAccepted(s)) continue;
+      if (run.recordDate > recordDate && isAccepted(s)) cannotSettle.add(s);
       const at = isAccepted(s)
         ? (s.startedAt ?? s.finishedAt ?? run.startedAt)
         : (s.finishedAt ?? (s.status === 'pending' || s.status === 'skipped' ? (s.startedAt ?? run.startedAt) : Infinity));
@@ -159,7 +168,7 @@ export function attemptState(
     for (const s of history) {
       if (s.bankLoginId !== bankLoginId) continue;
       if (s.id === ledger.settledStepId || ids.has(s.id)) break;
-      if (isAccepted(s)) {
+      if (isAccepted(s) && !cannotSettle.has(s)) {
         ledger = { ...emptyLedger(), settledStepId: s.id };
         break;
       }
@@ -173,7 +182,8 @@ export function attemptState(
   for (const s of history) {
     if (s.bankLoginId !== bankLoginId) continue;
     if (s.id === ledger.settledStepId) break;
-    if (isAccepted(s)) break;
+    if (isAccepted(s) && !cannotSettle.has(s)) break;
+    if (isAccepted(s)) continue;
     if (s.status === 'failed' && isRefusal(s.errorCode)) cause ??= s.errorCode;
     if (known.has(s.id)) continue;
     // Another device's marker: it was blocked there (this device's own markers are in its record).
