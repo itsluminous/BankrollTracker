@@ -74,9 +74,9 @@ export interface BankViewBounds {
 export interface BankWebViewPlugin {
   /**
    * Opens a new login session limited to the adapter's exact https origins.
-   * Every call closes the previous session's windows and deletes its cookies
-   * and web storage (each session has its own WebView profile); it resolves
-   * only once the new, empty session is ready, so the first navigation sees
+   * Every call destroys the previous session's windows and clears its cookies
+   * and web storage. Each session has its own WebView profile, created new,
+   * and the call resolves only once it is ready, so the first navigation sees
    * nothing of an earlier login. The app's own WebView is never touched.
    * Rejects ISOLATION_UNAVAILABLE, with no bank open, when the phone's
    * WebView cannot keep sessions apart.
@@ -97,7 +97,7 @@ export interface BankWebViewPlugin {
   setVisible(o: { visible: boolean }): Promise<void>;
   setBounds(o: BankViewBounds | { reset: true }): Promise<void>;
   viewInfo(): Promise<ViewInfo>;
-  /** Closes every bank window and ends the login session (its cookies and web storage are deleted). */
+  /** Closes every bank window and ends the login session (its cookies and web storage are cleared). */
   close(): Promise<void>;
   /** Resolves with the code after the person taps Allow on the SMS consent sheet. */
   startSmsConsent(): Promise<{ code: string }>;

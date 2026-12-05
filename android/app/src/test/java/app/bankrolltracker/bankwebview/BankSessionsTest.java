@@ -132,15 +132,23 @@ public class BankSessionsTest {
     }
 
     @Test
-    public void endingTheSessionDeletesItsProfileAndLeavesNoneOpen() {
+    public void endingTheSessionClearsItsProfileAndLeavesNoneOpen() {
         FakeStore store = new FakeStore();
         BankSessions s = sessions(store, "a");
         s.begin();
-        assertTrue(s.end());
+        // As on a device: WebView keeps the loaded profile until the process ends.
+        store.inUse.add("bank-session-a");
+        assertFalse(s.end());
         assertTrue(store.cleared.contains("bank-session-a"));
         assertNull(s.current());
-        assertEquals(Collections.singletonList("Default"), store.names());
-        // Ending again is harmless.
+        assertEquals(Collections.singletonList("bank-session-a"), s.pending());
+        // Ending again clears nothing more and is harmless.
+        store.log.clear();
+        assertFalse(s.end());
+        assertFalse(store.log.contains("clear bank-session-a"));
+        // Where deletion is allowed, the profile goes.
+        store.inUse.clear();
         assertTrue(s.end());
+        assertEquals(Collections.singletonList("Default"), store.names());
     }
 }

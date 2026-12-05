@@ -492,6 +492,7 @@ public class BankWebViewInstrumentedTest {
      */
     @Test
     public void aSecondLoginOfTheSameBankSeesNoneOfTheFirstLoginsSession() throws Exception {
+        assertTrue("this WebView supports separate profiles", androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE));
         // Test hygiene: nothing from an earlier run in the app's shared jar.
         setDefaultCookie(ORIGIN, "bt_sid=; Path=/; Secure; Max-Age=0");
         setDefaultCookie(ORIGIN + "/assets/bankwebview/", "bt_path=; Path=/assets/bankwebview/; Secure; Max-Age=0");

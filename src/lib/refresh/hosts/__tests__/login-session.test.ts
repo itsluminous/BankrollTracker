@@ -4,6 +4,11 @@
  * storage before its first page loads. These tests pin the host's half of
  * that contract; the native half is proved on a device by
  * BankWebViewInstrumentedTest#aSecondLoginOfTheSameBankSeesNoneOfTheFirstLoginsSession.
+ *
+ * Only "a refused session ..." failed before the fix (the host kept the
+ * previous login's scope when the new session was refused). The others pin
+ * the ordering the native fix relies on (a setScope right before every
+ * login's first page, and close at the end); they already held on master.
  */
 import { exampleAdapter } from '../../adapters/example';
 import { FakeClock } from '../../clock';

@@ -34,7 +34,7 @@ export interface BankRefreshHost extends RefreshHost {
    * or aborted. Never throws for those: typing the code stays available.
    */
   smsCode(signal?: AbortSignal): Promise<string | null>;
-  /** Closes every bank window and ends the login session (its cookies and web storage are deleted). */
+  /** Closes every bank window and ends the login session (its cookies and web storage are cleared). */
   close(): Promise<void>;
 }
 
