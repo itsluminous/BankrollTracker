@@ -1,4 +1,4 @@
-import { COOL_OFF_MS, systemClock, validatePolicy, type Clock, type LoginPolicy } from '@/lib/refresh';
+import { COOL_OFF_MS, MAX_REFUSED_SUBMITS, systemClock, validatePolicy, type Clock, type LoginPolicy } from '@/lib/refresh';
 
 /** The part of the Web Storage API this store uses; injectable for tests. */
 export interface KeyValueStorage {
@@ -81,7 +81,7 @@ export class LocalPolicyStore implements PolicyStore {
       raiseBlockedUntil: this.clock.now() + COOL_OFF_MS,
       lastSecurityPromptAt: null,
       // Password submits unknown: a bank with an attempt-lock limit is not logged in to (attempts.ts).
-      loginAttempts: { refusedSubmits: 1000, stepIds: [], settledStepId: null, refusedWith: null },
+      loginAttempts: { refusedSubmits: MAX_REFUSED_SUBMITS, stepIds: [], settledStepId: null, refusedWith: null },
     };
   }
 }

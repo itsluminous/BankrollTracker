@@ -12,6 +12,7 @@ import {
   isRefusal,
   loginStepHistory,
   MAX_LEDGER_STEPS,
+  MAX_REFUSED_SUBMITS,
   type AttemptState,
   type BlockCause,
   type LoginBlock,
@@ -266,7 +267,7 @@ export class RefreshEngine {
       const a: LoginAttemptRun = { ...st, bankLabel: login.label, bankName: adapter.displayName, cause: st.blocked };
       // Steps found in the history that this device did not run (another phone) join this device's
       // record, so a block or count seen once is kept on later days too.
-      a.ledger.refusedSubmits = a.blocked ? Math.max(a.refused, a.limit - 1) : a.refused;
+      a.ledger.refusedSubmits = Math.min(MAX_REFUSED_SUBMITS, a.blocked ? Math.max(a.refused, a.limit - 1) : a.refused);
       a.refused = a.ledger.refusedSubmits;
       a.ledger.stepIds = [...a.ledger.stepIds, ...a.unknownStepIds].slice(-MAX_LEDGER_STEPS);
       a.unknownStepIds = [];
@@ -284,9 +285,6 @@ export class RefreshEngine {
     }
 
     await this.persist(() => this.store.createRun(run, steps));
-    for (const [bankLoginId, a] of attempts) {
-      if (a.blocked) await this.writeAttemptsTo(bankLoginId, a);
-    }
 
     const rs: RunState = {
       run,
@@ -312,6 +310,15 @@ export class RefreshEngine {
 
     let storeError: unknown = null;
     try {
+      // A store may keep only the status of a new step (the Supabase one does), so the skip
+      // reason is written again as an update; then this device's record of each blocked login.
+      for (const s of steps) {
+        if (s.status !== 'skipped') continue;
+        await this.persist(() => this.store.updateStep(s.id, { status: s.status, errorCode: s.errorCode, finishedAt: s.finishedAt }));
+      }
+      for (const [bankLoginId, a] of attempts) {
+        if (a.blocked) await this.writeAttemptsTo(bankLoginId, a);
+      }
       try {
         for (const w of await this.host.windows(signal)) rs.knownWindows.add(w.id);
         // The user watches everything automation does: the bank page is shown now and never hidden.

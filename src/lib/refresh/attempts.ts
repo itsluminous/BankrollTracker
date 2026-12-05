@@ -1,5 +1,5 @@
 import type { BankAdapter } from './adapter';
-import { MAX_LEDGER_STEPS, type LoginAttempts, type LoginPolicy, type RefreshRun, type RefreshStep, type RefreshStore } from './storage';
+import { MAX_LEDGER_STEPS, MAX_REFUSED_SUBMITS, type LoginAttempts, type LoginPolicy, type RefreshRun, type RefreshStep, type RefreshStore } from './storage';
 import type { ErrorCode, LoginTarget } from './types';
 
 /**
@@ -29,7 +29,7 @@ const ACCEPTED_CODES: readonly ErrorCode[] = ['otp_timeout', 'otp_wrong'];
 export const MAX_HISTORY_RUNS = 20;
 /** Days of run history looked at: the record date and the days before it. */
 export const HISTORY_DAYS = 7;
-export { MAX_LEDGER_STEPS };
+export { MAX_LEDGER_STEPS, MAX_REFUSED_SUBMITS };
 
 /** YYYY-MM-DD `n` days before `date`. */
 function daysBefore(date: string, n: number): string | null {
@@ -137,6 +137,7 @@ export function attemptState(
     refused += stepSubmitMax(adapter, engineCaptchaMax);
     unknownStepIds.push(s.id);
   }
+  refused = Math.min(refused, MAX_REFUSED_SUBMITS);
   if (cause === null && (blockedSeen || refused >= limit - 1)) cause = 'attempts_used';
   return { limit, refused, blocked: cause, ledger, unknownStepIds };
 }
