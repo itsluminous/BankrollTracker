@@ -1,4 +1,4 @@
-import type { Action, BankAdapter, FdDetailReader, Goal, ParsedPage } from './adapter';
+import type { Action, BankAdapter, FdDetailReader, FdRow, Goal, ParsedPage } from './adapter';
 import { abortError, isAbortError, systemClock, type Clock } from './clock';
 import type { NeedsUserKind, RefreshEvent, RefreshEventListener, RunSummary, StepView, AccountResult } from './events';
 import { isActionable } from './dom';
@@ -481,6 +481,8 @@ export class RefreshEngine {
   /** As drive, returning the whole read (page, classification and state). */
   private async driveRead(ctx: StepCtx, goal: Goal): Promise<Read> {
     let recovered = false;
+    // The last click and the page it was made on, so a click that changes nothing is not repeated.
+    let lastClick: { selector: string; state: PageState; waited: boolean } | null = null;
     for (let round = 0; round < this.opts.maxRoundsPerStep; round++) {
       // Let a navigation in flight (the user pressed Enter on the page) finish before judging the page.
       await this.settle(ctx);
@@ -495,6 +497,17 @@ export class RefreshEngine {
       const next = ctx.adapter.next(goal, page, c);
       switch (next.type) {
         case 'click':
+          if (lastClick && lastClick.selector === next.selector && SAME(lastClick.state, r.state)) {
+            // The same click on the same page did nothing (a blocked new tab, a refused or hover-only
+            // target). Give a slow page the bounded response time once, then stop instead of clicking again.
+            if (lastClick.waited) fail('layout_changed');
+            lastClick.waited = true;
+            await this.awaitResponse(ctx, r.state);
+            continue;
+          }
+          lastClick = { selector: next.selector, state: r.state, waited: false };
+          await this.perform(ctx, next, r.state);
+          continue;
         case 'navigate':
         case 'waitFor':
           await this.perform(ctx, next, r.state);
@@ -560,18 +573,18 @@ export class RefreshEngine {
       state = got.state;
     }
 
-    const fields: Array<[string, string | SecretRef, string, 'username' | 'password' | null]> = present.map((k) => [
+    const fields: Array<[string, string | SecretRef, string]> = present.map((k) => [
       form[k] as string,
       secretRef(ctx.login.id, k),
       k === 'username' ? 'Fill username' : 'Fill password',
-      k,
     ]);
-    if (form.captcha && captchaValue !== null) fields.push([form.captcha.input, captchaValue, 'Fill CAPTCHA', null]);
-    for (const [selector, value, label, key] of fields) {
+    if (form.captcha && captchaValue !== null) fields.push([form.captcha.input, captchaValue, 'Fill CAPTCHA']);
+    for (const [selector, value, label] of fields) {
       const ok = await this.fillOnSamePage(ctx, state, selector, value, label);
       if (!ok) return; // the page changed under us; the next round looks at it again
-      if (key) ctx.credentialsFilled.add(key);
     }
+    // Marked only once every field of this page is in, as before: a page that changed mid-fill is filled again.
+    for (const k of present) ctx.credentialsFilled.add(k);
     if (ctx.mode === 'autofill') {
       await this.waitOnPage(ctx, 'login', state, this.loginDeadline(ctx));
       return;
@@ -923,15 +936,19 @@ export class RefreshEngine {
     if (!Array.isArray(rows) || rows.length > MAX_FD_DETAILS) fail('layout_changed');
     for (const row of rows) {
       if (typeof row.ref !== 'string' || !FD_REF.test(row.ref) || !validAmount(row.principal)) fail('layout_changed');
+      if (row.last4 !== undefined && (typeof row.last4 !== 'string' || !LAST4.test(row.last4))) fail('layout_changed');
     }
+    // Two rows with one key would open the same detail page twice.
+    if (new Set(rows.map((x) => x.ref)).size !== rows.length) fail('layout_changed');
+    const sameRow = (x: FdRow | undefined, row: FdRow) =>
+      !!x && sameAmount(x.principal, row.principal) && (x.last4 ?? null) === (row.last4 ?? null);
     const out: FdRead[] = [];
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
       const at = i === 0 ? first : await this.driveRead(ctx, goal);
-      // The list must still show this row with the same amount (rows can move between visits).
+      // The list must still show this row unchanged under its key (rows can move between visits).
       const now = reader.list(at.page, account);
-      const same = Array.isArray(now) ? now.find((x) => x.ref === row.ref) : undefined;
-      if (!same || !sameAmount(same.principal, row.principal)) fail('layout_changed');
+      if (!Array.isArray(now) || !sameRow(now.find((x) => x.ref === row.ref), row)) fail('layout_changed');
       const open = reader.open(at.page, row.ref);
       if (!open || open.type !== 'click') return fail('layout_changed');
       const el = at.page.doc.querySelector(open.selector);
@@ -949,6 +966,7 @@ export class RefreshEngine {
       if (d.c.view !== 'fd_detail') fail('layout_changed');
       const detail = reader.read(d.page);
       if (detail.principal !== undefined && !sameAmount(detail.principal, row.principal)) fail('layout_changed');
+      if (row.last4 !== undefined && detail.last4 !== undefined && detail.last4 !== row.last4) fail('layout_changed');
       out.push(cleanFd({ principal: row.principal, maturityDate: detail.maturityDate }));
     }
     return out;

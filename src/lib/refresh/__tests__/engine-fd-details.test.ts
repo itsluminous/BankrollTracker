@@ -66,31 +66,42 @@ const detailAdapter: BankAdapter = {
   fdsUnlinked: true,
   fdDetails: {
     list: (p) =>
-      Array.from(p.doc.querySelectorAll('tr.fd')).map((r) => ({ ref: r.getAttribute('data-ref') ?? '', principal: num(r.querySelector('.amt')?.textContent) })),
+      Array.from(p.doc.querySelectorAll('tr.fd')).map((r) => ({
+        ref: r.getAttribute('data-ref') ?? '',
+        principal: num(r.querySelector('.amt')?.textContent),
+        ...(r.getAttribute('data-no') ? { last4: r.getAttribute('data-no') as string } : {}),
+      })),
     open: (p, ref) => (/^\d+$/.test(ref) && p.doc.querySelector(`#fd-${ref}`) ? { type: 'click', selector: `#fd-${ref}`, label: 'Open deposit' } : null),
     read: (p) => {
       const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec((p.doc.querySelector('#mat')?.textContent ?? '').trim());
-      return { maturityDate: m ? `${m[3]}-${m[2]}-${m[1]}` : '', principal: num(p.doc.querySelector('#amt')?.textContent) };
+      const no = p.doc.querySelector('#no')?.textContent ?? '';
+      return { maturityDate: m ? `${m[3]}-${m[2]}-${m[1]}` : '', principal: num(p.doc.querySelector('#amt')?.textContent), ...(no ? { last4: no } : {}) };
     },
   },
 };
 
 interface Opts {
-  fds?: Array<{ amt: string; mat: string }>;
+  fds?: Array<{ amt: string; mat: string; no?: string }>;
+  /** The detail page loads by XHR: the click keeps the page this long, then it changes. */
+  detailAfterMs?: number;
+  /** The home page's Summary link does nothing. */
+  deadSummaryLink?: boolean;
   /** Replace one detail page's HTML. */
   detail?: Record<number, string>;
   /** After the first Back, the summary lists the FDs in reverse order. */
   reorderAfterBack?: boolean;
 }
 
-const DEFAULT_FDS = [
+const DEFAULT_FDS: Array<{ amt: string; mat: string; no?: string }> = [
   { amt: '50,000.00', mat: '15/03/2027' },
   { amt: '1,00,000.00', mat: '01/12/2027' },
 ];
 
 /** Row keys are positions, as PNB's ACCOUNT_NAME_ARRAY[i] ids are, so a reorder changes what a key points at. */
-function summaryHtml(fds: Array<{ amt: string; mat: string }>, order: number[]) {
-  const rows = order.map((i, pos) => `<tr class="fd" data-ref="${pos}"><td class="amt">${fds[i].amt}</td><td><a id="fd-${pos}">open</a></td></tr>`).join('');
+function summaryHtml(fds: Array<{ amt: string; mat: string; no?: string }>, order: number[]) {
+  const rows = order
+    .map((i, pos) => `<tr class="fd" data-ref="${pos}"${fds[i].no ? ` data-no="${fds[i].no}"` : ''}><td class="amt">${fds[i].amt}</td><td><a id="fd-${pos}">open</a></td></tr>`)
+    .join('');
   return page(
     '<table id="sum">' +
       '<tr class="acct" data-no="1111" data-kind="savings"><td class="bal">1,000.50</td></tr>' +
@@ -111,16 +122,18 @@ function detailHost(clock: FakeClock, o: Opts = {}): FakeHost {
   };
   const clicks: Record<string, Record<string, Transition>> = {
     [`${B}/login`]: { '#go': { goto: `${B}/app/home` } },
-    [`${B}/app/home`]: { 'a#summary': { goto: `${B}/app/summary` } },
+    [`${B}/app/home`]: o.deadSummaryLink ? {} : { 'a#summary': { goto: `${B}/app/summary` } },
   };
   fds.forEach((fd, i) => {
     pages[`${B}/app/fd/${i}`] = {
-      html: o.detail?.[i] ?? page(`<div id="fd-detail"><span id="amt">${fd.amt}</span><span id="mat">${fd.mat}</span><a id="back">Back</a></div>`),
+      html:
+        o.detail?.[i] ??
+        page(`<div id="fd-detail">${fd.no ? `<span id="no">${fd.no}</span>` : ''}<span id="amt">${fd.amt}</span><span id="mat">${fd.mat}</span><a id="back">Back</a></div>`),
     };
     clicks[`${B}/app/fd/${i}`] = { '#back': { goto: `${B}/app/summary?b=1` } };
   });
   for (const [s, ord] of [['/app/summary', order], ['/app/summary?b=1', after]] as const) {
-    ord.forEach((fdIndex, pos) => ((clicks[`${B}${s}`] ??= {})[`#fd-${pos}`] = { goto: `${B}/app/fd/${fdIndex}` }));
+    ord.forEach((fdIndex, pos) => ((clicks[`${B}${s}`] ??= {})[`#fd-${pos}`] = { goto: `${B}/app/fd/${fdIndex}`, afterMs: o.detailAfterMs }));
   }
   return new FakeHost({ clock, pages, clicks, secrets: fixedSecrets({ 'd-1': { username: SENTINEL.username, password: SENTINEL.password } }) });
 }
@@ -241,5 +254,73 @@ describe('RefreshEngine: FDs that name no linked account', () => {
     const r = run({}, linked, [login(true)]);
     const summary = await r.run();
     expect(summary.steps.filter((s) => s.kind === 'fds').map((s) => s.status)).toEqual(['done', 'done']);
+  });
+});
+
+describe('RefreshEngine: review round 1 (code-review.md)', () => {
+  it('R4: two equal-amount FDs that swap places between visits are caught by their deposit numbers', async () => {
+    const r = run({
+      reorderAfterBack: true,
+      fds: [
+        { amt: '50,000.00', mat: '15/03/2027', no: '9001' },
+        { amt: '50,000.00', mat: '01/12/2027', no: '9002' },
+      ],
+    });
+    const summary = await r.run();
+    expect(summary.steps[2]).toMatchObject({ kind: 'fds', status: 'failed', errorCode: 'layout_changed' });
+  });
+
+  it('R4: a detail page showing another deposit number than the row is layout_changed', async () => {
+    const r = run({
+      fds: [{ amt: '50,000.00', mat: '15/03/2027', no: '9001' }],
+      detail: { 0: page('<div id="fd-detail"><span id="no">9999</span><span id="mat">15/03/2027</span><a id="back">Back</a></div>') },
+    });
+    const summary = await r.run();
+    expect(summary.steps[2]).toMatchObject({ status: 'failed', errorCode: 'layout_changed' });
+  });
+
+  it('R4: matching deposit numbers read normally', async () => {
+    const r = run({
+      fds: [
+        { amt: '50,000.00', mat: '15/03/2027', no: '9001' },
+        { amt: '50,000.00', mat: '01/12/2027', no: '9002' },
+      ],
+    });
+    const summary = await r.run();
+    expect(summary.steps[2]).toMatchObject({ status: 'done' });
+    expect(r.sink.saves[0].fds).toEqual([
+      { principal: 50000, maturityDate: '2027-03-15' },
+      { principal: 50000, maturityDate: '2027-12-01' },
+    ]);
+  });
+
+  it('R4: two rows with one key are layout_changed before anything is opened', async () => {
+    const dup: BankAdapter = {
+      ...detailAdapter,
+      fdDetails: { ...detailAdapter.fdDetails!, list: (p, a) => detailAdapter.fdDetails!.list(p, a).map((x) => ({ ...x, ref: '0' })) },
+    };
+    const r = run({}, dup);
+    const summary = await r.run();
+    expect(summary.steps[2]).toMatchObject({ status: 'failed', errorCode: 'layout_changed' });
+    expect(r.host.clicks().some((s) => s.startsWith('#fd-'))).toBe(false);
+  });
+
+  it('a detail page that loads by XHR is given the response time before it is judged', async () => {
+    const r = run({ detailAfterMs: 4000 });
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual(['login=done', 'balance:1111=done', 'fds:1111=done', 'balance:2222=done']);
+    expect(r.sink.saves[0].fds).toHaveLength(2);
+  });
+
+  it('R7: a click that changes nothing is not repeated: one click per step, then layout_changed', async () => {
+    const r = run({ deadSummaryLink: true });
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual([
+      'login=done',
+      'balance:1111=failed(layout_changed)',
+      'fds:1111=failed(layout_changed)',
+      'balance:2222=failed(layout_changed)',
+    ]);
+    expect(r.host.clicks().filter((s) => s === 'a#summary')).toHaveLength(3);
   });
 });

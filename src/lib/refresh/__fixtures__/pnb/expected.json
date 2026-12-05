@@ -293,6 +293,95 @@
       "view": "fd_detail",
       "layout": "desktop",
       "title": "Term Deposit Details"
+    },
+    {
+      "file": "mobile/login-bad-credentials.html",
+      "url": "https://ibanking.pnb.bank.in/corp/AuthenticationController?fx=m-password-bad",
+      "view": "login",
+      "layout": "mobile",
+      "title": "Login",
+      "notice": "bad_credentials"
+    },
+    {
+      "file": "mobile/login-locked.html",
+      "url": "https://ibanking.pnb.bank.in/corp/AuthenticationController?fx=m-locked",
+      "view": "login",
+      "layout": "mobile",
+      "title": "Login",
+      "notice": "locked"
+    },
+    {
+      "file": "mobile/otp-wrong.html",
+      "url": "https://ibanking.pnb.bank.in/corp/AuthenticationController?fx=m-otp-wrong",
+      "view": "otp",
+      "layout": "mobile",
+      "title": "One Time Password",
+      "notice": "wrong_otp"
+    },
+    {
+      "file": "mobile/home-other-dialog.html",
+      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=m-home-dialog",
+      "view": "home",
+      "layout": "mobile",
+      "title": "Home"
+    },
+    {
+      "file": "desktop/login-password-or-captcha.html",
+      "url": "https://ibanking.pnb.bank.in/corp/AuthenticationController?fx=d-password-either",
+      "view": "login",
+      "layout": "desktop",
+      "title": "Login",
+      "notice": "bad_credentials"
+    },
+    {
+      "file": "desktop/home-password-expiry.html",
+      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=d-home-expiry",
+      "view": "home",
+      "layout": "desktop",
+      "title": "Home"
+    },
+    {
+      "file": "desktop/summary-dialog.html",
+      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=d-summary-dialog",
+      "view": "accounts",
+      "layout": "desktop",
+      "title": "Account Summary",
+      "accounts": [
+        {
+          "last4": "1234",
+          "kind": "savings",
+          "balance": 123456.78
+        },
+        {
+          "last4": "5678",
+          "kind": "current",
+          "balance": -2500
+        },
+        {
+          "last4": "4321",
+          "kind": "savings",
+          "balance": 7500.5
+        }
+      ]
+    },
+    {
+      "file": "desktop/summary-split.html",
+      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=d-summary-split",
+      "view": "accounts",
+      "layout": "desktop",
+      "title": "Account Summary",
+      "accounts": [
+        {
+          "last4": "1234",
+          "kind": "savings",
+          "balance": 123456.78
+        },
+        {
+          "last4": "5678",
+          "kind": "current",
+          "balance": -2500
+        }
+      ]
     }
   ]
 }

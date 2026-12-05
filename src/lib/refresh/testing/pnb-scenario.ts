@@ -45,7 +45,9 @@ export interface PnbScenario {
   /** The home page shows a dialog that is not the known popup. */
   otherDialog?: boolean;
   /** Which summary page the Account Summary item opens (desktop). */
-  summary?: 'summary' | 'summary-no-fds' | 'summary-no-table';
+  summary?: 'summary' | 'summary-no-fds' | 'summary-no-table' | 'summary-dialog';
+  /** Where the landing link's new tab goes (default: the User ID page). */
+  newTabUrl?: string;
   /** What the vault returns. */
   username?: string;
   password?: string;
@@ -65,14 +67,14 @@ export function pnbHost(clock: FakeClock, sc: PnbScenario = {}, loginIds: string
     userIdAgain: layout === 'desktop' ? url(AUTH, 'd-userid-again') : url(AUTH, 'm-userid'),
     password: url(AUTH, `${p}-password`),
     wrongCaptcha: url(AUTH, `${p}-password-captcha`),
-    badCredentials: url(AUTH, 'd-password-bad'),
+    badCredentials: url(AUTH, `${p}-password-bad`),
     otp: url(AUTH, `${p}-otp`),
-    otpWrong: layout === 'desktop' ? url(AUTH, 'd-otp-wrong') : url(AUTH, 'm-otp'),
+    otpWrong: url(AUTH, `${p}-otp-wrong`),
     home: url(APP, `${p}-home`),
     homePopup: url(APP, `${p}-home-popup`),
-    homeDialog: url(APP, 'd-home-dialog'),
+    homeDialog: url(APP, `${p}-home-dialog`),
     homeMenu: url(APP, `${p}-home-menu`),
-    summary: layout === 'desktop' ? url(APP, { summary: 'd-summary', 'summary-no-fds': 'd-summary-nofd', 'summary-no-table': 'd-summary-notable' }[sc.summary ?? 'summary']) : url(APP, 'm-summary'),
+    summary: layout === 'desktop' ? url(APP, { summary: 'd-summary', 'summary-no-fds': 'd-summary-nofd', 'summary-no-table': 'd-summary-notable', 'summary-dialog': 'd-summary-dialog' }[sc.summary ?? 'summary']) : url(APP, 'm-summary'),
     security: url(APP, 'd-security'),
   };
   const fdRows = layout === 'desktop' ? [1, 3] : [2, 3];
@@ -84,14 +86,14 @@ export function pnbHost(clock: FakeClock, sc: PnbScenario = {}, loginIds: string
   const on = (u: string, sel: string, t: Transition) => ((clicks[u] ??= {})[sel] = t);
 
   // The landing page's link opens the login page in a new tab (8804cd7).
-  on(U.landing, SEL.retailLink, { openWindow: U.userId, delayMs: sc.newTabDelayMs });
+  on(U.landing, SEL.retailLink, { openWindow: sc.newTabUrl ?? U.userId, delayMs: sc.newTabDelayMs });
   for (const u of [U.userId, U.userIdAgain]) {
     on(u, SEL.userIdSubmit, { decide: (f) => ({ goto: f.get(SEL.userId) === SENTINEL.username ? U.password : U.userIdAgain }) });
   }
   for (const u of [U.password, U.wrongCaptcha, U.badCredentials]) {
     on(u, SEL.loginSubmit, {
       decide: (f) => {
-        if (f.get(SEL.password) !== SENTINEL.password) return { goto: layout === 'desktop' ? U.badCredentials : U.wrongCaptcha };
+        if (f.get(SEL.password) !== SENTINEL.password) return { goto: U.badCredentials };
         if (f.get(SEL.captcha) !== SENTINEL.captcha) return { goto: U.wrongCaptcha };
         return { goto: afterPassword };
       },

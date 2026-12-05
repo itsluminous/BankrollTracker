@@ -47,9 +47,15 @@ describe('PNB fixtures are synthetic and carry no real data', () => {
       ...files.map((f) => fs.readFileSync(path.join(DIR, f), 'utf8')),
       fs.readFileSync(path.join(DIR, 'expected.json'), 'utf8'),
       fs.readFileSync(path.join(__dirname, '..', 'adapters', 'pnb.ts'), 'utf8'),
+      fs.readFileSync(path.join(__dirname, '..', 'testing', 'pnb-scenario.ts'), 'utf8'),
       ...fs.readdirSync(__dirname).filter((f) => f.startsWith('pnb-')).map((f) => fs.readFileSync(path.join(__dirname, f), 'utf8')),
     ];
-    for (const s of sources) expect(s.replace(/base64,[A-Za-z0-9+/=]+/g, '').replace(SYNTHETIC_AMOUNTS, '')).not.toMatch(/\d{5,}/);
+    for (const s of sources) {
+      const plain = s.replace(/base64,[A-Za-z0-9+/=]+/g, '').replace(SYNTHETIC_AMOUNTS, '');
+      expect(plain).not.toMatch(/\d{5,}/);
+      // A number written in groups of digits separated by spaces or dashes is caught too.
+      expect(plain).not.toMatch(/\d{3,}[ -]\d{3,}[ -]\d{3,}/);
+    }
   });
 
   it('account numbers on the pages are masked to their last four digits', () => {
@@ -209,13 +215,35 @@ describe('PNB next', () => {
     expect(pnbAdapter.next(BALANCE, page, pnbAdapter.classify(page))).toEqual({ type: 'blocked', reason: 'unknown_page' });
   });
 
-  it('every action label passes the engine label rule and every selector is static', () => {
+  it('every action label passes the engine label rule and every selector is one of the adapter\'s fixed selectors', () => {
     const LABEL = /^[A-Za-z0-9 .,'()&/-]{1,40}$/;
+    const FIXED = new Set([
+      'a#retailLogin',
+      '[id="POPUP_OK"]',
+      '[id="Account-Details_Account-Summary"]',
+      '[id="Manage_Accounts"] > a',
+      '[id="mobileMenuToggle"]',
+      '[id="BACK"]',
+    ]);
+    let seen = 0;
     for (const f of set.fixtures) {
       for (const g of [LOGIN, BALANCE, FDS]) {
         const { page, c } = parsed(f.file);
         const a = pnbAdapter.next(g, page, c);
-        if (a.type === 'click' || a.type === 'navigate') expect(a.label).toMatch(LABEL);
+        if (a.type === 'navigate') throw new Error(`unexpected navigate on ${f.file}`);
+        if (a.type === 'click') {
+          seen++;
+          expect(a.label).toMatch(LABEL);
+          expect(FIXED.has(a.selector)).toBe(true);
+        }
+      }
+    }
+    expect(seen).toBeGreaterThan(10);
+    // The one built selector only takes a 1-4 digit row index.
+    for (const f of set.fixtures.filter((x) => x.view === 'accounts')) {
+      for (const row of pnbAdapter.fdDetails!.list(parsed(f.file).page, account)) {
+        const a = pnbAdapter.fdDetails!.open(parsed(f.file).page, row.ref);
+        expect(a && a.type === 'click' ? a.selector : '').toMatch(/^\[id="HREF_AccountSummaryFG\.ACCOUNT_NAME_ARRAY\[\d{1,4}\]"\]$/);
       }
     }
   });
@@ -233,12 +261,12 @@ describe('PNB extraction', () => {
 
   it('lists Term Deposits with their row keys and principals, on both layouts', () => {
     expect(pnbAdapter.fdDetails!.list(parsed('desktop/summary.html').page, account)).toEqual([
-      { ref: '1', principal: 50000 },
-      { ref: '3', principal: 100000 },
+      { ref: '1', principal: 50000, last4: '9001' },
+      { ref: '3', principal: 100000, last4: '9002' },
     ]);
     expect(pnbAdapter.fdDetails!.list(parsed('mobile/summary.html').page, account)).toEqual([
-      { ref: '2', principal: 50000 },
-      { ref: '3', principal: 100000 },
+      { ref: '2', principal: 50000, last4: '9001' },
+      { ref: '3', principal: 100000, last4: '9002' },
     ]);
     expect(pnbAdapter.fdDetails!.list(parsed('desktop/summary-no-fds.html').page, account)).toEqual([]);
   });
@@ -250,11 +278,11 @@ describe('PNB extraction', () => {
     expect(pnbAdapter.fdDetails!.open(page, '1"] , *[id="x')).toBeNull();
   });
 
-  it('reads the maturity date and principal on a detail page, both layouts and date styles', () => {
-    expect(pnbAdapter.fdDetails!.read(parsed('desktop/fd-1.html').page)).toEqual({ maturityDate: '2027-03-15', principal: 50000 });
-    expect(pnbAdapter.fdDetails!.read(parsed('desktop/fd-3.html').page)).toEqual({ maturityDate: '2027-12-01', principal: 100000 });
-    expect(pnbAdapter.fdDetails!.read(parsed('mobile/fd-2.html').page)).toEqual({ maturityDate: '2027-03-15', principal: 50000 });
-    expect(pnbAdapter.fdDetails!.read(parsed('mobile/fd-3.html').page)).toEqual({ maturityDate: '2027-12-01', principal: 100000 });
+  it('reads the maturity date and the deposit number on a detail page, both layouts and date styles', () => {
+    expect(pnbAdapter.fdDetails!.read(parsed('desktop/fd-1.html').page)).toEqual({ maturityDate: '2027-03-15', last4: '9001' });
+    expect(pnbAdapter.fdDetails!.read(parsed('desktop/fd-3.html').page)).toEqual({ maturityDate: '2027-12-01', last4: '9002' });
+    expect(pnbAdapter.fdDetails!.read(parsed('mobile/fd-2.html').page)).toEqual({ maturityDate: '2027-03-15', last4: '9001' });
+    expect(pnbAdapter.fdDetails!.read(parsed('mobile/fd-3.html').page)).toEqual({ maturityDate: '2027-12-01', last4: '9002' });
   });
 
   it('missing elements read as unreadable, so the engine fails the step as layout_changed', () => {
@@ -269,13 +297,13 @@ describe('PNB extraction', () => {
       'https://ibanking.pnb.bank.in/corp/Finacle?x',
       fx('desktop/summary.html').html.replace(/<a id="HREF_AccountSummaryFG\.ACCOUNT_NAME_ARRAY\[1\]">[^<]*<\/a>/, ''),
     );
-    expect(pnbAdapter.fdDetails!.list(noLink, account)[0]).toEqual({ ref: '', principal: 50000 });
+    expect(pnbAdapter.fdDetails!.list(noLink, account)[0]).toEqual({ ref: '', principal: 50000, last4: '9001' });
   });
 
   it('never returns more than the last four digits of an account', () => {
     const full = parsePage(
       'https://ibanking.pnb.bank.in/corp/Finacle?x',
-      fx('desktop/summary-no-fds.html').html.replace('XXXXXXXX1234', '1111-2222-9876'),
+      fx('desktop/summary-no-fds.html').html.replace('XXXXXXXX1234', '22-9876'),
     );
     const reads = pnbAdapter.extractAccounts(full);
     expect(reads[0].last4).toBe('9876');
@@ -285,5 +313,63 @@ describe('PNB extraction', () => {
   it('reads no FDs through the one-page path', () => {
     expect(pnbAdapter.extractFds(parsed('desktop/summary.html').page, account)).toEqual([]);
     expect(pnbAdapter.fdsUnlinked).toBe(true);
+  });
+});
+
+describe('PNB review round 1 (code-review.md)', () => {
+  const next = (file: string, goal: Goal) => {
+    const { page, c } = parsed(file);
+    return pnbAdapter.next(goal, page, c);
+  };
+
+  it('R1: an error naming the password and the CAPTCHA is a credential refusal, never a CAPTCHA retry', () => {
+    expect(parsed('desktop/login-password-or-captcha.html').c.notice).toBe('bad_credentials');
+  });
+
+  it('R1: a warning that the User ID will be locked is not a locked account', () => {
+    expect(parsed('desktop/login-bad-credentials.html').c.notice).toBe('bad_credentials');
+    expect(parsed('desktop/login-locked.html').c.notice).toBe('locked');
+    expect(parsed('mobile/login-locked.html').c.notice).toBe('locked');
+  });
+
+  it('R2: a message on a logged-in page is not a login notice', () => {
+    const { c } = parsed('desktop/home-password-expiry.html');
+    expect(c).toEqual({ view: 'home', layout: 'desktop' });
+    expect(next('desktop/home-password-expiry.html', BALANCE)).toMatchObject({ type: 'click', label: 'Manage Accounts' });
+  });
+
+  it('R3: an unknown dialog on the summary page stops balance and FD reads, and an FD detail page under a dialog is not left by Back', () => {
+    expect(next('desktop/summary-dialog.html', BALANCE)).toEqual({ type: 'blocked', reason: 'unknown_page' });
+    expect(next('desktop/summary-dialog.html', FDS)).toEqual({ type: 'blocked', reason: 'unknown_page' });
+    const fd = fx('desktop/fd-1.html');
+    const covered = parsePage(fd.url, fd.html.replace('</body>', '<div class="modal">Session will expire soon</div></body>'));
+    expect(pnbAdapter.next(FDS, covered, pnbAdapter.classify(covered))).toEqual({ type: 'blocked', reason: 'unknown_page' });
+  });
+
+  it('R5: Term Deposit rows in a second table are still found', () => {
+    const { page } = parsed('desktop/summary-split.html');
+    expect(pnbAdapter.extractAccounts(page).map((a) => a.last4)).toEqual(['1234', '5678']);
+    expect(pnbAdapter.fdDetails!.list(page, account)).toEqual([
+      { ref: '2', principal: 50000, last4: '9001' },
+      { ref: '3', principal: 100000, last4: '9002' },
+    ]);
+  });
+
+  it('R7: an open mobile menu is not toggled shut; Manage Accounts comes first', () => {
+    const m = fx('mobile/home-menu.html');
+    const collapsed = parsePage(m.url, m.html.replace('<ul><li><a id="Account-Details_Account-Summary">', '<ul hidden><li><a id="Account-Details_Account-Summary">'));
+    expect(pnbAdapter.next(BALANCE, collapsed, pnbAdapter.classify(collapsed))).toEqual({
+      type: 'click',
+      selector: '[id="Manage_Accounts"] > a',
+      label: 'Manage Accounts',
+    });
+  });
+
+  it('R11: a minus after the currency is read, and contradictory or odd forms are not guessed', () => {
+    expect(parseAmount('INR -2,500.00')).toBe(-2500);
+    expect(parseAmount('\u20b9 -2,500.00')).toBe(-2500);
+    expect(parseAmount('(-) 2,500.00')).toBeNaN();
+    expect(parseAmount('-500.00 Cr.')).toBeNaN();
+    expect(parseAmount('Rs. 1,000.00 Dr')).toBe(-1000);
   });
 });

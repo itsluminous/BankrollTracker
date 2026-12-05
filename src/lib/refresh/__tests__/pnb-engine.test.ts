@@ -274,3 +274,35 @@ describe('PNB end to end: failures', () => {
     expect(JSON.stringify(r.events)).not.toMatch(/X{8}\d{4}/);
   });
 });
+
+describe('PNB end to end: review round 1 (code-review.md)', () => {
+  it('R1: a wrong password on mobile is login_rejected after one submit (no CAPTCHA retry of the same password)', async () => {
+    const r = pnbRig({ scenario: { layout: 'mobile', password: 'WRONG-PASS' }, answers: [{ value: SENTINEL.captcha }, { value: 'Z9Z9' }] });
+    const summary = await r.run();
+    expect(summary.steps[0]).toMatchObject({ status: 'failed', errorCode: 'login_rejected' });
+    expect(r.host.clicks().filter((s) => s === SEL.loginSubmit)).toHaveLength(1);
+    expect(fills(r.host).filter((s) => s === SEL.password)).toHaveLength(1);
+  });
+
+  it('R7: a login tab that opens on another site leaves PNB clicked once, then stops', async () => {
+    const r = pnbRig({ scenario: { newTabUrl: 'https://phish.example/login' } });
+    const summary = await r.run();
+    expect(summary.steps[0]).toMatchObject({ status: 'failed', errorCode: 'layout_changed' });
+    expect(r.host.clicks()).toEqual([SEL.retailLink]);
+    expect(r.host.log.some((a) => a.op === 'snapshot' && a.url.startsWith('https://phish.example'))).toBe(false);
+    expect(fills(r.host)).toEqual([]);
+  });
+
+  it('R3: a dialog on the summary page stops the reads; nothing under it or on it is clicked and nothing is saved', async () => {
+    const r = pnbRig({ scenario: { summary: 'summary-dialog', otp: false, popup: false }, answers: [{ value: SENTINEL.captcha }] });
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual([
+      'login=done',
+      'balance:1234=failed(layout_changed)',
+      'fds:1234=failed(layout_changed)',
+      'balance:5678=failed(layout_changed)',
+    ]);
+    expect(r.host.clicks().some((s) => /UPDATE_|ACCOUNT_NAME_ARRAY/.test(s))).toBe(false);
+    expect(r.sink.saves).toEqual([]);
+  });
+});

@@ -129,6 +129,8 @@ export interface BankAdapter {
 export interface FdRow {
   ref: string;
   principal: number;
+  /** Last 4 digits of the deposit's own number, when the row shows it: tells equal-amount FDs apart. */
+  last4?: string;
 }
 
 export interface FdDetail {
@@ -136,6 +138,8 @@ export interface FdDetail {
   maturityDate: string;
   /** The amount the detail page shows, to confirm the right row was opened. */
   principal?: number;
+  /** Last 4 digits of the deposit's number on the detail page, to confirm the right row was opened. */
+  last4?: string;
 }
 
 export interface FdDetailReader {

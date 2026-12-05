@@ -62,11 +62,13 @@ const SEL = {
   manageAccounts: '[id="Manage_Accounts"] > a', // from PNB.py (hovered there)
   mobileMenu: '[id="mobileMenuToggle"]', // guess
   accountSummaryItem: '[id="Account-Details_Account-Summary"]', // from PNB.py
-  dialog: '[role="dialog"]',
+  dialog: '[role="dialog"], [role="alertdialog"], [aria-modal="true"], .modal',
   popupOk: '[id="POPUP_OK"]', // guess: PNB.py clicks the button named "OK"
-  // Account Summary (from PNB.py).
+  // Account Summary (from PNB.py). PNB.py's selector was "#SummaryList tr.listwhiterow, tr.listgreyrow",
+  // whose second part is not scoped, so rows are taken wherever they are, as long as they carry PNB's
+  // account-summary ids; a row split into a second table is not silently dropped.
   summaryList: '[id="SummaryList"]',
-  summaryRows: '[id="SummaryList"] .listwhiterow, [id="SummaryList"] .listgreyrow',
+  summaryRowCandidates: '.listwhiterow, .listgreyrow',
   rowNumber: '.menuPullDownHead',
   // Prefixes stop before "[i]": jsdom's selector engine mishandles a quoted prefix that ends in "[".
   rowDisplayName: '[id^="HREF_AccountSummaryFG.ACCOUNT_DISPLAY_NAME_ARRAY"]',
@@ -76,7 +78,7 @@ const SEL = {
   // Term Deposit detail page.
   fdDetail: '[id="TDDetails"], [id="HREF_maturityDateOutput"]', // container is a guess; the date id is from PNB.py
   fdMaturity: '[id="HREF_maturityDateOutput"]', // from PNB.py
-  fdPrincipal: '[id="HREF_principalAmountOutput"]', // guess
+  fdNumber: '[id="HREF_accountNumberOutput"]', // guess: the deposit's own (masked) number
   back: '[id="BACK"]', // from PNB.py
   // Security prompt: a forced password change or reset. Nothing on it is clicked.
   securityForm: 'form#changePassword',
@@ -97,15 +99,20 @@ function shown(doc: Document, selector: string): Element | null {
   return el && isActionable(el) ? el : null;
 }
 
-/** "1,23,456.78 Cr." to 123456.78; "2,500.00 Dr." to -2500; NaN when there are no digits. Keeps paise. */
+/**
+ * "1,23,456.78 Cr." to 123456.78; "2,500.00 Dr." and "INR -2,500.00" to -2500. Keeps paise. Anything
+ * else (no digits, extra words, "(-) 2,500") is NaN, so the engine fails the step rather than guess a sign.
+ */
 export function parseAmount(raw: string): number {
   const s = raw.replace(/\s+/g, ' ').trim();
-  const m = /(-)?\s*(?:rs\.?|inr|\u20b9)?\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*(cr\.?|dr\.?)?$/i.exec(s);
+  const m = /^(-)?\s*(?:rs\.?|inr|\u20b9)?\s*(-)?\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*(cr\.?|dr\.?)?$/i.exec(s);
   if (!m) return NaN;
-  const n = Number(m[2].replace(/,/g, ''));
+  const n = Number(m[3].replace(/,/g, ''));
   if (!Number.isFinite(n)) return NaN;
-  const negative = m[1] === '-' || /^dr/i.test(m[3] ?? '');
-  return negative ? -n : n;
+  const minus = m[1] === '-' || m[2] === '-';
+  const debit = /^dr/i.test(m[4] ?? '');
+  if (minus && /^cr/i.test(m[4] ?? '')) return NaN; // "-500 Cr." contradicts itself
+  return minus || debit ? -n : n;
 }
 
 const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
@@ -142,6 +149,11 @@ function kindOf(raw: string): AccountKind | null {
 
 const isTermDeposit = (typeText: string) => /term deposit|fixed deposit/i.test(typeText);
 
+/** Account Summary rows: any listwhiterow / listgreyrow that carries PNB's account-type id. */
+function summaryRows(doc: Document): Element[] {
+  return Array.from(doc.querySelectorAll(SEL.summaryRowCandidates)).filter((row) => row.querySelector(SEL.rowType));
+}
+
 /** The row's index in PNB's ...ARRAY[i] ids, from the link that opens it. */
 function rowIndex(row: Element): string {
   const id = row.querySelector(SEL.rowName)?.getAttribute('id') ?? '';
@@ -169,36 +181,52 @@ function classifyView(doc: Document): View {
   if (doc.querySelector(SEL.password) || doc.querySelector(SEL.userId) || doc.querySelector(SEL.retailLink)) return 'login';
   if (doc.querySelector(SEL.otpInput)) return 'otp';
   if (doc.querySelector(SEL.fdDetail)) return 'fd_detail';
-  if (doc.querySelector(SEL.summaryList)) return 'accounts';
+  if (doc.querySelector(SEL.summaryList) || summaryRows(doc).length > 0) return 'accounts';
   // The Account Summary page without its table: PNB changed it. Stop rather than wander the menu.
   if (Array.from(doc.querySelectorAll('h1, h2')).some((h) => /account summary/i.test(text(h)))) return 'unknown';
   if (doc.querySelector(SEL.menuBar)) return 'home';
   return 'unknown';
 }
 
-function noticeOf(doc: Document): PageNotice | undefined {
+/**
+ * Reads the bank's message on a login or OTP page. Order matters: an error that mentions the
+ * User ID or password is a credential refusal even if it also mentions the CAPTCHA, so refused
+ * credentials are never re-submitted (PNB locks the User ID after a few invalid attempts), and
+ * only a statement that the account IS locked counts as locked, not a warning that it will be.
+ */
+function noticeOf(doc: Document, view: View): PageNotice | undefined {
+  if (view !== 'login' && view !== 'otp') return undefined;
   const err = Array.from(doc.querySelectorAll(SEL.errorMessage)).map(text).join(' ');
-  if (/locked|disabled|blocked/i.test(err)) return 'locked';
-  if (/otp/i.test(err)) return 'wrong_otp';
-  if (/captcha/i.test(err)) return 'wrong_captcha';
-  if (/user ?id|password/i.test(err)) return 'bad_credentials';
+  if (/\b(has been|is|been|are) (temporarily |permanently )?(locked|disabled|blocked)\b|\blocked out\b/i.test(err)) return 'locked';
+  if (view === 'login' && /user ?id|password|credential/i.test(err)) return 'bad_credentials';
+  if (view === 'otp' && /\botp\b|one time password/i.test(err)) return 'wrong_otp';
+  if (view === 'login' && /captcha|characters shown/i.test(err)) return 'wrong_captcha';
   const info = Array.from(doc.querySelectorAll(SEL.infoMessage)).map(text).join(' ');
-  if (/resent|re-sent|sent again/i.test(info)) return 'code_resent';
+  if (view === 'otp' && /resent|re-sent|sent again/i.test(info)) return 'code_resent';
   return undefined;
 }
 
-/** Where to click next on a logged-in page to reach the Account Summary. */
-function towardSummary(doc: Document): Action | Stage {
+/**
+ * A dialog on a logged-in page. Only the known informational popup is dismissed, and only with
+ * its own OK button; any other dialog stops the read and nothing on it is clicked.
+ */
+function dialogStep(doc: Document): Action | Stage | null {
   const dialogs = Array.from(doc.querySelectorAll(SEL.dialog)).filter((d) => isActionable(d));
-  if (dialogs.length > 0) {
-    // Only the known informational popup is dismissed, and only with its own OK button.
-    const ok = dialogs.length === 1 && INFO_POPUP_TEXT.test(text(dialogs[0])) ? dialogs[0].querySelector(SEL.popupOk) : null;
-    if (ok && isActionable(ok)) return { type: 'click', selector: SEL.popupOk, label: 'OK' };
-    return { type: 'blocked', reason: 'unknown_page' };
-  }
+  if (dialogs.length === 0) return null;
+  const ok = dialogs.length === 1 && INFO_POPUP_TEXT.test(text(dialogs[0])) ? dialogs[0].querySelector(SEL.popupOk) : null;
+  if (ok && isActionable(ok)) return { type: 'click', selector: SEL.popupOk, label: 'OK' };
+  return { type: 'blocked', reason: 'unknown_page' };
+}
+
+/**
+ * Where to click next on a logged-in page to reach the Account Summary. The engine has no hover,
+ * so the menu is clicked open. Manage Accounts comes before the mobile menu button, so an open
+ * mobile menu is not toggled shut again.
+ */
+function towardSummary(doc: Document): Action | Stage {
   if (shown(doc, SEL.accountSummaryItem)) return { type: 'click', selector: SEL.accountSummaryItem, label: 'Account Summary' };
-  if (shown(doc, SEL.mobileMenu)) return { type: 'click', selector: SEL.mobileMenu, label: 'Menu' };
   if (shown(doc, SEL.manageAccounts)) return { type: 'click', selector: SEL.manageAccounts, label: 'Manage Accounts' };
+  if (shown(doc, SEL.mobileMenu)) return { type: 'click', selector: SEL.mobileMenu, label: 'Menu' };
   return { type: 'blocked', reason: 'unknown_page' };
 }
 
@@ -215,8 +243,9 @@ export const pnbAdapter: BankAdapter = {
   fdsUnlinked: true,
 
   classify(page: ParsedPage): Classification {
-    const notice = noticeOf(page.doc);
-    return { view: classifyView(page.doc), layout: layoutOf(page.doc), ...(notice ? { notice } : {}) };
+    const view = classifyView(page.doc);
+    const notice = noticeOf(page.doc, view);
+    return { view, layout: layoutOf(page.doc), ...(notice ? { notice } : {}) };
   },
 
   urlState(url: string): UrlState {
@@ -252,6 +281,9 @@ export const pnbAdapter: BankAdapter = {
       }
     }
     if (goal.kind === 'login') return { type: 'ready' };
+    // A dialog on any logged-in page is handled before anything is read or clicked under it.
+    const dialog = dialogStep(doc);
+    if (dialog) return dialog;
     switch (c.view) {
       case 'accounts':
         return { type: 'ready' };
@@ -291,7 +323,7 @@ export const pnbAdapter: BankAdapter = {
 
   extractAccounts(page: ParsedPage): AccountRead[] {
     const out: AccountRead[] = [];
-    for (const row of Array.from(page.doc.querySelectorAll(SEL.summaryRows))) {
+    for (const row of summaryRows(page.doc)) {
       const typeText = text(row.querySelector(SEL.rowType));
       if (isTermDeposit(typeText)) continue;
       const l4 = last4(accountNumberText(row));
@@ -307,22 +339,25 @@ export const pnbAdapter: BankAdapter = {
   },
 
   fdDetails: {
+    // The principal saved is the row's balance, as PNB.py saved it.
     list(page: ParsedPage): FdRow[] {
-      return Array.from(page.doc.querySelectorAll(SEL.summaryRows))
+      return summaryRows(page.doc)
         .filter((row) => isTermDeposit(text(row.querySelector(SEL.rowType))))
-        .map((row) => ({ ref: rowIndex(row), principal: parseAmount(text(row.querySelector(SEL.rowBalance))) }));
+        .map((row) => {
+          const l4 = last4(accountNumberText(row));
+          return { ref: rowIndex(row), principal: parseAmount(text(row.querySelector(SEL.rowBalance))), ...(l4 ? { last4: l4 } : {}) };
+        });
     },
     open(page: ParsedPage, ref: string): Action | null {
       if (!/^\d{1,4}$/.test(ref)) return null;
       const selector = `[id="HREF_AccountSummaryFG.ACCOUNT_NAME_ARRAY[${ref}]"]`;
       return shown(page.doc, selector) ? { type: 'click', selector, label: 'Open deposit' } : null;
     },
+    // No amount is compared: the detail page's principal and the summary's balance can differ
+    // (interest added), so the deposit's own number confirms the right row was opened.
     read(page: ParsedPage): FdDetail {
-      const principalText = text(page.doc.querySelector(SEL.fdPrincipal));
-      return {
-        maturityDate: parseDate(text(page.doc.querySelector(SEL.fdMaturity))),
-        ...(principalText ? { principal: parseAmount(principalText) } : {}),
-      };
+      const l4 = last4(text(page.doc.querySelector(SEL.fdNumber)));
+      return { maturityDate: parseDate(text(page.doc.querySelector(SEL.fdMaturity))), ...(l4 ? { last4: l4 } : {}) };
     },
   },
 };
