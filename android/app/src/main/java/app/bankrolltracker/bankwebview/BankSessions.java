@@ -53,8 +53,8 @@ final class BankSessions {
 
     /** Profiles created in this process; never deleted, and never a leftover, here. */
     private final Set<String> loaded;
-    /** Leftovers from an earlier run that could not be deleted and were cleared instead. */
-    private final Set<String> clearedLeftovers = new HashSet<>();
+    /** Retired profiles whose cookies and web storage must still be cleared. */
+    private final Set<String> needsClear = new LinkedHashSet<>();
     private String current;
     private boolean sweptEarlierRuns;
 
@@ -117,20 +117,19 @@ final class BankSessions {
     /** Ends the open session, if any (its windows must already be destroyed): clears its data, deletes what it can. */
     boolean end() {
         if (current != null) {
-            String done = current;
+            retired.add(current);
+            needsClear.add(current);
             current = null;
-            retired.add(done);
-            store.clear(done);
         }
         return sweep();
     }
 
     /**
-     * Deletes every retired profile this process did not load, as far as WebView allows. True when
-     * nothing deletable is left pending (profiles this instance created wait for a later run).
+     * Deletes every retired profile this process did not load, as far as WebView allows; empties
+     * every retired profile that stays (clearing loads it, so it then waits for a later run, and a
+     * clear that failed is tried again here). True when nothing is left to delete or clear now.
      */
     boolean sweep() {
-        boolean done = true;
         for (String n : new ArrayList<>(retired)) {
             if (loaded.contains(n)) continue;
             boolean deleted;
@@ -139,21 +138,22 @@ final class BankSessions {
             } catch (RuntimeException e) {
                 deleted = false;
             }
-            if (deleted) {
-                retired.remove(n);
-                continue;
-            }
-            done = false;
-            if (!clearedLeftovers.contains(n)) {
-                // It may still hold an earlier login's data; empty it while it waits.
-                try {
-                    store.clear(n);
-                    clearedLeftovers.add(n);
-                } catch (RuntimeException e) {
-                    // Tried again at the next sweep; deleted by a later run.
-                }
+            if (deleted) retired.remove(n);
+            // A leftover that will not go may still hold an earlier login's data.
+            else needsClear.add(n);
+        }
+        for (String n : new ArrayList<>(needsClear)) {
+            try {
+                store.clear(n);
+                needsClear.remove(n);
+                loaded.add(n);
+            } catch (RuntimeException e) {
+                // Tried again at the next sweep; deleted by a later run.
             }
         }
-        return done;
+        for (String n : retired) {
+            if (!loaded.contains(n)) return false;
+        }
+        return needsClear.isEmpty();
     }
 }

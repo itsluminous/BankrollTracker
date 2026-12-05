@@ -457,6 +457,7 @@ public class BankWebViewInstrumentedTest {
      * cookies, no localStorage and no IndexedDB.
      */
     private void assertProfilesEmptied(String... names) throws Exception {
+        assertTrue(androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE));
         WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(
                 InstrumentationRegistry.getInstrumentation().getContext()))

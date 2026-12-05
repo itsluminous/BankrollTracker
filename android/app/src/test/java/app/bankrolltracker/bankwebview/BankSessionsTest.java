@@ -119,18 +119,40 @@ public class BankSessionsTest {
     }
 
     @Test
-    public void aLeftoverStillHeldStaysPendingUntilASweepCanDeleteIt() {
+    public void aLeftoverStillHeldIsClearedOnceAndLeftForALaterRun() {
         FakeStore store = new FakeStore();
-        // Plugin re-created in the same process: the earlier instance's profile is still loaded.
+        // Plugin re-created in the same process before this fix's process-wide tracking, say.
         store.profiles.add("bank-session-old");
         store.inUse.add("bank-session-old");
         BankSessions s = sessions(store, "a");
         s.begin();
         assertEquals(Collections.singletonList("bank-session-old"), s.pending());
-        assertFalse(s.sweep());
-        store.inUse.clear();
+        assertTrue(store.cleared.contains("bank-session-old"));
+        // Clearing loaded it: no more delete attempts in this process.
+        store.log.clear();
         assertTrue(s.sweep());
+        assertEquals(Collections.<String>emptyList(), store.log);
+        // A later run deletes it.
+        store.inUse.clear();
+        sessions(store, "b").begin();
         assertFalse(store.profiles.contains("bank-session-old"));
+    }
+
+    @Test
+    public void aClearThatFailsForTheEndedSessionIsTriedAgain() {
+        int[] clears = new int[1];
+        FakeStore store = new FakeStore() {
+            @Override
+            public void clear(String name) {
+                super.clear(name);
+                if (++clears[0] == 1) throw new RuntimeException("busy");
+            }
+        };
+        BankSessions s = sessions(store, "a");
+        s.begin();
+        assertFalse(s.end());
+        assertTrue(s.end());
+        assertEquals(2, store.log.stream().filter("clear bank-session-a"::equals).count());
     }
 
     @Test
