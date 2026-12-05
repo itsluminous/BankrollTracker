@@ -477,6 +477,17 @@ begin
   exception when invalid_parameter_value then null;
   end;
   update public.bank_logins set login_cap_blocked_until = now() + interval '8 days' where id = 'aaaa1111-0000-4000-8000-0000000000a1';
+  -- A client writes back the microsecond end it read, truncated to milliseconds or 1 ms low: accepted.
+  update public.bank_logins set login_cap_blocked_until = date_trunc('milliseconds', now() + interval '8 days')
+  where id = 'aaaa1111-0000-4000-8000-0000000000a1';
+  update public.bank_logins set login_cap_blocked_until = date_trunc('milliseconds', now() + interval '8 days') - interval '1 millisecond'
+  where id = 'aaaa1111-0000-4000-8000-0000000000a1';
+  begin
+    update public.bank_logins set login_cap_blocked_until = date_trunc('milliseconds', now() + interval '8 days') - interval '3 milliseconds'
+    where id = 'aaaa1111-0000-4000-8000-0000000000a1';
+    raise exception 'FAIL cap: a cool-off was shortened by more than the 1 ms slack';
+  exception when sqlstate 'BR001' then null;
+  end;
   update public.bank_logins set login_mode = 'auto' where id = 'aaaa1111-0000-4000-8000-0000000000a1';
   if (select login_mode_cap from public.bank_logins where id = 'aaaa1111-0000-4000-8000-0000000000a1') <> 'user_types' then
     raise exception 'FAIL cap: changing login_mode changed the cap';
