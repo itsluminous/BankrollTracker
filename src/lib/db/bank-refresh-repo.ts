@@ -10,10 +10,17 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
+  Bank,
   BankAccount,
+  BankAccountKind,
   BankAccountRow,
+  BankAccountUpdate,
   BankLogin,
   BankLoginRow,
+  BankLoginSecretsUpdate,
+  BankLoginUpdate,
+  LoginMode,
+  NewBankAccount,
   NewBankLogin,
   NewRefreshRun,
   NewRefreshStep,
@@ -50,6 +57,19 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const ERROR_CODE_RE = /^[a-z_]{1,40}$/;
 const MAX_NAME_CHARS = 200;
 const MAX_CIPHERTEXT_BYTES = 1024;
+/** Client-made row ids: canonical lowercase UUIDs, as the vault binds them. */
+const LOWER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const LAST4_RE = /^[0-9]{4}$/;
+export const MAX_ACCOUNTS_PER_LOGIN = 20;
+
+/** Thrown when a vault key changed since it was read (another device rotated it). */
+export class VaultKeyConflictError extends Error {
+  constructor() {
+    super('The vault key changed since it was read.');
+    this.name = 'VaultKeyConflictError';
+    Object.setPrototypeOf(this, VaultKeyConflictError.prototype);
+  }
+}
 
 // ---- bytea -----------------------------------------------------------------
 
@@ -116,6 +136,31 @@ function checkCipher(name: string, ct: Uint8Array, iv: Uint8Array): void {
   if (!(iv instanceof Uint8Array) || iv.length !== IV_BYTES) {
     throw new Error(`${name} IV must be ${IV_BYTES} bytes`);
   }
+}
+
+function checkId(name: string, id: unknown): void {
+  if (typeof id !== 'string' || !LOWER_UUID_RE.test(id)) throw new Error(`${name} must be a lowercase uuid`);
+}
+
+function checkBank(bank: unknown): asserts bank is Bank {
+  if (bank !== 'HDFC' && bank !== 'PNB') throw new Error('bank must be HDFC or PNB');
+}
+
+function checkLoginExtras(loginMode: LoginMode | undefined, sortOrder: number | undefined): void {
+  if (loginMode !== undefined && loginMode !== 'user_types' && loginMode !== 'autofill' && loginMode !== 'auto') {
+    throw new Error('loginMode must be user_types, autofill or auto');
+  }
+  if (sortOrder !== undefined && (!Number.isSafeInteger(sortOrder) || sortOrder < -1_000_000 || sortOrder > 1_000_000)) {
+    throw new Error('sortOrder must be a small integer');
+  }
+}
+
+function checkKind(kind: unknown, i: number): asserts kind is BankAccountKind {
+  if (kind !== 'savings' && kind !== 'current') throw new Error(`account ${i}: kind must be savings or current`);
+}
+
+function checkLast4(last4: unknown, i: number): void {
+  if (typeof last4 !== 'string' || !LAST4_RE.test(last4)) throw new Error(`account ${i}: accountLast4 must be 4 digits`);
 }
 
 /** Same rules as upsert_daily_snapshot, checked before any network call. */
@@ -279,8 +324,7 @@ export async function getVaultKey(client: SupabaseClient): Promise<VaultKey | nu
   return data ? toVaultKey(data as VaultKeyRow) : null;
 }
 
-/** Store the caller's first vault key. Rotation is not handled here. */
-export async function saveVaultKey(client: SupabaseClient, key: NewVaultKey): Promise<VaultKey> {
+function vaultKeyPayload(key: NewVaultKey): Record<string, unknown> {
   if (!(key.salt instanceof Uint8Array) || key.salt.length < 16 || key.salt.length > 64) {
     throw new Error('salt must be 16 to 64 bytes');
   }
@@ -299,9 +343,53 @@ export async function saveVaultKey(client: SupabaseClient, key: NewVaultKey): Pr
     wrap_iv: bytesToBytea(key.wrapIv),
   };
   if (key.iterations !== undefined) payload.iterations = key.iterations;
+  return payload;
+}
+
+/** Store the caller's first vault key. Use updateVaultKey to rotate it. */
+export async function saveVaultKey(client: SupabaseClient, key: NewVaultKey): Promise<VaultKey> {
+  const payload = vaultKeyPayload(key);
   const { data, error } = await client.from('vault_keys').insert(payload).select(VAULT_KEY_COLUMNS).single();
   if (error) throw error;
   return toVaultKey(data as VaultKeyRow);
+}
+
+/**
+ * Replace the caller's vault key (passphrase change). Compare-and-swap: the
+ * update only applies while the stored wrapped key still equals
+ * `expectedWrappedDek`, so a rotation made on another device is never
+ * overwritten. Throws VaultKeyConflictError when nothing matched.
+ */
+export async function updateVaultKey(
+  client: SupabaseClient,
+  expectedWrappedDek: Uint8Array,
+  key: NewVaultKey,
+): Promise<VaultKey> {
+  if (!(expectedWrappedDek instanceof Uint8Array) || expectedWrappedDek.length < MIN_CIPHERTEXT_BYTES) {
+    throw new Error('expected wrapped key is malformed');
+  }
+  const payload = vaultKeyPayload(key);
+  payload.rotated_at = new Date().toISOString();
+  const { data, error } = await client
+    .from('vault_keys')
+    .update(payload)
+    .eq('wrapped_dek', bytesToBytea(expectedWrappedDek))
+    .select(VAULT_KEY_COLUMNS);
+  if (error) throw error;
+  const rows = (data ?? []) as VaultKeyRow[];
+  if (rows.length !== 1) throw new VaultKeyConflictError();
+  return toVaultKey(rows[0]);
+}
+
+/**
+ * Delete the caller's vault key (forgotten-passphrase reset). Delete the
+ * bank logins first: once the key is gone their ciphertext can never be read.
+ * The filter is only there because the API refuses an unfiltered delete; RLS
+ * limits it to the caller's own row. Deleting a missing key is not an error.
+ */
+export async function deleteVaultKey(client: SupabaseClient): Promise<void> {
+  const { error } = await client.from('vault_keys').delete().not('user_id', 'is', null);
+  if (error) throw error;
 }
 
 // ---- bank_logins / bank_accounts -------------------------------------------
@@ -316,11 +404,12 @@ export async function listBankLogins(client: SupabaseClient): Promise<BankLogin[
 }
 
 export async function insertBankLogin(client: SupabaseClient, login: NewBankLogin): Promise<BankLogin> {
-  if (login.bank !== 'HDFC' && login.bank !== 'PNB') throw new Error('bank must be HDFC or PNB');
+  checkBank(login.bank);
   if (!nameOk(login.holderName)) throw new Error(`holderName needs 1 to ${MAX_NAME_CHARS} characters`);
   checkCipher('username', login.usernameCt, login.usernameIv);
   checkCipher('password', login.passwordCt, login.passwordIv);
   if (sameBytes(login.usernameIv, login.passwordIv)) throw new Error('username and password must use different IVs');
+  checkLoginExtras(login.loginMode, login.sortOrder);
   const payload: Record<string, unknown> = {
     bank: login.bank,
     holder_name: trimSpaces(login.holderName),
@@ -331,6 +420,10 @@ export async function insertBankLogin(client: SupabaseClient, login: NewBankLogi
   };
   if (login.loginMode !== undefined) payload.login_mode = login.loginMode;
   if (login.sortOrder !== undefined) payload.sort_order = login.sortOrder;
+  if (login.id !== undefined) {
+    checkId('id', login.id);
+    payload.id = login.id;
+  }
   const { data, error } = await client.from('bank_logins').insert(payload).select(BANK_LOGIN_COLUMNS).single();
   if (error) throw error;
   return toBankLogin(data as BankLoginRow);
@@ -340,6 +433,149 @@ export async function listBankAccounts(client: SupabaseClient): Promise<BankAcco
   const { data, error } = await client.from('bank_accounts').select(BANK_ACCOUNT_COLUMNS);
   if (error) throw error;
   return ((data ?? []) as BankAccountRow[]).map(toBankAccount);
+}
+
+/** Change a login's plain columns. Secrets go through updateBankLoginSecrets. */
+export async function updateBankLogin(client: SupabaseClient, id: string, update: BankLoginUpdate): Promise<BankLogin> {
+  checkId('id', id);
+  const payload: Record<string, unknown> = {};
+  if (update.bank !== undefined) {
+    checkBank(update.bank);
+    payload.bank = update.bank;
+  }
+  if (update.holderName !== undefined) {
+    if (!nameOk(update.holderName)) throw new Error(`holderName needs 1 to ${MAX_NAME_CHARS} characters`);
+    payload.holder_name = trimSpaces(update.holderName);
+  }
+  checkLoginExtras(update.loginMode, update.sortOrder);
+  if (update.loginMode !== undefined) payload.login_mode = update.loginMode;
+  if (update.sortOrder !== undefined) payload.sort_order = update.sortOrder;
+  if (Object.keys(payload).length === 0) throw new Error('nothing to update');
+  return updateLoginRow(client, id, payload);
+}
+
+/**
+ * Replace a login's encrypted username, password, or both. The caller
+ * encrypts first; plaintext never reaches this module. Only the given
+ * columns change, so a password change leaves the username untouched.
+ */
+export async function updateBankLoginSecrets(
+  client: SupabaseClient,
+  id: string,
+  update: BankLoginSecretsUpdate,
+): Promise<BankLogin> {
+  checkId('id', id);
+  const payload: Record<string, unknown> = {};
+  if (update.username) {
+    checkCipher('username', update.username.ct, update.username.iv);
+    payload.username_ct = bytesToBytea(update.username.ct);
+    payload.username_iv = bytesToBytea(update.username.iv);
+  }
+  if (update.password) {
+    checkCipher('password', update.password.ct, update.password.iv);
+    payload.password_ct = bytesToBytea(update.password.ct);
+    payload.password_iv = bytesToBytea(update.password.iv);
+  }
+  if (update.username && update.password && sameBytes(update.username.iv, update.password.iv)) {
+    throw new Error('username and password must use different IVs');
+  }
+  if (Object.keys(payload).length === 0) throw new Error('nothing to update');
+  return updateLoginRow(client, id, payload);
+}
+
+async function updateLoginRow(client: SupabaseClient, id: string, payload: Record<string, unknown>): Promise<BankLogin> {
+  const { data, error } = await client
+    .from('bank_logins')
+    .update(payload)
+    .eq('id', id)
+    .select(BANK_LOGIN_COLUMNS)
+    .single();
+  if (error) throw error;
+  return toBankLogin(data as BankLoginRow);
+}
+
+/**
+ * Delete one login. The database deletes its bank_accounts and refresh_steps
+ * and unlinks that day's balances (accounts.bank_account_id set null); the
+ * balances stay. Returns false when no row matched (already deleted).
+ */
+export async function deleteBankLogin(client: SupabaseClient, id: string): Promise<boolean> {
+  checkId('id', id);
+  const { data, error } = await client.from('bank_logins').delete().eq('id', id).select('id');
+  if (error) throw error;
+  return ((data ?? []) as unknown[]).length > 0;
+}
+
+/**
+ * Delete every login of the caller (forgotten-passphrase reset). Same
+ * cascade as deleteBankLogin; balances stay, unlinked. The filter is only
+ * there because the API refuses an unfiltered delete; RLS limits it to the
+ * caller's rows. Returns how many logins were deleted.
+ */
+export async function deleteAllBankLogins(client: SupabaseClient): Promise<number> {
+  const { data, error } = await client.from('bank_logins').delete().not('id', 'is', null).select('id');
+  if (error) throw error;
+  return ((data ?? []) as unknown[]).length;
+}
+
+/** Add accounts to a login. */
+export async function insertBankAccounts(
+  client: SupabaseClient,
+  bankLoginId: string,
+  accounts: NewBankAccount[],
+): Promise<BankAccount[]> {
+  checkId('bankLoginId', bankLoginId);
+  if (!Array.isArray(accounts) || accounts.length > MAX_ACCOUNTS_PER_LOGIN) {
+    throw new Error(`accounts must hold at most ${MAX_ACCOUNTS_PER_LOGIN} entries`);
+  }
+  if (accounts.length === 0) return [];
+  const rows = accounts.map((a, i) => {
+    checkKind(a.kind, i);
+    checkLast4(a.accountLast4, i);
+    if (a.hasFds !== undefined && typeof a.hasFds !== 'boolean') throw new Error(`account ${i}: hasFds must be a boolean`);
+    return { bank_login_id: bankLoginId, kind: a.kind, account_last4: a.accountLast4, has_fds: a.hasFds ?? false };
+  });
+  const { data, error } = await client.from('bank_accounts').insert(rows).select(BANK_ACCOUNT_COLUMNS);
+  if (error) throw error;
+  return ((data ?? []) as BankAccountRow[]).map(toBankAccount);
+}
+
+export async function updateBankAccount(
+  client: SupabaseClient,
+  id: string,
+  update: BankAccountUpdate,
+): Promise<BankAccount> {
+  checkId('id', id);
+  const payload: Record<string, unknown> = {};
+  if (update.kind !== undefined) {
+    checkKind(update.kind, 0);
+    payload.kind = update.kind;
+  }
+  if (update.accountLast4 !== undefined) {
+    checkLast4(update.accountLast4, 0);
+    payload.account_last4 = update.accountLast4;
+  }
+  if (update.hasFds !== undefined) {
+    if (typeof update.hasFds !== 'boolean') throw new Error('hasFds must be a boolean');
+    payload.has_fds = update.hasFds;
+  }
+  if (Object.keys(payload).length === 0) throw new Error('nothing to update');
+  const { data, error } = await client
+    .from('bank_accounts')
+    .update(payload)
+    .eq('id', id)
+    .select(BANK_ACCOUNT_COLUMNS)
+    .single();
+  if (error) throw error;
+  return toBankAccount(data as BankAccountRow);
+}
+
+/** Delete one account; that day's balance rows stay, unlinked. */
+export async function deleteBankAccount(client: SupabaseClient, id: string): Promise<boolean> {
+  checkId('id', id);
+  const { data, error } = await client.from('bank_accounts').delete().eq('id', id).select('id');
+  if (error) throw error;
+  return ((data ?? []) as unknown[]).length > 0;
 }
 
 // ---- refresh_runs / refresh_steps ------------------------------------------

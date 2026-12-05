@@ -116,6 +116,11 @@ export interface BankLogin {
 
 /** A login to store. The caller encrypts first; plaintext never reaches this module. */
 export interface NewBankLogin {
+  /**
+   * Client-made lowercase UUID. Needed when the ciphertext binds the row id
+   * (src/lib/vault), because the id must be known before the insert.
+   */
+  id?: string;
   bank: Bank;
   holderName: string;
   usernameCt: Uint8Array;
@@ -124,6 +129,38 @@ export interface NewBankLogin {
   passwordIv: Uint8Array;
   loginMode?: LoginMode;
   sortOrder?: number;
+}
+
+/** Plain columns of a login that can change without the vault. */
+export interface BankLoginUpdate {
+  bank?: Bank;
+  holderName?: string;
+  loginMode?: LoginMode;
+  sortOrder?: number;
+}
+
+/** One encrypted field: ciphertext (with its key-version header) and its IV. */
+export interface CipherPair {
+  ct: Uint8Array;
+  iv: Uint8Array;
+}
+
+/** Replacement ciphertext for a login's username, password, or both. */
+export interface BankLoginSecretsUpdate {
+  username?: CipherPair;
+  password?: CipherPair;
+}
+
+export interface NewBankAccount {
+  kind: BankAccountKind;
+  accountLast4: string;
+  hasFds?: boolean;
+}
+
+export interface BankAccountUpdate {
+  kind?: BankAccountKind;
+  accountLast4?: string;
+  hasFds?: boolean;
 }
 
 export interface BankAccount {
