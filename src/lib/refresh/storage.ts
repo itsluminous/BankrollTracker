@@ -73,6 +73,12 @@ export interface RefreshStore {
   listSteps(runId: string): Promise<RefreshStep[]>;
   /** The most recently started run for a date, or null. */
   latestRun(recordDate: string): Promise<RefreshRun | null>;
+  /**
+   * Every run of a date, newest first, at most `limit`. Optional: without it the engine sees only
+   * the latest run's parent chain of each day, so an earlier full refresh (it has no parent run)
+   * that counted a password submit is visible to other devices only through a later run's marker.
+   */
+  listRuns?(recordDate: string, limit: number): Promise<RefreshRun[]>;
   getLoginPolicy(bankLoginId: string): Promise<LoginPolicy | null>;
   setLoginPolicy(policy: LoginPolicy): Promise<void>;
 }
@@ -244,6 +250,14 @@ export class MemoryRefreshStore implements RefreshStore {
       .filter((s) => s.runId === runId)
       .sort((a, b) => a.order - b.order)
       .map((s) => ({ ...s }));
+  }
+
+  async listRuns(recordDate: string, limit: number): Promise<RefreshRun[]> {
+    return [...this.runs.values()]
+      .filter((r) => r.recordDate === recordDate)
+      .sort((a, b) => b.startedAt - a.startedAt)
+      .slice(0, limit)
+      .map((r) => ({ ...r }));
   }
 
   async latestRun(recordDate: string): Promise<RefreshRun | null> {

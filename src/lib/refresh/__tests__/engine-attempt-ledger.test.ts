@@ -47,6 +47,7 @@ class DeviceStore implements RefreshStore {
   updateStep: RefreshStore['updateStep'] = (id, p) => this.runs.updateStep(id, p);
   getRun: RefreshStore['getRun'] = (id) => this.runs.getRun(id);
   listSteps: RefreshStore['listSteps'] = (id) => this.runs.listSteps(id);
+  listRuns: NonNullable<RefreshStore['listRuns']> = (d, n) => this.runs.listRuns(d, n);
   latestRun: RefreshStore['latestRun'] = (d) => this.runs.latestRun(d);
   getLoginPolicy: RefreshStore['getLoginPolicy'] = (id) => this.policies.getLoginPolicy(id);
   setLoginPolicy: RefreshStore['setLoginPolicy'] = (p) => this.policies.setLoginPolicy(p);
@@ -271,6 +272,44 @@ describe('review round 4 (code-review.md)', () => {
     expect(summary.steps[0]).toMatchObject({ status: 'skipped', errorCode: 'login_blocked' });
     expect(summary.blockedLogins.map((b) => b.cause)).toEqual(['login_rejected']);
     expect(passwordFills(r.host)).toBe(0);
+  });
+});
+
+describe('review round 5 (code-review.md)', () => {
+  it('R5-1: an earlier full refresh with a counted submit, not on the latest run\'s chain, is still counted by another phone', async () => {
+    const runs = new MemoryRefreshStore();
+    const a = pnbRig({ store: new DeviceStore(runs), answers: [{ value: 'AAAA' }, { never: true }] });
+    const x = await a.run();
+    expect(x.steps[0]).toMatchObject({ errorCode: 'captcha_timeout' });
+    const ac = new AbortController();
+    ac.abort();
+    const y = await a.run({ mode: 'full', signal: ac.signal });
+    expect(y.steps[0]).toMatchObject({ status: 'skipped' });
+    expect(y.steps[0].errorCode).not.toBe('login_blocked');
+    const b = pnbRig({ store: new DeviceStore(runs), answers: [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }] });
+    const onB = await b.run({ mode: 'full' });
+    expect(onB.steps[0]).toMatchObject({ status: 'skipped', errorCode: 'login_blocked' });
+    expect(passwordFills(b.host)).toBe(0);
+  });
+
+  it('R5-2: a clear that cannot be saved to unreadable storage changes nothing', async () => {
+    const policies = new LocalPolicyStore({ getItem: () => '{not json', setItem: () => undefined });
+    const store = new DeviceStore(new MemoryRefreshStore(), policies);
+    await expect(clearLoginBlock(store, LOGIN, '2026-12-05')).rejects.toThrow('unreadable');
+    expect((await policies.getLoginPolicy(LOGIN))?.loginAttempts?.refusedSubmits).toBe(1000);
+    expect(await loginBlocks(store, [pnbAdapter], [pnbLogin(LOGIN)], '2026-12-05', 3)).toHaveLength(1);
+  });
+
+  it('R5-4: a clear settles at the newest ended step, not at one still running on another phone', async () => {
+    const store = new MemoryRefreshStore();
+    const r = pnbRig({ store, scenario: { password: 'WRONG-PASS' }, answers: [{ value: SENTINEL.captcha }] });
+    const refused = await r.run();
+    await store.createRun(
+      { id: 'b-live', recordDate: '2026-12-05', mode: 'full', parentRunId: null, status: 'running', startedAt: r.clock.now() + 1, finishedAt: null },
+      [{ id: 'b-step', runId: 'b-live', order: 0, bankLoginId: LOGIN, accountId: null, kind: 'login', status: 'running', errorCode: null, retryOf: null, startedAt: r.clock.now() + 1, finishedAt: null }],
+    );
+    await clearLoginBlock(store, LOGIN, '2026-12-05');
+    expect((await store.getLoginPolicy(LOGIN))?.loginAttempts?.settledStepId).toBe(refused.steps[0].id);
   });
 });
 

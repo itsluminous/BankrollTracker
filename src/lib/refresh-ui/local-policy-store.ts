@@ -48,14 +48,19 @@ export class LocalPolicyStore implements PolicyStore {
 
   async setLoginPolicy(policy: LoginPolicy): Promise<void> {
     validatePolicy(policy);
-    this.memory.set(policy.bankLoginId, { ...policy });
-    if (!this.storage) throw new Error('Device storage is unavailable');
+    if (!this.storage) {
+      // No storage at all: remembered for this session (a cap still applies), and the caller is told.
+      this.memory.set(policy.bankLoginId, { ...policy });
+      throw new Error('Device storage is unavailable');
+    }
     const read = this.readAll();
-    // Never replace unreadable data: writing one login would drop every other login's fail-closed policy.
+    // Never replace unreadable data: writing one login would drop every other login's fail-closed
+    // policy. Nothing is remembered either, so a failed write cannot loosen the fail-closed answer.
     if (read === 'unreadable') throw new Error('Device policy storage is unreadable');
     const all = read;
     all[policy.bankLoginId] = { ...policy };
     this.storage.setItem(POLICY_STORAGE_KEY, JSON.stringify(all));
+    this.memory.set(policy.bankLoginId, { ...policy });
   }
 
   private readAll(): Record<string, unknown> | 'unreadable' {

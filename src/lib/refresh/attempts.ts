@@ -41,7 +41,8 @@ export const isRefusal = (code: ErrorCode | null): code is RefusalCode => code !
 /** The adapter's attempt-lock limit, or null when the bank declares none. */
 export function attemptLimitOf(adapter: BankAdapter): number | null {
   const n = adapter.loginAttemptLimit;
-  return typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= MAX_REFUSED_SUBMITS ? n : null;
+  // A limit above the record's maximum is read as the maximum (the stricter reading), never as none.
+  return typeof n === 'number' && Number.isInteger(n) && n >= 1 ? Math.min(n, MAX_REFUSED_SUBMITS) : null;
 }
 
 /** The most password submits one login step can make: one per CAPTCHA try (the engine's cap, lowered by the adapter). */
@@ -67,7 +68,7 @@ export const basePolicy = (bankLoginId: string): LoginPolicy => ({
  * not by clock, so a device with a wrong clock cannot reorder them.
  */
 export async function loginStepHistory(
-  store: Pick<RefreshStore, 'latestRun' | 'getRun' | 'listSteps'>,
+  store: Pick<RefreshStore, 'latestRun' | 'getRun' | 'listSteps' | 'listRuns'>,
   recordDate: string,
   parentRunId: string | null = null,
 ): Promise<RefreshStep[]> {
@@ -81,11 +82,17 @@ export async function loginStepHistory(
       run = run.parentRunId ? await store.getRun(run.parentRunId) : null;
     }
   };
+  const day = async (date: string) => {
+    await follow(await store.latestRun(date));
+    // A store that can list a day's runs: also the runs on no chain from the latest (full refreshes).
+    if (store.listRuns) for (const r of await store.listRuns(date, MAX_HISTORY_RUNS)) await follow(r);
+  };
   await follow(await store.latestRun(recordDate));
   if (parentRunId) await follow(await store.getRun(parentRunId));
+  if (store.listRuns) for (const r of await store.listRuns(recordDate, MAX_HISTORY_RUNS)) await follow(r);
   for (let n = 1; n < HISTORY_DAYS; n++) {
-    const day = daysBefore(recordDate, n);
-    if (day) await follow(await store.latestRun(day));
+    const d = daysBefore(recordDate, n);
+    if (d) await day(d);
   }
   return out;
 }
@@ -153,7 +160,7 @@ export interface LoginBlock {
 
 /** Blocked logins for the retry choice, before a run starts. */
 export async function loginBlocks(
-  store: Pick<RefreshStore, 'latestRun' | 'getRun' | 'listSteps' | 'getLoginPolicy'>,
+  store: Pick<RefreshStore, 'latestRun' | 'getRun' | 'listSteps' | 'listRuns' | 'getLoginPolicy'>,
   adapters: readonly BankAdapter[],
   logins: readonly LoginTarget[],
   recordDate: string,
@@ -183,12 +190,14 @@ export async function loginBlocks(
  * still at most `limit - 1` times before the bank accepts it.
  */
 export async function clearLoginBlock(
-  store: Pick<RefreshStore, 'latestRun' | 'getRun' | 'listSteps' | 'getLoginPolicy' | 'setLoginPolicy'>,
+  store: Pick<RefreshStore, 'latestRun' | 'getRun' | 'listSteps' | 'listRuns' | 'getLoginPolicy' | 'setLoginPolicy'>,
   bankLoginId: string,
   recordDate: string,
 ): Promise<void> {
   const history = await loginStepHistory(store, recordDate);
-  const newest = history.find((s) => s.bankLoginId === bankLoginId);
+  // Settle at the newest step that has ended: one still running on another device may yet be refused.
+  const ended: ReadonlyArray<RefreshStep['status']> = ['done', 'failed', 'skipped'];
+  const newest = history.find((s) => s.bankLoginId === bankLoginId && ended.includes(s.status));
   const policy = (await store.getLoginPolicy(bankLoginId)) ?? basePolicy(bankLoginId);
   const settledStepId = newest?.id ?? policy.loginAttempts?.settledStepId ?? null;
   await store.setLoginPolicy({ ...policy, loginAttempts: { ...emptyLedger(), settledStepId } });
