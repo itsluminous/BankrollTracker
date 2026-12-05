@@ -128,6 +128,17 @@ describe('PNB new tab over a native-like plugin', () => {
   });
 });
 
+describe('PNB new tab that never loads', () => {
+  it('fails as unexpected_origin within the blank-tab budget instead of waiting out every idle wait', async () => {
+    const r = pnbOverPlugin({ scenario: { newTabDelayMs: 600_000 }, answers: [], nativeIdle: true });
+    const start = r.clock.now();
+    const summary = await r.run();
+    expect(stepCodes(summary)[0]).toBe('login=failed(unexpected_origin)');
+    // Default newTabBlankMs is 10 s; the engine's own waits (settleMs 15 s each) would add up to a minute.
+    expect(r.clock.now() - start).toBeLessThan(30_000);
+  });
+});
+
 describe('CapacitorRefreshHost snapshot during a navigation', () => {
   it('waits for the page to settle and reads again when native refuses a snapshot mid-load', async () => {
     const r = pnbOverPlugin({ answers: [] });
@@ -139,7 +150,7 @@ describe('CapacitorRefreshHost snapshot during a navigation', () => {
     expect(methods.slice(-4)).toEqual(['snapshot', 'waitIdle', 'windows', 'snapshot']);
   });
 
-  it('still reports the page change when the page keeps loading', async () => {
+  it('still reports the page change when the page keeps loading, after exactly one wait', async () => {
     const r = pnbOverPlugin({ answers: [] });
     await r.host.navigate(`${PNB}/`, null);
     const real = r.plugin.snapshot.bind(r.plugin);
@@ -149,7 +160,23 @@ describe('CapacitorRefreshHost snapshot during a navigation', () => {
       r.plugin.failNext.snapshot = 'PAGE_CHANGED';
       return real();
     };
+    const before = r.plugin.calls.length;
     await expect(r.host.snapshot()).rejects.toBeInstanceOf(PageChangedError);
-    expect(n).toBeGreaterThan(1);
+    expect(n).toBe(2);
+    expect(r.plugin.calls.slice(before).map((c) => c.method)).toEqual(['snapshot', 'waitIdle', 'windows', 'snapshot']);
+  });
+
+  it('an abort while waiting to read again rejects as an abort, not a page change', async () => {
+    const r = pnbOverPlugin({ answers: [] });
+    await r.host.navigate(`${PNB}/`, null);
+    const ac = new AbortController();
+    r.plugin.failNext.snapshot = 'PAGE_CHANGED';
+    const realWait = r.plugin.waitIdle.bind(r.plugin);
+    r.plugin.waitIdle = async (o) => {
+      ac.abort();
+      return realWait(o);
+    };
+    const err = await r.host.snapshot(ac.signal).catch((e: unknown) => e);
+    expect((err as Error).name).toBe('AbortError');
   });
 });

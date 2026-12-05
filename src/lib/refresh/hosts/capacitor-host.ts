@@ -58,6 +58,8 @@ export interface CapacitorRefreshHostOptions {
   urlPollMs?: number;
   /** How long a snapshot refused mid-load waits for the load to end before reading again. */
   snapshotSettleMs?: number;
+  /** How long, in total, idle waits treat a focused tab still on about:blank as loading. */
+  newTabBlankMs?: number;
 }
 
 const SMS_CODES = new Set(['SMS_UNAVAILABLE', 'SMS_DECLINED', 'SMS_TIMEOUT', 'SMS_NO_CODE', 'SMS_CANCELLED', 'BUSY']);
@@ -123,6 +125,9 @@ export class CapacitorRefreshHost implements BankRefreshHost {
   private readonly clock: Clock;
   private readonly urlPollMs: number;
   private readonly snapshotSettleMs: number;
+  private readonly newTabBlankMs: number;
+  /** When each window was first seen blank by an idle wait (bounds the wait for a tab that never loads). */
+  private readonly blankSince = new Map<string, number>();
   /** Origins of the bank currently open, set by navigate(url, null). */
   private scope: readonly string[] | null = null;
 
@@ -132,7 +137,8 @@ export class CapacitorRefreshHost implements BankRefreshHost {
     this.secrets = o.secrets;
     this.clock = o.clock ?? systemClock;
     this.urlPollMs = o.urlPollMs ?? 250;
-    this.snapshotSettleMs = o.snapshotSettleMs ?? 15_000;
+    this.snapshotSettleMs = o.snapshotSettleMs ?? 5_000;
+    this.newTabBlankMs = o.newTabBlankMs ?? 10_000;
   }
 
   private async call<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -192,6 +198,7 @@ export class CapacitorRefreshHost implements BankRefreshHost {
       if (!adapter) throw new OutOfScopeError();
       await this.call(() => this.plugin.setScope({ origins: [...adapter.origins] }), signal);
       this.scope = [...adapter.origins];
+      this.blankSince.clear();
       await this.call(() => this.plugin.navigate({ url }), signal);
       return;
     }
@@ -219,16 +226,28 @@ export class CapacitorRefreshHost implements BankRefreshHost {
       // tab the bank just opened reports idle while still on about:blank. That
       // tab has a navigation started but not finished, so it is not idle (the
       // host contract): keep reading the native window URL (no script) until
-      // it leaves about:blank, or the wait times out.
+      // it leaves about:blank, then wait for native idle once more. A tab that
+      // stays blank (native refused its page) is waited for at most
+      // newTabBlankMs in total, after which it counts as idle again.
       const end = this.clock.now() + timeout;
+      let sawBlank = false;
       for (;;) {
         const left = Math.max(0, end - this.clock.now());
         if (!(await this.nativeWait(() => this.plugin.waitIdle({ timeoutMs: left }), signal))) return false;
-        const wins = await this.windows(signal);
-        if (wins.find((w) => w.focused)?.url !== 'about:blank') return true;
-        const rest = end - this.clock.now();
+        const focused = (await this.windows(signal)).find((w) => w.focused);
+        if (!focused || focused.url !== 'about:blank') {
+          if (!sawBlank) return true;
+          return this.nativeWait(() => this.plugin.waitIdle({ timeoutMs: Math.max(0, end - this.clock.now()) }), signal);
+        }
+        sawBlank = true;
+        const now = this.clock.now();
+        const since = this.blankSince.get(focused.id) ?? now;
+        this.blankSince.set(focused.id, since);
+        const budget = since + this.newTabBlankMs - now;
+        if (budget <= 0) return true;
+        const rest = end - now;
         if (rest <= 0) return false;
-        await this.clock.sleep(Math.min(this.urlPollMs, rest), signal);
+        await this.clock.sleep(Math.min(this.urlPollMs, rest, budget), signal);
       }
     }
     if (condition.kind === 'selector') {
@@ -296,6 +315,7 @@ export class CapacitorRefreshHost implements BankRefreshHost {
 
   async close(): Promise<void> {
     this.scope = null;
+    this.blankSince.clear();
     await this.call(() => this.plugin.close());
   }
 }
