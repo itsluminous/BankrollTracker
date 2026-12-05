@@ -137,7 +137,7 @@ describe('RefreshEngine: full refresh', () => {
     expect(secondStart - firstEnd).toBeGreaterThanOrEqual(5000);
   });
 
-  it('cancels cleanly while waiting for kupraki', async () => {
+  it('cancels cleanly while waiting for the user', async () => {
     const ac = new AbortController();
     const r = rig({ answers: [{ never: true }] });
     const done = r.run({ signal: ac.signal });

@@ -33,7 +33,7 @@ export const VIEWS: readonly View[] = [
 export type Layout = 'mobile' | 'desktop';
 
 /** Extra signal an adapter can read off a page, such as an error banner. */
-/** `code_resent`: the bank sent a new OTP or CAPTCHA at kupraki's request; it is not a submission. */
+/** `code_resent`: the bank sent a new OTP or CAPTCHA at the user's request; it is not a submission. */
 export type PageNotice = 'wrong_otp' | 'wrong_captcha' | 'bad_credentials' | 'locked' | 'code_resent';
 
 export interface Classification {
@@ -47,7 +47,7 @@ export interface PageSnapshot {
   windowId: string;
   /**
    * Changes every time the window loads a new document. The engine uses it to
-   * tell that kupraki submitted something on the bank page, and passes it back
+   * tell that the user submitted something on the bank page, and passes it back
    * on fill and click so the host refuses to act on a different page.
    */
   loadId: string;
@@ -107,8 +107,8 @@ export type ErrorCode = (typeof ERROR_CODES)[number];
 
 /**
  * How much of the bank login the app may do.
- * - user_types: kupraki types and taps everything on the bank page; the app fills and clicks nothing until logged in.
- * - autofill: the app fills fields; kupraki taps every button until logged in.
+ * - user_types: the user types and taps everything on the bank page; the app fills and clicks nothing until logged in.
+ * - autofill: the app fills fields; the user taps every button until logged in.
  * - auto: the app fills and submits.
  */
 export type LoginMode = 'user_types' | 'autofill' | 'auto';
@@ -134,7 +134,7 @@ export interface LoginTarget {
   bank: string;
   /** Display label, for example "HDFC - Ravi". Must not contain a username. */
   label: string;
-  /** The mode kupraki chose in Settings; the engine may lower it (policy.ts). */
+  /** The mode the user chose in Settings; the engine may lower it (policy.ts). */
   loginMode: LoginMode;
   accounts: AccountTarget[];
 }

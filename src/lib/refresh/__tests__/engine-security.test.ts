@@ -23,7 +23,7 @@ describe('RefreshEngine: security prompt (HDFC reset-password modal)', () => {
     expect(r.host.clicks()).toEqual(['#login-btn']);
     const afterPrompt = r.host.log.slice(r.host.log.findIndex((a) => a.op === 'snapshot' && a.url === `${D}/app/welcome`));
     expect(afterPrompt.every((a) => a.op === 'snapshot' || a.op === 'waitFor')).toBe(true);
-    expect(r.host.currentUrl).toBe(`${D}/app/welcome`); // left on the bank page for kupraki to see
+    expect(r.host.currentUrl).toBe(`${D}/app/welcome`); // left on the bank page for the user to see
     expect(r.host.visible).toBe(true);
 
     const policy = await r.store.getLoginPolicy('login-1');
@@ -48,11 +48,11 @@ describe('RefreshEngine: security prompt (HDFC reset-password modal)', () => {
     expect(r.host.clicks()).not.toContain('#modal-reset');
   });
 
-  it('reopens the login as user_types on the retry and lets kupraki finish it on the bank page', async () => {
+  it('reopens the login as user_types on the retry and lets the user finish it on the bank page', async () => {
     const first = rig({ scenario: { captcha: false, otp: false, landing: '/app/welcome' } });
     const failed = await first.run();
     const retry = rig({ scenario: { captcha: false, otp: false }, store: first.store, clock: first.clock });
-    // kupraki types the login on the bank page a minute later.
+    // The user types the login on the bank page a minute later.
     void retry.clock.sleep(60_000).then(() => retry.host.userNavigate(`${D}/app/home`));
     const summary = await retry.run({ mode: 'retry_failed', parentRunId: failed.runId });
     expect(summary.status).toBe('done');
@@ -65,7 +65,7 @@ describe('RefreshEngine: security prompt (HDFC reset-password modal)', () => {
     expect(retry.host.log.filter((a) => a.op === 'fill')).toEqual([]);
   });
 
-  it('fails a user_types login after 5 minutes when kupraki does not log in', async () => {
+  it('fails a user_types login after 5 minutes when the user does not log in', async () => {
     const r = rig({ logins: [exampleLogin('login-1', { loginMode: 'user_types' })] });
     const t0 = r.clock.now();
     const summary = await r.run();
@@ -84,7 +84,7 @@ describe('RefreshEngine: security prompt (HDFC reset-password modal)', () => {
     expect(r.host.log.filter((a) => a.op === 'fill')).toEqual([]);
   });
 
-  it('keeps the cap through day 6 and uses auto again after kupraki raises it on day 8', async () => {
+  it('keeps the cap through day 6 and uses auto again after the user raises it on day 8', async () => {
     const first = rig({ scenario: { captcha: false, otp: false, landing: '/app/welcome' } });
     await first.run();
     const tPrompt = (await first.store.getLoginPolicy('login-1'))!.lastSecurityPromptAt!;
@@ -106,7 +106,7 @@ describe('RefreshEngine: security prompt (HDFC reset-password modal)', () => {
 });
 
 describe('RefreshEngine: login modes', () => {
-  it('autofill fills the credentials and leaves every button to kupraki', async () => {
+  it('autofill fills the credentials and leaves every button to the user', async () => {
     const r = rig({ scenario: { captcha: false, otp: false }, logins: [exampleLogin('login-1', { loginMode: 'autofill' })] });
     void r.clock.sleep(30_000).then(() => r.host.userNavigate(`${D}/app/home`));
     const summary = await r.run();

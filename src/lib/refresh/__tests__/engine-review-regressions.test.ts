@@ -18,10 +18,10 @@ const fills = (log: Array<{ op: string; selector?: string }>, sel: string) => lo
 const clicksOf = (clicks: string[], sel: string) => clicks.filter((c) => c === sel).length;
 
 describe('F1: autofill with a CAPTCHA does not loop on a notice that was already there', () => {
-  it('mobile: kupraki types a wrong CAPTCHA once, then the right one', async () => {
+  it('mobile: the user types a wrong CAPTCHA once, then the right one', async () => {
     const r = rig({ scenario: { layout: 'mobile' }, logins: [exampleLogin('login-1', { loginMode: 'autofill' })], answers: [{ value: SENTINEL.otp }] });
     let tries = 0;
-    const kupraki = (): void => {
+    const person = (): void => {
       void r.clock.sleep(2000).then(() => {
         if (r.host.currentUrl.startsWith(`${M}/login`) && !r.host.currentUrl.includes('otp') && r.host.hasFilledFields()) {
           r.host.userType('input[name="cap"]', tries++ === 0 ? 'WRONG' : SENTINEL.captcha);
@@ -29,10 +29,10 @@ describe('F1: autofill with a CAPTCHA does not loop on a notice that was already
         } else if (r.host.currentUrl === `${M}/login/otp` && r.host.hasFilledFields()) {
           r.host.userClick('button.m-otp-go');
         }
-        kupraki();
+        person();
       });
     };
-    kupraki();
+    person();
     const summary = await r.run();
     expect(stepCodes(summary)[0]).toBe('login=done');
     expect(tries).toBe(2);
@@ -43,7 +43,7 @@ describe('F1: autofill with a CAPTCHA does not loop on a notice that was already
     expect(r.host.clicks().filter((c) => !c.startsWith('button[data-tab='))).toEqual([]);
   });
 
-  it('desktop: two CAPTCHA answers in the app, kupraki taps Continue each time', async () => {
+  it('desktop: two CAPTCHA answers in the app, the user taps Continue each time', async () => {
     const r = rig({
       logins: [exampleLogin('login-1', { loginMode: 'autofill' })],
       answers: [{ value: 'AAAA' }, { value: SENTINEL.captcha }, { value: SENTINEL.otp }],
@@ -124,7 +124,7 @@ describe('F4: a credential is typed only on the page the engine checked', () => 
 });
 
 describe('F5: accidental Enter while the page is still loading', () => {
-  it('waits for the navigation kupraki started, then types and clicks nothing', async () => {
+  it('waits for the navigation the user started, then types and clicks nothing', async () => {
     const r = rig({
       scenario: { captcha: false },
       answers: [{ value: SENTINEL.otp, onPage: () => r.host.userSubmits(`${D}/app/home`, 3000) }],

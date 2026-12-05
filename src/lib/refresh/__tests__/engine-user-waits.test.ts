@@ -78,9 +78,9 @@ describe('RefreshEngine: OTP and CAPTCHA', () => {
     expect(submits(r.host.clicks(), '#otp-submit')).toBe(1);
   });
 
-  it('clicks nothing when kupraki enters the OTP on the bank page instead', async () => {
+  it('clicks nothing when the user enters the OTP on the bank page instead', async () => {
     const r = rig({ scenario: { captcha: false }, answers: [{ never: true }] });
-    // kupraki types the OTP into the bank page and taps Submit there.
+    // The user types the OTP into the bank page and taps Submit there.
     void r.clock.sleep(20_000).then(() => r.host.userNavigate(`${D}/app/home`));
     const summary = await r.run();
     expect(summary.status).toBe('done');
@@ -112,7 +112,7 @@ describe('RefreshEngine: OTP and CAPTCHA', () => {
     expect(submits(r.host.clicks(), '#otp-submit')).toBe(0);
   });
 
-  it('skips the step when kupraki dismisses the prompt', async () => {
+  it('skips the step when the user dismisses the prompt', async () => {
     const r = rig({ answers: [{ skip: true }] });
     const summary = await r.run();
     expect(summary.steps[0].errorCode).toBe('user_skipped');

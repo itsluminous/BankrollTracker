@@ -28,7 +28,7 @@ describe('RefreshEngine: events for the silent-observer Refresh dialog', () => {
     expect(r.events.filter((e) => e.type === 'bank_page')).toEqual([expect.objectContaining({ visible: true })]);
     expect(r.host.log.filter((a) => a.op === 'setVisible')).toEqual([{ op: 'setVisible', visible: true }]);
 
-    // What automation did, in plain words, for kupraki watching.
+    // What automation did, in plain words, for the user watching.
     const actions = r.events.filter((e): e is Extract<RefreshEvent, { type: 'action' }> => e.type === 'action').map((e) => e.description);
     expect(actions).toEqual([
       'Open Example Bank login page',

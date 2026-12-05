@@ -1,6 +1,6 @@
 /**
  * Test scaffolding for the example bank: a FakeHost wired to the synthetic
- * fixtures, a scripted prompter standing in for kupraki, and a driver that
+ * fixtures, a scripted prompter standing in for the user, and a driver that
  * advances a FakeClock until a promise settles, so a 5-minute wait takes
  * milliseconds.
  */
@@ -134,7 +134,7 @@ export function exampleHost(clock: FakeClock, sc: ExampleScenario = {}, loginIds
 }
 
 /**
- * kupraki in autofill mode: every `everyMs`, if something was typed into the
+ * The user in autofill mode: every `everyMs`, if something was typed into the
  * focused page, taps the first of `buttons` that page has.
  */
 export function tapWhenFilled(clock: FakeClock, host: FakeHost, buttons: string[], everyMs = 2000): void {
@@ -148,7 +148,7 @@ export function tapWhenFilled(clock: FakeClock, host: FakeHost, buttons: string[
 }
 
 /**
- * One scripted answer from kupraki. `onPage` runs first (kupraki acting on
+ * One scripted answer from the user. `onPage` runs first (the user acting on
  * the bank page); `value` then answers the in-app prompt. Both together is the
  * accidental-Enter case: the page moved on and the app also got a value.
  */

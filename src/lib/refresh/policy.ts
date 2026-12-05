@@ -29,7 +29,7 @@ export function capAfterSecurityPrompt(bankLoginId: string, now: number, coolOff
 export type RaiseResult = { ok: true } | { ok: false; reason: 'cool_off'; until: number };
 
 /**
- * Settings calls this when kupraki raises a login's mode. Inside the cool-off
+ * Settings calls this when the user raises a login's mode. Inside the cool-off
  * it refuses; afterwards it lifts the cap (the adapter's max still applies).
  */
 export async function raiseLoginModeCap(store: RefreshStore, bankLoginId: string, now: number): Promise<RaiseResult> {

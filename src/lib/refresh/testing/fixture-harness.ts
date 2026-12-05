@@ -4,7 +4,7 @@
  * Layout: src/lib/refresh/__fixtures__/<bank>/expected.json plus one HTML
  * file per page. Each entry names the URL the page was saved from, the view
  * and layout the adapter must classify, and (for accounts / fds pages) what it
- * must extract. Real bank pages are captured and redacted by kupraki before
+ * must extract. Real bank pages are captured and redacted by the user before
  * they are committed; no test ever loads a live bank page.
  *
  * Use from a test file:

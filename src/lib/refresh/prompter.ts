@@ -15,7 +15,7 @@ export interface PromptRequest {
 }
 
 /**
- * Gets an OTP or CAPTCHA answer from kupraki. The UI resolves it from the
+ * Gets an OTP or CAPTCHA answer from the user. The UI resolves it from the
  * in-app input, and on Android also from the SMS User Consent sheet: both
  * sources feed the same promise, so either can answer at any time. It must
  * reject when `signal` aborts (timeout, page moved on, cancel) and close the

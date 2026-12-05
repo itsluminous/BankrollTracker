@@ -57,7 +57,7 @@ export type NeedsUserKind = 'login' | 'otp' | 'captcha';
 export type RefreshEvent =
   | { type: 'run_started'; at: number; runId: string; recordDate: string; mode: RunMode; parentRunId: string | null; steps: StepView[] }
   | { type: 'step_changed'; at: number; runId: string; step: StepView }
-  /** The bank page shown to kupraki. The engine shows it at run start and never hides it. */
+  /** The bank page shown to the user. The engine shows it at run start and never hides it. */
   | { type: 'bank_page'; at: number; runId: string; visible: boolean; origin: string | null }
   | { type: 'login_mode'; at: number; runId: string; stepId: string; bankLoginId: string; requested: LoginMode; used: LoginMode }
   | {

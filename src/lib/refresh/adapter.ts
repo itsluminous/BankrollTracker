@@ -20,7 +20,7 @@ export type Goal =
  * seen before anything else happens. Adapters never fill fields: the engine
  * does every fill from the adapter's form descriptions, so adapters never see
  * a credential, OTP or CAPTCHA value. `label` is a short, fixed, value-free
- * description shown to kupraki ("Open Accounts"), never text from the page.
+ * description shown to the user ("Open Accounts"), never text from the page.
  */
 export type Action =
   | { type: 'click'; selector: string; label: string }
@@ -31,7 +31,7 @@ export type Action =
 export type Stage =
   /** This page has what the goal needs (for a login goal: we are logged in). */
   | { type: 'ready' }
-  /** The page wants input only kupraki can give. */
+  /** The page wants input only the user can give. */
   | { type: 'needs_user'; kind: 'login' | 'otp' | 'captcha' }
   /** Stop this step; click nothing. */
   | { type: 'blocked'; reason: 'security_prompt' | 'locked' | 'unknown_page' };
@@ -84,7 +84,7 @@ export interface BankAdapter {
 
   classify(page: ParsedPage): Classification;
   /**
-   * Reads only the URL, so the engine can tell when a login typed by kupraki
+   * Reads only the URL, so the engine can tell when a login typed by the user
    * finished without injecting anything into the login page.
    */
   urlState(url: string): UrlState;

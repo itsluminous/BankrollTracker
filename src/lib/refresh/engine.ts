@@ -36,7 +36,7 @@ export interface EngineDeps {
 }
 
 export interface EngineOptions {
-  /** How long kupraki has for a login, OTP or CAPTCHA (5 minutes). */
+  /** How long the user has for a login, OTP or CAPTCHA (5 minutes). */
   userWaitMs: number;
   /** How often the engine re-reads the page while waiting. */
   pollMs: number;
@@ -111,7 +111,7 @@ interface AccountProgress {
 /** Per-step state for OTP / CAPTCHA handling. Dropped when the step ends. */
 interface CodeState {
   deadline: number | null;
-  /** Submissions seen so far: by the app, or by kupraki on the bank page. */
+  /** Submissions seen so far: by the app, or by the user on the bank page. */
   attempts: number;
   lastValue: string | null;
 }
@@ -246,7 +246,7 @@ export class RefreshEngine {
     try {
       try {
         for (const w of await this.host.windows(signal)) rs.knownWindows.add(w.id);
-        // kupraki watches everything automation does: the bank page is shown now and never hidden.
+        // The user watches everything automation does: the bank page is shown now and never hidden.
         await this.host.setVisible(true);
         emit({ type: 'bank_page', at: this.clock.now(), runId, visible: true, origin: null });
       } catch (e) {
@@ -412,7 +412,7 @@ export class RefreshEngine {
   /**
    * The bank showed its security prompt (HDFC: "Please reset your password").
    * Nothing on it is clicked. The run stops here so the page stays exactly as
-   * the bank left it for kupraki, the same bank session is not used again, and
+   * the bank left it for the user, the same bank session is not used again, and
    * the login is capped at user_types for the cool-off.
    */
   private async onSecurityPrompt(ctx: StepCtx): Promise<void> {
@@ -445,7 +445,7 @@ export class RefreshEngine {
     await this.drive(ctx, { kind: 'login' });
   }
 
-  /** user_types: kupraki types and taps on the bank page. Only host.windows() (native) is used. */
+  /** user_types: the user types and taps on the bank page. Only host.windows() (native) is used. */
   private async waitForPostLoginUrl(ctx: StepCtx): Promise<void> {
     const deadline = this.loginDeadline(ctx);
     await this.needsUser(ctx, 'login', false, 1, 1, deadline);
@@ -476,7 +476,7 @@ export class RefreshEngine {
   private async drive(ctx: StepCtx, goal: Goal): Promise<ParsedPage> {
     let recovered = false;
     for (let round = 0; round < this.opts.maxRoundsPerStep; round++) {
-      // Let a navigation in flight (kupraki pressed Enter on the page) finish before judging the page.
+      // Let a navigation in flight (the user pressed Enter on the page) finish before judging the page.
       await this.settle(ctx);
       const r = await this.read(ctx);
       const { page, c } = r;
@@ -533,7 +533,7 @@ export class RefreshEngine {
     if (ctx.credentialsFilled) {
       if (!wrongCaptcha || !form.captcha) fail('login_rejected');
       if (ctx.mode === 'autofill') {
-        // kupraki typed that CAPTCHA on the page; count it.
+        // The user typed that CAPTCHA on the page; count it.
         ctx.captcha.attempts += 1;
         if (ctx.captcha.attempts >= this.opts.maxCaptchaAttempts) fail('captcha_wrong');
       }
@@ -545,7 +545,7 @@ export class RefreshEngine {
     let state = r.state;
     if (form.captcha && ctx.mode === 'auto') {
       const got = await this.askCode(ctx, 'captcha', r, form.captcha.image, wrongCaptcha);
-      if (got === null) return; // kupraki submitted on the page
+      if (got === null) return; // The user submitted on the page
       captchaValue = got.value;
       state = got.state;
     }
@@ -597,8 +597,8 @@ export class RefreshEngine {
   }
 
   /**
-   * Gets an OTP or CAPTCHA value from kupraki, with the page state it applies
-   * to, or null when kupraki submitted on the bank page instead (that counts as
+   * Gets an OTP or CAPTCHA value from the user, with the page state it applies
+   * to, or null when the user submitted on the bank page instead (that counts as
    * a submission). OTP: one submission; seeing the OTP page again after any
    * submission, or a wrong-OTP notice, fails at once (otp_wrong). CAPTCHA: up
    * to maxCaptchaAttempts submissions in one 5-minute window, which opens at
@@ -656,13 +656,13 @@ export class RefreshEngine {
           await this.setStatus(ctx.run, ctx.step, { status: 'running' });
           await this.settle(ctx);
           const now = await this.read(ctx);
-          // kupraki asked the bank for a new code on the page: not a submission, ask again in the same window.
+          // The user asked the bank for a new code on the page: not a submission, ask again in the same window.
           if (now.c.view === r.c.view && now.c.notice === 'code_resent') {
             r = now;
             imageSelector = kind === 'captcha' ? (ctx.adapter.captchaForm(now.page, now.c)?.image ?? imageSelector) : undefined;
             continue;
           }
-          state.attempts += 1; // kupraki submitted on the bank page
+          state.attempts += 1; // The user submitted on the bank page
           return null;
         }
         case 'answered': {
@@ -671,7 +671,7 @@ export class RefreshEngine {
           if (!value || value === state.lastValue || /[\r\n]/.test(value)) continue;
           this.cleared(ctx, 'answered');
           await this.setStatus(ctx.run, ctx.step, { status: 'running' });
-          // Let any navigation kupraki started on the page finish, then make sure it is still the same page.
+          // Let any navigation the user started on the page finish, then make sure it is still the same page.
           await this.settle(ctx);
           const now = await this.read(ctx);
           if (!SAME(now.state, r.state)) {
@@ -687,7 +687,7 @@ export class RefreshEngine {
   }
 
   /**
-   * Races the in-app prompt (typed or SMS autofill), the page changing (kupraki
+   * Races the in-app prompt (typed or SMS autofill), the page changing (the user
    * answered on the bank page), the deadline, and a run cancel.
    */
   private async raceUser(ctx: StepCtx, req: PromptRequest, start: PageState): Promise<WaitOutcome> {
@@ -745,7 +745,7 @@ export class RefreshEngine {
   }
 
   /**
-   * Waits for kupraki to act on the bank page (user_types and autofill). It
+   * Waits for the user to act on the bank page (user_types and autofill). It
    * ends when the page is no longer `start`. Before login in user_types only
    * the native URL and load id are read, so nothing is injected.
    */
@@ -809,7 +809,7 @@ export class RefreshEngine {
   private async submitOnce(ctx: StepCtx, expect: PageState, submit: string, label: string): Promise<void> {
     await this.settle(ctx);
     const now = await this.read(ctx);
-    if (!SAME(now.state, expect)) return; // kupraki already submitted on the page
+    if (!SAME(now.state, expect)) return; // The user already submitted on the page
     const btn = now.page.doc.querySelector(submit);
     if (!btn || !isActionable(btn)) fail('layout_changed');
     this.act(ctx, label);
@@ -1165,7 +1165,7 @@ function groupByLogin(steps: RefreshStep[]): RefreshStep[][] {
   return groups;
 }
 
-/** Adapter labels are shown to kupraki; anything that does not look like a short fixed label is replaced. */
+/** Adapter labels are shown to the user; anything that does not look like a short fixed label is replaced. */
 function safeLabel(label: string): string {
   return /^[A-Za-z0-9 .,'()&/-]{1,40}$/.test(label) ? label : 'page control';
 }

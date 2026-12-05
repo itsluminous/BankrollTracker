@@ -16,7 +16,7 @@ import type { SecretRef } from './secrets';
 export interface ActGuard {
   origin: string;
   loadId: string;
-  /** A navigation started since the snapshot (kupraki pressed Enter) also refuses the action. */
+  /** A navigation started since the snapshot (the user pressed Enter) also refuses the action. */
   navSeq: number;
   /** Selectors of the bank's security prompt: if any matches at the moment of acting, refuse. */
   blockers: readonly string[];
@@ -74,6 +74,6 @@ export interface RefreshHost {
   /** All open bank windows, in the order they were opened. */
   windows(signal?: AbortSignal): Promise<WindowInfo[]>;
   focusWindow(windowId: string, signal?: AbortSignal): Promise<void>;
-  /** Shows or hides the bank page to kupraki. */
+  /** Shows or hides the bank page to the user. */
   setVisible(visible: boolean): Promise<void>;
 }

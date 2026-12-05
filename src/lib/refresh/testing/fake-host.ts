@@ -200,13 +200,13 @@ export class FakeHost implements RefreshHost {
 
   // ---- test controls --------------------------------------------------------
 
-  /** kupraki acting on the bank page by hand: the focused window goes to `url`. */
+  /** The user acting on the bank page by hand: the focused window goes to `url`. */
   userNavigate(url: string): void {
     this.load(this.focused(), url);
   }
 
   /**
-   * kupraki pressing Enter on the bank page: a navigation to `url` starts now
+   * The user pressing Enter on the bank page: a navigation to `url` starts now
    * and finishes after `delayMs`. Until then snapshots show the old page.
    */
   userSubmits(url: string, delayMs: number): void {
@@ -216,7 +216,7 @@ export class FakeHost implements RefreshHost {
     void this.cfg.clock.sleep(delayMs).then(() => this.settlePending(w));
   }
 
-  /** kupraki tapping a button on the bank page (no guard: this is the person, not the engine). Returns whether it was there. */
+  /** The user tapping a button on the bank page (no guard: this is the person, not the engine). Returns whether it was there. */
   userClick(selector: string): boolean {
     const w = this.focused();
     if (!this.hasElement(w, selector)) return false;
@@ -231,7 +231,7 @@ export class FakeHost implements RefreshHost {
     this.focused().overlay += html;
   }
 
-  /** kupraki typing into a field on the bank page. */
+  /** The user typing into a field on the bank page. */
   userType(selector: string, value: string): void {
     const w = this.focused();
     if (this.hasElement(w, selector)) w.fields.set(selector, value);

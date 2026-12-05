@@ -45,7 +45,7 @@ describe('G2: Enter pressed on the bank page between the engine\'s read and its 
     const r = rig({ scenario: { captcha: false }, answers: [{ value: SENTINEL.otp }] });
     let otpReads = 0;
     r.host.onSnapshot = (snap) => {
-      // The read right before the fill: kupraki presses Enter now.
+      // The read right before the fill: the user presses Enter now.
       if (snap.url === `${D}/login/otp` && ++otpReads === 4) r.host.userSubmits(`${D}/app/home`, 2000);
     };
     const summary = await r.run();
@@ -186,7 +186,7 @@ describe('G13: tabs', () => {
   });
 });
 
-describe('G14: adapter labels shown to kupraki are plain fixed text', () => {
+describe('G14: adapter labels shown to the user are plain fixed text', () => {
   it('replaces a label that looks like page content', async () => {
     type NextArgs = Parameters<typeof exampleAdapter.next>;
     const chatty = {
