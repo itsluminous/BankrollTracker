@@ -7,6 +7,11 @@ const config: CapacitorConfig = {
   appId: 'app.bankrolltracker',
   appName: 'Balance Tracker',
   webDir: 'out',
+  android: {
+    // The bridge must never log plugin calls: BankWebView carries bank
+    // passwords (fill), page HTML (snapshot) and SMS codes.
+    loggingBehavior: 'none',
+  },
 };
 
 export default config;
