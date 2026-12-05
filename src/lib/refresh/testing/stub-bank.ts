@@ -111,7 +111,7 @@ function view(doc: Document): View {
 }
 
 export interface StubOptions {
-  /** Opts in to the engine waiting on a login page with nothing to fill (autofill). Default true. */
+  /** Opts in to the engine waiting on a login page with nothing to fill (autofill and auto). Default true. */
   waitsOnLoginSteps?: boolean;
   /** Every goal `next` is called with, in order. */
   goals?: Goal[];

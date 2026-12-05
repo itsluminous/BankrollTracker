@@ -124,7 +124,9 @@ describe('HDFC URLs', () => {
   it('only the bank origin is allowed, and the login starts at /retail-app/', () => {
     expect(hdfcAdapter.origins).toEqual([O]);
     expect(hdfcAdapter.loginUrl).toBe(`${O}/retail-app/`);
-    expect(hdfcAdapter.maxLoginMode).toBe('autofill');
+    expect(hdfcAdapter.maxLoginMode).toBe('auto');
+    expect(hdfcAdapter.maxLoginSubmits).toBe(1);
+    expect(hdfcAdapter.loginAttemptLimit).toBe(3);
   });
 });
 
@@ -135,7 +137,7 @@ describe('HDFC security prompt', () => {
       const html = withModal(file);
       const { page, c } = parsed(file, html);
       expect(c.view).toBe('security_prompt');
-      for (const goal of [login('autofill'), login('user_types'), BALANCE, FDS]) {
+      for (const goal of [login('auto'), login('autofill'), login('user_types'), BALANCE, FDS]) {
         expect(hdfcAdapter.next(goal, page, c)).toEqual({ type: 'blocked', reason: 'security_prompt' });
       }
       expect(hdfcAdapter.blockers.some((b) => page.doc.querySelector(b))).toBe(true);
@@ -168,14 +170,14 @@ const click = (selector: string, label: string): Action => ({ type: 'click', sel
 const NEEDS_LOGIN: Stage = { type: 'needs_user', kind: 'login' };
 
 describe('HDFC next: the login', () => {
-  it('the login page is always the person\'s (the app never taps Login)', () => {
+  it('next never taps Login itself on the login page: the engine fills it and, in auto only, taps Login', () => {
     for (const mode of [undefined, 'user_types', 'autofill', 'auto'] as const) {
       expect(next('desktop/login.html', login(mode))).toEqual(NEEDS_LOGIN);
       expect(next('mobile/login.html', login(mode))).toEqual(NEEDS_LOGIN);
     }
   });
 
-  it('autofill: Proceed Here, the second SMS option, then Get OTP; user_types: the person taps them', () => {
+  it('autofill and auto: Proceed Here, the second SMS option, then Get OTP; user_types: the person taps them', () => {
     const steps: Array<[string, Action]> = [
       ['desktop/proceed-here.html', click('button[data-role="proceed-here"]', 'Proceed Here')],
       ['desktop/otp-method.html', click('input[type="radio"][id="otp-sms-1"]', 'SMS option')],
@@ -185,7 +187,8 @@ describe('HDFC next: the login', () => {
     ];
     for (const [file, tap] of steps) {
       expect(next(file, login('autofill'))).toEqual(tap);
-      for (const mode of [undefined, 'user_types', 'auto'] as const) expect(next(file, login(mode))).toEqual(NEEDS_LOGIN);
+      expect(next(file, login('auto'))).toEqual(tap);
+      for (const mode of [undefined, 'user_types'] as const) expect(next(file, login(mode))).toEqual(NEEDS_LOGIN);
     }
   });
 

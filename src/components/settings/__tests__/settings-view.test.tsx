@@ -383,14 +383,16 @@ describe('login mode', () => {
   const modeRow = (id: string) => screen.findByTestId(`login-mode-${id}`);
   const radios = (row: HTMLElement) => within(row).getAllByRole('radio');
 
-  it('HDFC offers typing and autofill only, defaults to typing and shows the test note', async () => {
+  it('HDFC offers all three options, defaults to typing and shows the test note', async () => {
     const { db } = await seeded();
     renderSettings(db);
     const row = await modeRow(HDFC_ID);
     expect(radios(row).map((r) => r.getAttribute('aria-label'))).toEqual([
       'settings.loginMode.user_types',
       'settings.loginMode.autofill',
+      'settings.loginMode.auto',
     ]);
+    expect(within(row).getByRole('radio', { name: 'settings.loginMode.auto' })).not.toBeDisabled();
     expect(within(row).getByRole('radio', { name: 'settings.loginMode.user_types' })).toBeChecked();
     expect(row.textContent).toContain('settings.loginMode.hdfcNote');
     const pnb = await modeRow(PNB_ID);
@@ -484,19 +486,31 @@ describe('login mode', () => {
     expect(within(row).getByRole('radio', { name: 'settings.loginMode.autofill' })).toBeDisabled();
   });
 
-  it('a stale HDFC row saved as auto shows no option picked, says so, and can be corrected', async () => {
+  it('switches HDFC to fully automatic, writing only login_mode; a row saved as auto shows it picked', async () => {
     const { db } = await seeded();
-    db.tables.bank_logins.find((l) => l.id === HDFC_ID)!.login_mode = 'auto';
     renderSettings(db);
     const row = await modeRow(HDFC_ID);
-    expect(radios(row).filter((r) => (r as HTMLInputElement).getAttribute('aria-checked') === 'true')).toHaveLength(0);
-    expect(row.textContent).toContain('settings.loginMode.unsupported');
-    fireEvent.click(within(row).getByRole('radio', { name: 'settings.loginMode.autofill' }));
-    await waitFor(() => expect(db.tables.bank_logins.find((l) => l.id === HDFC_ID)!.login_mode).toBe('autofill'));
-    await waitFor(() => expect(row.textContent).not.toContain('settings.loginMode.unsupported'));
+    fireEvent.click(within(row).getByRole('radio', { name: 'settings.loginMode.auto' }));
+    await waitFor(() => expect(db.tables.bank_logins.find((l) => l.id === HDFC_ID)!.login_mode).toBe('auto'));
+    await waitFor(() => expect(within(row).getByRole('radio', { name: 'settings.loginMode.auto' })).toBeChecked());
+    expect(row.textContent).not.toContain('settings.loginMode.unsupported');
+    const updates = db.log.filter((c) => c.op === 'update' && c.table === 'bank_logins');
+    expect(updates.map((c) => Object.keys(c.payload as object))).toEqual([['login_mode']]);
   });
 
-  it('moving a login saved as auto from PNB to HDFC writes autofill with the bank', async () => {
+  it('a row whose bank this build does not know shows no option picked and says its mode is not allowed', async () => {
+    const { db } = await seeded();
+    const hdfc = db.tables.bank_logins.find((l) => l.id === HDFC_ID)!;
+    hdfc.bank = 'XYZ' as never;
+    hdfc.login_mode = 'auto';
+    renderSettings(db);
+    const row = await modeRow(HDFC_ID);
+    expect(radios(row)).toHaveLength(1);
+    expect(radios(row).filter((r) => (r as HTMLInputElement).getAttribute('aria-checked') === 'true')).toHaveLength(0);
+    expect(row.textContent).toContain('settings.loginMode.unsupported');
+  });
+
+  it('moving a login saved as auto from PNB to HDFC writes typing with the bank', async () => {
     const { db } = await seeded();
     db.tables.bank_logins.find((l) => l.id === PNB_ID)!.login_mode = 'auto';
     let api: ReturnType<typeof useBankLogins>;
@@ -518,7 +532,7 @@ describe('login mode', () => {
     );
     const row = db.tables.bank_logins.find((l) => l.id === PNB_ID)!;
     expect(row.bank).toBe('HDFC');
-    expect(row.login_mode).toBe('autofill');
+    expect(row.login_mode).toBe('user_types');
   });
 
   it('while lowered, shows the saved choice and can keep typing for good', async () => {

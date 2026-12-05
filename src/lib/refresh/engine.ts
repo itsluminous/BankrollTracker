@@ -145,6 +145,8 @@ interface StepCtx {
   passwordCounted: boolean;
   /** Selectors the engine clicked, per document (loadId and navSeq). */
   tapped: Map<string, Set<string>>;
+  /** Login-form submits the engine tapped in this step (auto), for the adapter's maxLoginSubmits. */
+  loginSubmits: number;
   /** Clicks in a row of one control on one document that left the page's view unchanged. */
   clickCount: Map<string, number>;
   /** The last click made, to tell a repeat from a click after the page moved on. */
@@ -529,6 +531,7 @@ export class RefreshEngine {
       accepted: false,
       passwordCounted: false,
       tapped: new Map(),
+      loginSubmits: 0,
       clickCount: new Map(),
       lastClicked: null,
       sawLoginForm: false,
@@ -827,12 +830,12 @@ export class RefreshEngine {
     const present = form ? (['username', 'password'] as const).filter((k) => typeof form[k] === 'string' && form[k] !== '') : [];
     if (form && present.length > 0) ctx.sawLoginForm = true;
     if (!form || present.length === 0) {
-      // Autofill, after the credentials went in: a login page with nothing to fill (a bank's
-      // "continue here" or OTP-method page the adapter left to the person) waits for the person,
-      // in the same login window, as user_types does.
+      // Autofill or auto: a login page with nothing to fill or tap (a bank's "continue here"
+      // or OTP-method page the adapter left to the person) waits for the person, in the same
+      // login window, as user_types does.
       // Before any fill it is waited on too: a bank's hand-over page that then shows the app (a
       // session still open) ends as session_open below, never as a login.
-      if (ctx.mode === 'autofill' && ctx.adapter.waitsOnLoginSteps === true) {
+      if (ctx.adapter.waitsOnLoginSteps === true) {
         // A page reached late in the login window (after a slow OTP) still gets a short grace.
         if (!ctx.graceUsed && this.clock.now() + LOGIN_STEP_GRACE_MS > this.loginDeadline(ctx)) {
           ctx.graceUsed = true;
@@ -870,6 +873,14 @@ export class RefreshEngine {
     const withPassword = present.includes('password');
     const left = withPassword ? this.submitsLeft(ctx) : Infinity;
     if (left <= 0) fail(wrongCaptcha ? 'captcha_wrong' : 'login_blocked');
+    // A bank that allows one Login tap per login (HDFC): a login page that would need another
+    // tap ends the step before anything is filled on it, so no password waits there unsent.
+    // layout_changed, not login_rejected: the bank did not refuse the login, the page needs
+    // more taps than the adapter allows, so the login is not blocked as refused.
+    const maxSubmits = ctx.adapter.maxLoginSubmits;
+    if (ctx.mode === 'auto' && typeof maxSubmits === 'number' && Number.isInteger(maxSubmits) && maxSubmits >= 1 && ctx.loginSubmits >= maxSubmits) {
+      fail('layout_changed');
+    }
 
     let captchaValue: string | null = null;
     let state = r.state;
@@ -905,7 +916,9 @@ export class RefreshEngine {
       await this.waitOnPage(ctx, 'login', state, this.loginDeadline(ctx));
       return;
     }
-    await this.submitOnce(ctx, state, form.submit, 'Submit login');
+    await this.submitOnce(ctx, state, form.submit, 'Submit login', () => {
+      ctx.loginSubmits += 1;
+    });
   }
 
   /** CAPTCHA tries per window: the engine's cap, lowered by the adapter when its bank needs fewer. */
@@ -1158,14 +1171,19 @@ export class RefreshEngine {
     return true;
   }
 
-  /** Clicks submit only if the same page is still showing and the button is showing and enabled. */
-  private async submitOnce(ctx: StepCtx, expect: PageState, submit: string, label: string): Promise<void> {
+  /**
+   * Clicks submit only if the same page is still showing and the button is showing and enabled.
+   * `beforeClick` runs right before the host is asked to click (a click the host then refuses is
+   * still counted: counting errs toward fewer taps).
+   */
+  private async submitOnce(ctx: StepCtx, expect: PageState, submit: string, label: string, beforeClick?: () => void): Promise<void> {
     await this.settle(ctx);
     const now = await this.read(ctx);
     if (!SAME(now.state, expect)) return; // The user already submitted on the page
     const btn = now.page.doc.querySelector(submit);
     if (!btn || !isActionable(btn)) fail('layout_changed');
     this.act(ctx, label);
+    beforeClick?.();
     try {
       await this.host.click(submit, this.guard(ctx, now.state), ctx.run.signal);
     } catch (e) {

@@ -107,15 +107,6 @@ describe('HDFC end to end: autofill', () => {
     expect(r.prompter.requests.map((q) => q.kind)).toEqual(['otp']);
   });
 
-  it('a login set to auto runs as autofill: the app never taps Login', async () => {
-    const r = hdfcRig('auto', { answers: autofillAnswers, person: { typesCredentials: false, tapsSignIn: false, typesOtp: false } });
-    const summary = await r.run();
-    expect(stepCodes(summary)).toEqual(ALL_DONE);
-    expect(usedMode(r.events)).toMatchObject({ requested: 'auto', used: 'autofill' });
-    expect(r.host.clicks()).not.toContain(SEL.login);
-    expect(r.host.clicks()).not.toContain(SEL.otpSubmit);
-  });
-
   it('missing steps are skipped: no Proceed Here, only one SMS option, no Do It Later', async () => {
     const r = hdfcRig('autofill', { answers: autofillAnswers, scenario: { proceedHere: false, oneSms: true, landing: 'dashboard' } });
     const summary = await r.run();

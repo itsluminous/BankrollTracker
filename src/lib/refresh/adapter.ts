@@ -94,8 +94,15 @@ export interface BankAdapter {
   views: readonly View[];
   /** Per-layout override of `views`, for a site that has no such page in one layout. */
   viewsByLayout?: Partial<Record<Layout, readonly View[]>>;
-  /** Highest login mode the engine may use for this bank (HDFC: user_types). */
+  /** Highest login mode the engine may use for this bank. */
   maxLoginMode: LoginMode;
+  /**
+   * In auto, the most times the engine taps a login form's submit button in one login
+   * step (HDFC: 1). A login page that would need another tap ends the step as
+   * layout_changed (not a bank refusal) before anything is filled on it. No limit
+   * when unset or not a whole number of at least 1.
+   */
+  maxLoginSubmits?: number;
   /**
    * CAPTCHA tries in one window, when the bank needs fewer than the engine's
    * default (a bank that may count a wrong CAPTCHA toward locking the login).
@@ -161,9 +168,9 @@ export interface BankAdapter {
    */
   logout?(page: ParsedPage, c: Classification): Action | null;
   /**
-   * In autofill, after the credentials went in, a login page with nothing to fill (a bank's
-   * "continue here" or OTP-method page) waits for the person instead of failing as
-   * layout_changed. Off unless set, so a bank whose login page changed is told at once.
+   * In autofill and auto, a login page with nothing to fill or tap (a bank's "continue here",
+   * OTP-method or hand-over page) waits for the person instead of failing as layout_changed.
+   * Off unless set, so a bank whose login page changed is told at once.
    */
   waitsOnLoginSteps?: boolean;
 }

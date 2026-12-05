@@ -11,20 +11,27 @@
  *   "Do It Later" popups --> Accounts --> FD/RD --> Fixed Deposit (slow)
  *   --> Logout, then its confirmation.
  *
- * HDFC showed a "Please reset your password!" modal when a script logged in,
- * so the login is the person's by default:
- * - maxLoginMode is autofill. A login set to auto runs as autofill.
+ * HDFC showed a "Please reset your password!" modal when a script logged in.
+ * The default mode is user_types; the faster modes are the person's choice in
+ * Settings, which tells them to pick one only after the HDFC test in the
+ * Android app showed no reset-password prompt.
  * - user_types: the app fills and clicks nothing until /retail-app/dashboard;
  *   the person types, taps and enters the OTP on the bank page.
  * - autofill: the engine fills Customer ID and password; the person taps Login.
  *   Then, as the owner asked, the app taps Proceed Here, the second SMS option
  *   and Get OTP when each is showing, skipping any that is not. The OTP goes
- *   through the engine's OTP prompt and the person taps Submit. The Login button
- *   is never clicked by the app in any mode.
+ *   through the engine's OTP prompt and the person taps Submit. The app never
+ *   clicks Login in this mode.
+ * - auto: as autofill, and the engine also taps Login (once per login step,
+ *   maxLoginSubmits) and submits the OTP from the app's prompt (SMS autofill or
+ *   typed) once a code is there; an empty answer is never submitted.
  * - The reset-password modal, the update-password page or any security
- *   warning is security_prompt: nothing on it is clicked, ever.
+ *   warning is security_prompt in every mode: nothing on it is clicked, the
+ *   run stops and the login is capped at user_types for the cool-off.
+ * - No anti-detection of any kind: the app drives the page the person sees,
+ *   with the WebView's own user agent, as a person would.
  *
- * After login (both modes): every "Do It Later" popup is dismissed with its
+ * After login (every mode): every "Do It Later" popup is dismissed with its
  * own button, the .bb-switch__slider toggle HDFC.py clicked is never touched,
  * and any other dialog stops the read. A missing optional button is skipped;
  * a missing required one ends that step as layout_changed (no guessing, no
@@ -47,10 +54,10 @@ const SEL = {
   // Login page. The accessible names are from HDFC.py; carrying them as aria-label is a guess.
   username: 'input[aria-label="Enter Customer ID/User ID"]',
   password: 'input[aria-label="Enter Password"]',
-  loginButton: 'button#kc-login', // guess (HDFC.py: the button named "Login"); never clicked by the app
+  loginButton: 'button#kc-login', // guess (HDFC.py: the button named "Login"); the engine clicks it in auto only
   error: '[data-role="error"], [role="alert"]', // guess
   info: '[data-role="info"], [role="status"]', // guess
-  // Sign-in steps the app taps in autofill only (names from HDFC.py, attributes guessed).
+  // Sign-in steps the app taps in autofill and auto (names from HDFC.py, attributes guessed).
   proceedHere: 'button[data-role="proceed-here"]',
   getOtp: 'button[data-role="get-otp"]',
   radio: 'input[type="radio"]',
@@ -251,7 +258,7 @@ function classifyView(page: ParsedPage): View {
   if (doc.querySelector(SEL.accountsOverview) || doc.querySelector(SEL.multiTile) || doc.querySelector(SEL.singleTile)) return 'accounts';
   if (doc.querySelector(SEL.mainNav)) return 'home';
   // A sign-in or select-context page showing none of the above is still part of the login: in
-  // autofill the engine waits there for the person (login_timeout if it never moves on).
+  // autofill and auto the engine waits there for the person (login_timeout if it never moves on).
   if (onSignInPage(page.url)) return 'login';
   return 'unknown';
 }
@@ -276,9 +283,9 @@ function noticeOf(doc: Document, view: View): PageNotice | undefined {
 }
 
 /**
- * The next sign-in tap the app makes in autofill, as the owner asked: Proceed Here, the
- * second SMS option, Get OTP, each only when it is showing. Never on a page with a
- * credential field (the Login tap is the person's), so never the Login button.
+ * The next sign-in tap the app makes in autofill and auto, as the owner asked: Proceed Here,
+ * the second SMS option, Get OTP, each only when it is showing. Never on a page with a
+ * credential field, so never the Login button (in auto the engine taps that, once).
  */
 function signInTap(doc: Document, tapped: readonly string[]): Action | null {
   if (hasCredentialField(doc)) return null;
@@ -427,8 +434,12 @@ export const hdfcAdapter: BankAdapter = {
   layouts: ['desktop', 'mobile'],
   // The OTP-method, Proceed Here and select-context pages are login views; no CAPTCHA page.
   views: ['login', 'otp', 'home', 'accounts', 'fds', 'security_prompt', 'unknown'],
-  // HDFC flagged a script login with its reset-password modal: never let the app submit it.
-  maxLoginMode: 'autofill',
+  // The owner chose to allow all three modes. HDFC flagged a script login with its reset-password
+  // modal: the security prompt caps the login back to user_types, and Settings says to use the
+  // faster modes only after the HDFC test in the Android app showed no such prompt.
+  maxLoginMode: 'auto',
+  // One Login tap per login step in auto: a login page that would need a second tap ends the step.
+  maxLoginSubmits: 1,
   blockers: BLOCKERS,
   // The OTP-method, Proceed Here and select-context pages have nothing to fill: wait there.
   waitsOnLoginSteps: true,
@@ -459,9 +470,9 @@ export const hdfcAdapter: BankAdapter = {
       case 'otp':
         return { type: 'needs_user', kind: 'otp' };
       case 'login': {
-        // The in-between sign-in taps are the app's in autofill only; in user_types (or with no
-        // mode given) they are the person's.
-        if (goal.kind === 'login' && goal.mode === 'autofill') {
+        // The in-between sign-in taps are the app's in autofill and auto; in user_types (or with
+        // no mode given) they are the person's.
+        if (goal.kind === 'login' && (goal.mode === 'autofill' || goal.mode === 'auto')) {
           const tap = signInTap(doc, goal.tapped ?? []);
           if (tap) return tap;
         }

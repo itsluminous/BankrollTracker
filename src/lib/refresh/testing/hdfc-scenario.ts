@@ -57,6 +57,11 @@ export interface HdfcScenario {
    * and Do It Later popups replace each other in place (same URL and load).
    */
   spa?: boolean;
+  /**
+   * The first login page shows the Customer ID field only; its Login leads to the full login page
+   * (a login over two pages, which HDFC.py did not show: used to prove one Login tap per login).
+   */
+  splitLogin?: boolean;
   /** /retail-app/ lands on a logged-in dashboard: a session is still open. 'late': via select-context, after a moment. */
   sessionOpen?: boolean | 'late';
 }
@@ -73,6 +78,12 @@ export function hdfcHost(clock: FakeClock, sc: HdfcScenario = {}, loginIds: stri
   if (sc.oneSms) {
     const u = urlOf('otp-method');
     pages[u] = { ...pages[u], html: pages[u].html.replace(/<label><input type="radio" name="otp-channel" id="otp-sms-1">[^<]*<\/label>/, '') };
+  }
+
+  const splitLoginUrl = `${urlOf('login')}&split=1`;
+  if (sc.splitLogin) {
+    const full = pages[urlOf('login')];
+    pages[splitLoginUrl] = { ...full, html: full.html.replace(/<input id="password"[^>]*>/, '') };
   }
 
   const landing = urlOf(
@@ -114,6 +125,7 @@ export function hdfcHost(clock: FakeClock, sc: HdfcScenario = {}, loginIds: stri
       decide: (f) => (f.get(SEL.username) === SENTINEL.username && f.get(SEL.password) === (SENTINEL.password) ? afterLogin() : { goto: urlOf('login-error', 'desktop') }),
     });
   }
+  if (sc.splitLogin) on(splitLoginUrl, SEL.login, { goto: urlOf('login') });
   on(urlOf('proceed-here'), SEL.proceedHere, { decide: () => afterProceed() });
   if (!sc.spa) on(urlOf('otp-method'), SEL.sms, { goto: urlOf('otp-method-sms') });
   for (const u of [urlOf('otp-method'), urlOf('otp-method-sms')]) on(u, SEL.getOtp, { goto: urlOf('otp') });
@@ -174,7 +186,9 @@ export function hdfcHost(clock: FakeClock, sc: HdfcScenario = {}, loginIds: stri
     pages,
     clicks,
     // /retail-app/ sends the browser to the Keycloak sign-in page.
-    redirects: { [`${HDFC}/retail-app/`]: sc.sessionOpen === 'late' ? selectContext : sc.sessionOpen ? dashboard : urlOf('login') },
+    redirects: {
+      [`${HDFC}/retail-app/`]: sc.sessionOpen === 'late' ? selectContext : sc.sessionOpen ? dashboard : sc.splitLogin ? splitLoginUrl : urlOf('login'),
+    },
     secrets: fixedSecrets(secrets),
     clock,
   });

@@ -160,7 +160,7 @@
       "autofillBody": "The app fills the username and password; you tap Login.",
       "auto": "Fully automatic",
       "autoBody": "The app fills in and logs in; it asks you only when the bank needs you.",
-      "hdfcNote": "Turn on autofill only after the HDFC test in the Android app showed no reset-password prompt.",
+      "hdfcNote": "Pick \"Fill my login, I tap Login\" or \"Fully automatic\" only after the HDFC test in the Android app showed no reset-password prompt. HDFC may flag automated logins.",
       "lowered": "Switched back to typing the login after a security prompt on {{date}}.",
       "loweredNoDate": "Switched back to typing the login after a security prompt.",
       "raise": "Allow the faster login again",

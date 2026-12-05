@@ -169,7 +169,7 @@ export function useBankLogins() {
       try {
         const { login } = current;
         if (draft.bank !== login.bank || draft.holderName.trim() !== login.holderName) {
-          // A new bank may not allow the stored mode (HDFC refuses 'auto'); write the clamp with it.
+          // A new bank may not allow the stored mode, or starts logins at typing (HDFC); write that with it.
           const loginMode = draft.bank !== login.bank ? modeForBank(draft.bank, login.loginMode) : undefined;
           await updateBankLogin(c, id, { bank: draft.bank, holderName: draft.holderName, ...(loginMode ? { loginMode } : {}) });
           wrote = true;

@@ -4,11 +4,12 @@ import type { Bank, LoginMode } from '@/lib/db/bank-refresh-types';
 export const LOGIN_MODE_ORDER: readonly LoginMode[] = ['user_types', 'autofill', 'auto'];
 
 /**
- * The modes Settings offers per bank. The HDFC adapter refuses 'auto', so HDFC
- * offers only typing and autofill. PNB may use all three.
+ * The modes Settings offers per bank. Both banks offer all three; a new login
+ * starts at 'user_types' (the column default). For HDFC, Settings shows a note
+ * to pick a faster mode only after the HDFC test in the Android app.
  */
 export const LOGIN_MODES_BY_BANK: Record<Bank, readonly LoginMode[]> = {
-  HDFC: ['user_types', 'autofill'],
+  HDFC: ['user_types', 'autofill', 'auto'],
   PNB: ['user_types', 'autofill', 'auto'],
 };
 
@@ -34,12 +35,19 @@ export function offeredMode(bank: Bank, stored: LoginMode): LoginMode {
 }
 
 /**
+ * Banks whose logins start at 'user_types' even when moved from another bank:
+ * the faster modes are for after the bank's test in the Android app (the HDFC
+ * note in Settings), so a moved login does not carry them over unseen.
+ */
+export const STARTS_AT_TYPING: readonly Bank[] = ['HDFC'];
+
+/**
  * The login_mode to write when a login moves to `bank`, or undefined when the
- * stored mode is still allowed there. Moving a PNB login saved as 'auto' to
- * HDFC must not leave 'auto' on an HDFC row.
+ * stored mode can stay. A bank that offers fewer modes never keeps a mode it
+ * does not allow, and a bank in STARTS_AT_TYPING starts the login at typing.
  */
 export function modeForBank(bank: Bank, stored: LoginMode): LoginMode | undefined {
-  const allowed = offeredMode(bank, stored);
+  const allowed = STARTS_AT_TYPING.includes(bank) ? 'user_types' : offeredMode(bank, stored);
   return allowed === stored ? undefined : allowed;
 }
 
