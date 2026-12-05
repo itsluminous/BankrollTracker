@@ -6,6 +6,7 @@ import { useAuth } from '@/hooks/use-auth';
 import { useSupabaseWatchdog } from '@/hooks/use-supabase-watchdog';
 import { DatabaseUnavailable } from '@/components/database-unavailable';
 import { Skeleton } from '@/components/ui/skeleton';
+import { hardNavigate, isNativeApp } from '@/lib/platform';
 
 /**
  * Strip trailing slashes so '/?code=' and '//?code=' style variants (a static
@@ -42,6 +43,14 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
     // /auth/login renders this component under that URL), and a bypass would
     // then show the dashboard to a signed-out user.
     if (!loading && !user) {
+      // In the Android app a non-root URL here means Capacitor served the root
+      // page for another route (a hard load of /auth/login); a soft push to
+      // the same URL would reuse that cached root page. Load the exported
+      // login file instead.
+      if (isNativeApp() && pathname !== '/') {
+        hardNavigate('/auth/login.html');
+        return;
+      }
       router.push('/auth/login');
     }
   }, [user, loading, pathname, router, searchParams]);

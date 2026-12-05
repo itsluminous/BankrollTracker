@@ -3,6 +3,7 @@ import { ProtectedRoute, normalizePathname } from '../protected-route';
 import { useAuth } from '@/hooks/use-auth';
 import { useSupabaseWatchdog } from '@/hooks/use-supabase-watchdog';
 import { useRouter, usePathname, useSearchParams } from 'next/navigation';
+import { hardNavigate, isNativeApp } from '@/lib/platform';
 
 jest.mock('next/navigation', () => ({
   useRouter: jest.fn(),
@@ -14,9 +15,12 @@ jest.mock('@/hooks/use-supabase-watchdog', () => ({ useSupabaseWatchdog: jest.fn
 jest.mock('@/components/database-unavailable', () => ({
   DatabaseUnavailable: () => <div>db-unavailable</div>,
 }));
+jest.mock('@/lib/platform', () => ({ isNativeApp: jest.fn(() => false), hardNavigate: jest.fn() }));
 
 const push = jest.fn();
 const replace = jest.fn();
+const isNative = isNativeApp as jest.Mock;
+const locationReplace = hardNavigate as jest.Mock;
 
 function setup({ path, query = '', user = null as object | null, loading = false }: {
   path: string | null; query?: string; user?: object | null; loading?: boolean;
@@ -81,5 +85,23 @@ describe('ProtectedRoute', () => {
     setup({ path: '/', loading: true });
     expect(push).not.toHaveBeenCalled();
     expect(screen.queryByText('protected-content')).not.toBeInTheDocument();
+  });
+
+  describe('inside the Android app', () => {
+    beforeEach(() => isNative.mockReturnValue(true));
+    afterEach(() => isNative.mockReturnValue(false));
+
+    it('hard-loads the exported login file when the root page was served for another path', () => {
+      setup({ path: '/auth/login' });
+      expect(locationReplace).toHaveBeenCalledWith('/auth/login.html');
+      expect(push).not.toHaveBeenCalled();
+      expect(screen.queryByText('protected-content')).not.toBeInTheDocument();
+    });
+
+    it('uses a normal client push on the root path', () => {
+      setup({ path: '/' });
+      expect(push).toHaveBeenCalledWith('/auth/login');
+      expect(locationReplace).not.toHaveBeenCalled();
+    });
   });
 });

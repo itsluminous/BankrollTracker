@@ -12,3 +12,8 @@ export function isNativeApp(): boolean {
     return false;
   }
 }
+
+/** Full page load of `url`, replacing the current history entry. */
+export function hardNavigate(url: string): void {
+  window.location.replace(url);
+}

@@ -133,8 +133,9 @@ public class BankProbeActivity extends ComponentActivity {
         s.setJavaScriptCanOpenWindowsAutomatically(true);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
-        // No form autocomplete on API 24-25 (importantForAutofill covers 26+).
-        disableSavedFormData(s);
+        // Form autocomplete: setSaveFormData is a no-op from API 26 and the
+        // probe refuses to run below API 28; importantForAutofill (above)
+        // keeps the Autofill framework out.
         // User agent left at the WebView default (no setUserAgentString).
 
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
@@ -177,11 +178,6 @@ public class BankProbeActivity extends ComponentActivity {
             }
         });
         return webView;
-    }
-
-    @SuppressWarnings("deprecation")
-    private static void disableSavedFormData(WebSettings s) {
-        s.setSaveFormData(false);
     }
 
     private void openTypedUrl() {
