@@ -10,7 +10,20 @@ export interface ParsedPage {
 
 /** What the current step wants from the bank. */
 export type Goal =
-  | { kind: 'login' }
+  /**
+   * `mode` is the login mode the engine is using for this login, so a bank can
+   * tap its in-between sign-in buttons ("Proceed Here", "Get OTP") only in
+   * autofill. An adapter that does not need it ignores it.
+   */
+  | {
+      kind: 'login';
+      mode?: LoginMode;
+      /**
+       * Selectors the engine already clicked on the document now showing. A click whose effect the
+       * snapshot cannot show (a radio's live checked state) is not asked for again.
+       */
+      tapped?: readonly string[];
+    }
   | { kind: 'balance'; account: AccountTarget }
   | { kind: 'fds'; account: AccountTarget };
 
@@ -138,6 +151,21 @@ export interface BankAdapter {
    * `fd_owner_ambiguous` when more than one is marked, rather than guess.
    */
   fdsUnlinked?: boolean;
+  /**
+   * Best effort, after the login's reads: the next click that logs out (the
+   * bank's Logout, then its confirmation), or null when there is nothing left
+   * to click. The engine makes at most two such clicks, each guarded by
+   * `blockers` like any other, never after a security prompt or a failed
+   * login, and a logout that goes wrong never fails a read. Only clicks are
+   * performed; any other action ends the logout.
+   */
+  logout?(page: ParsedPage, c: Classification): Action | null;
+  /**
+   * In autofill, after the credentials went in, a login page with nothing to fill (a bank's
+   * "continue here" or OTP-method page) waits for the person instead of failing as
+   * layout_changed. Off unless set, so a bank whose login page changed is told at once.
+   */
+  waitsOnLoginSteps?: boolean;
 }
 
 /** One FD row on a list page. `ref` is a short, value-free key for the row (an index), never page text. */

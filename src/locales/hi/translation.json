@@ -216,7 +216,8 @@
       "cancelled": "Stopped before it ran.",
       "security_halted_other": "Not run: the refresh stopped after another bank's security prompt.",
       "fd_owner_ambiguous": "The bank does not say which account its FDs belong to. Add them by hand.",
-      "login_blocked": "Not run, so the password was not entered again."
+      "login_blocked": "Not run, so the password was not entered again.",
+      "session_open": "The bank page was already logged in before this login started, so nothing was read."
     },
     "startFailed": "The refresh could not start. Try again.",
     "starting": "Starting the refresh...",

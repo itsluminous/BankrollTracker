@@ -21,7 +21,9 @@ export type Transition =
   | { goto: string; afterMs?: number }
   /** `delayMs`: the tab starts on about:blank and loads later, like window.open. */
   | { openWindow: string; delayMs?: number }
-  | { decide: (fields: ReadonlyMap<string, string>) => { goto: string } | { openWindow: string } | null };
+  /** A single-page app changing in place: the window shows `morph`'s page, same URL and loadId. */
+  | { morph: string }
+  | { decide: (fields: ReadonlyMap<string, string>) => { goto: string } | { openWindow: string } | { morph: string } | null };
 
 export interface FakeHostConfig {
   /** URL to page. */
@@ -53,6 +55,8 @@ interface FakeWindow {
   navSeq: number;
   /** Markup added to the page without a reload (an in-page modal). */
   overlay: string;
+  /** The page whose markup the window shows after an in-place change; null: its own URL's page. */
+  content: string | null;
   fields: Map<string, string>;
   /** A navigation that has started but not finished, as in a real WebView after Enter. */
   pending: { url: string; at: number } | null;
@@ -123,8 +127,11 @@ export class FakeHost implements RefreshHost {
     this.apply(w, outcome);
   }
 
-  private apply(w: FakeWindow, outcome: { goto: string; afterMs?: number } | { openWindow: string; delayMs?: number }): void {
-    if ('openWindow' in outcome) {
+  private apply(w: FakeWindow, outcome: { goto: string; afterMs?: number } | { openWindow: string; delayMs?: number } | { morph: string }): void {
+    if ('morph' in outcome) {
+      w.content = outcome.morph;
+      w.overlay = '';
+    } else if ('openWindow' in outcome) {
       this.pageOpensWindow(outcome.openWindow, outcome.delayMs ?? 0);
     } else if (outcome.afterMs) {
       const loadBefore = w.loadId;
@@ -299,13 +306,13 @@ export class FakeHost implements RefreshHost {
   }
 
   private htmlOf(w: FakeWindow): string {
-    const page = this.cfg.pages[w.url];
+    const page = this.cfg.pages[w.content ?? w.url];
     const html = page?.html ?? '<html><body></body></html>';
     return w.overlay ? html.replace('</body>', `${w.overlay}</body>`) : html;
   }
 
   private newWindow(url: string): FakeWindow {
-    const w: FakeWindow = { id: `win-${++this.seq}`, url: 'about:blank', loadId: '', navSeq: 0, overlay: '', fields: new Map(), pending: null };
+    const w: FakeWindow = { id: `win-${++this.seq}`, url: 'about:blank', loadId: '', navSeq: 0, overlay: '', content: null, fields: new Map(), pending: null };
     this.wins.push(w);
     this.load(w, url);
     return w;
@@ -316,17 +323,18 @@ export class FakeHost implements RefreshHost {
     w.loadId = `load-${++this.seq}`;
     w.navSeq += 1;
     w.overlay = '';
+    w.content = null;
     w.fields = new Map();
   }
 
   private hasElement(w: FakeWindow, selector: string): boolean {
-    if (!this.cfg.pages[w.url]) return false;
+    if (!this.cfg.pages[w.content ?? w.url]) return false;
     return new DOMParser().parseFromString(this.htmlOf(w), 'text/html').querySelector(selector) !== null;
   }
 
   /** Like a real host: the target must exist and be showing and enabled. */
   private requireElement(w: FakeWindow, selector: string): void {
-    const el = this.cfg.pages[w.url] ? new DOMParser().parseFromString(this.htmlOf(w), 'text/html').querySelector(selector) : null;
+    const el = this.cfg.pages[w.content ?? w.url] ? new DOMParser().parseFromString(this.htmlOf(w), 'text/html').querySelector(selector) : null;
     if (!el) throw new Error('element not found');
     if (!isActionable(el)) throw new Error('element not actionable');
   }

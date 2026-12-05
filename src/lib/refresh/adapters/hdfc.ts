@@ -1,0 +1,548 @@
+/**
+ * HDFC Bank NetBanking (now.hdfc.bank.in).
+ *
+ * Everything HDFC-specific lives in this file: when HDFC changes a page, the
+ * fix belongs here and in __fixtures__/hdfc. The flow follows
+ * automation/recordings/HDFC.py and the URLs the owner gave:
+ *
+ *   /retail-app/ --> sign-in pages under /auth/realms/retail/ (Customer ID and
+ *   password, [Proceed Here], [OTP method: SMS, Get OTP], [OTP]) -->
+ *   /retail-app/select-context --> /retail-app/dashboard, maybe with
+ *   "Do It Later" popups --> Accounts --> FD/RD --> Fixed Deposit (slow)
+ *   --> Logout, then its confirmation.
+ *
+ * HDFC showed a "Please reset your password!" modal when a script logged in,
+ * so the login is the person's by default:
+ * - maxLoginMode is autofill. A login set to auto runs as autofill.
+ * - user_types: the app fills and clicks nothing until /retail-app/dashboard;
+ *   the person types, taps and enters the OTP on the bank page.
+ * - autofill: the engine fills Customer ID and password; the person taps Login.
+ *   Then, as the owner asked, the app taps Proceed Here, the second SMS option
+ *   and Get OTP when each is showing, skipping any that is not. The OTP goes
+ *   through the engine's OTP prompt and the person taps Submit. The Login button
+ *   is never clicked by the app in any mode.
+ * - The reset-password modal, the update-password page or any security
+ *   warning is security_prompt: nothing on it is clicked, ever.
+ *
+ * After login (both modes): every "Do It Later" popup is dismissed with its
+ * own button, the .bb-switch__slider toggle HDFC.py clicked is never touched,
+ * and any other dialog stops the read. A missing optional button is skipped;
+ * a missing required one ends that step as layout_changed (no guessing, no
+ * empty FD list from a page that could not be read).
+ *
+ * The names and selectors marked "from HDFC.py" come from that recording;
+ * everything marked "guess" is invented and shared with the SYNTHETIC
+ * fixtures, and is on the live-check list in the task's DECISIONS.md.
+ * Selectors are data: the engine passes them to the host, never inside script.
+ */
+import type { Action, BankAdapter, CaptchaForm, CodeForm, Goal, LoginForm, ParsedPage, Stage, UrlState } from '../adapter';
+import type { WaitCondition } from '../host';
+import { isActionable } from '../dom';
+import type { AccountKind, AccountRead, AccountTarget, Classification, FdRead, Layout, PageNotice, View } from '../types';
+
+const ORIGIN = 'https://now.hdfc.bank.in';
+
+/** Selectors. One place to change when HDFC changes its markup. */
+const SEL = {
+  // Login page. The accessible names are from HDFC.py; carrying them as aria-label is a guess.
+  username: 'input[aria-label="Enter Customer ID/User ID"]',
+  password: 'input[aria-label="Enter Password"]',
+  loginButton: 'button#kc-login', // guess (HDFC.py: the button named "Login"); never clicked by the app
+  error: '[data-role="error"], [role="alert"]', // guess
+  info: '[data-role="info"], [role="status"]', // guess
+  // Sign-in steps the app taps in autofill only (names from HDFC.py, attributes guessed).
+  proceedHere: 'button[data-role="proceed-here"]',
+  getOtp: 'button[data-role="get-otp"]',
+  radio: 'input[type="radio"]',
+  // OTP entry (guess: HDFC.py had the person type it and pressed "Submit").
+  otpInput: 'input[aria-label="Enter OTP"]',
+  otpSubmit: 'button[data-role="otp-submit"]',
+  selectContext: '[data-role="select-context"]', // guess
+  // Logged-in pages (guess, except the names).
+  mainNav: '[data-role="main-nav"], [data-role="tab-bar"], [data-role="dashboard"]',
+  accountsLink: 'a[data-role="nav-accounts"]', // HDFC.py: link "Accounts"
+  fdRd: 'button[data-role="nav-fd-rd"]', // HDFC.py: button "FD/RD"
+  fixedDeposit: 'a[data-role="nav-fixed-deposit"]', // HDFC.py: link "Fixed Deposit"
+  mobileMenu: 'button[data-role="mobile-menu"]',
+  logout: 'button[data-role="logout"]', // HDFC.py: button "Logout"
+  logoutConfirm: 'button[data-role="logout-confirm"]', // HDFC.py: a second "Logout"
+  doItLater: 'button[data-role="do-it-later"]', // HDFC.py: button "Do It Later"
+  // Accounts (from HDFC.py).
+  accountsOverview: '[data-role="accounts-overview"]', // guess
+  multiTile: 'bb-multiple-account-product-tile-ui',
+  singleTile: '.bb-product-kind',
+  mask: 'bb-common-mask-account-number span',
+  integer: '.integer',
+  // Fixed deposits (guess, except "Matures on").
+  fdOverview: '[data-role="fd-overview"]',
+  fdCard: '[data-role="fd-card"]',
+  fdEmpty: '[data-role="fd-empty"]',
+  loading: '.bb-loading-indicator, [role="progressbar"]',
+  // Dialogs: role and aria only; a native <dialog> counts only when open.
+  dialog: '[role="dialog"]:not(dialog), [role="alertdialog"]:not(dialog), [aria-modal="true"]:not(dialog), dialog[open], .bb-modal, .modal.show',
+  // Security prompt (guess): HDFC's modal buttons are Close and Reset Password; Keycloak's form.
+  resetPassword: '[data-role="reset-password"]',
+  passwordUpdateForm: 'form#kc-passwd-update-form',
+} as const;
+
+const NOT_HIDDEN = [
+  ':not([hidden])',
+  ':not([inert])',
+  ':not([aria-hidden="true"])',
+  ':not([style*="display: none"])',
+  ':not([style*="display:none"])',
+  ':not([style*="visibility: hidden"])',
+  ':not([style*="visibility:hidden"])',
+].join('');
+const SHOWING_DIALOGS = ['[role="dialog"]:not(dialog)', '[role="alertdialog"]:not(dialog)', '[aria-modal="true"]:not(dialog)', 'dialog[open]', '.bb-modal', '.modal.show'].map(
+  (d) => `${d}${NOT_HIDDEN}`,
+);
+/** The only dialogs the app ever taps in: Do It Later, Proceed Here, the logout confirmation. */
+const OWN_DIALOG_BUTTONS = [SEL.doItLater, SEL.proceedHere, SEL.logoutConfirm];
+/**
+ * Sent with every action; the host refuses to act while one matches, so a prompt that appears
+ * between the engine's read and its click stops the click. Besides the update-password form and
+ * a Reset Password control, ANY showing dialog that does not hold one of the app's own dialog
+ * buttons blocks: the real reset modal's markup is not known, and every other dialog stops the
+ * read anyway. (A dialog that does hold one of those buttons is judged by its text at the read.)
+ */
+/** Inside an element its own markup hides: not showing, so not a blocker. */
+const HIDDEN_ANCESTOR = ':not(:is([hidden], [inert], [aria-hidden="true"], [style*="display: none"], [style*="display:none"]) *)';
+const BLOCKERS: readonly string[] = [
+  `${SEL.passwordUpdateForm}${NOT_HIDDEN}${HIDDEN_ANCESTOR}`,
+  ...SHOWING_DIALOGS.map((d) => `${d}${HIDDEN_ANCESTOR} ${SEL.resetPassword}`),
+  ...SHOWING_DIALOGS.map(
+    (d) => `${d}${HIDDEN_ANCESTOR}${OWN_DIALOG_BUTTONS.map((b) => `:not(:has(${b}))`).join('')}`,
+  ),
+];
+
+/** In a dialog: any mention of a password (a reset, change or expiry prompt), or a security warning. */
+const DIALOG_SECURITY_TEXT = /password|unusual (activity|login|sign.?in)|suspicious|security (alert|warning)|unauthori[sz]ed/i;
+/** Anywhere on the page (headings and alerts): only a prompt to reset or change the password. */
+const PAGE_SECURITY_TEXT = /\b(reset|change|update|set a new|create a new)\b[^.]{0,30}\bpassword\b|\bpassword\b[^.]{0,30}\b(expired|will expire|has to be changed|must be changed)\b/i;
+const MOBILE_MARKER = 'body.bb-layout--mobile'; // guess
+/** HDFC.py chose the second "SMS Mobile number" radio (.nth(1)). */
+const SMS_LABEL = /sms mobile number/i;
+const SMS_INDEX = 1;
+/**
+ * How long one wait for a slow list lasts (1a205d9 waited 10 s once). The engine re-reads after
+ * each; its 25-round cap keeps a list that never loads under the 5-minute window (about 4 min).
+ */
+const LIST_WAIT_MS = 10_000;
+
+function text(el: Element | null | undefined): string {
+  return (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * The one element for `selector` that is showing and, when given, whose text matches. Two such
+ * elements (a desktop and a mobile copy) give null: the click goes by selector to the first match,
+ * which might be the hidden one.
+ */
+function shown(doc: Document, selector: string, label?: RegExp): Element | null {
+  const all = Array.from(doc.querySelectorAll(selector));
+  const ok = all.filter((el) => isActionable(el) && (!label || label.test(text(el))));
+  return ok.length === 1 && all.length === 1 ? ok[0] : null;
+}
+
+/** A visible loading indicator outside the content (a progress bar inside an FD card does not count). */
+function loadingShown(root: ParentNode): boolean {
+  return Array.from(root.querySelectorAll(SEL.loading)).some((el) => isActionable(el) && !el.closest(SEL.fdCard));
+}
+
+/** "Rs. 1,23,456.78", "\u20b91,23,456.78" or "-2,500.00" to a number with paise; anything else NaN. */
+export function parseAmount(raw: string): number {
+  const s = raw.replace(/\s+/g, ' ').trim();
+  const m = /^(-)?\s*(?:rs\.?|inr|\u20b9)?\s*(-)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)$/i.exec(s);
+  if (!m || (m[1] && m[2])) return NaN;
+  // Commas must group as Indian (1,23,456) or Western (123,456) digits do: "1,23,4567" is two numbers run together.
+  const whole = m[3].split('.')[0];
+  if (whole.includes(',') && !/^\d{1,2}(,\d{2})*,\d{3}$/.test(whole) && !/^\d{1,3}(,\d{3})+$/.test(whole)) return NaN;
+  const n = Number(m[3].replace(/,/g, ''));
+  if (!Number.isFinite(n)) return NaN;
+  return m[1] || m[2] ? -n : n;
+}
+
+const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+
+/** "11 Jun 2026" (HDFC.py's format) to "2026-06-11"; "" when unreadable. */
+export function parseDate(raw: string): string {
+  const m = /^(\d{1,2}) ([A-Za-z]{3}) (\d{4})$/.exec(raw.trim());
+  if (!m || !MONTHS[m[2].toLowerCase()]) return '';
+  const [day, month, year] = [Number(m[1]), MONTHS[m[2].toLowerCase()], Number(m[3])];
+  const d = new Date(Date.UTC(year, month - 1, day));
+  if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month - 1 || d.getUTCDate() !== day) return '';
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function layoutOf(doc: Document): Layout {
+  return doc.querySelector(MOBILE_MARKER) ? 'mobile' : 'desktop';
+}
+
+/** Visible dialogs, outermost only. */
+function visibleDialogs(doc: Document): Element[] {
+  const all = Array.from(doc.querySelectorAll(SEL.dialog)).filter((d) => isActionable(d) && !d.closest('dialog:not([open])'));
+  return all.filter((d) => !all.some((o) => o !== d && o.contains(d)));
+}
+
+/** A forced password reset or change, or a security warning. A hidden template does not count. */
+function isSecurityPrompt(page: ParsedPage): boolean {
+  const doc = page.doc;
+  if (urlStateOf(page.url) === 'security_prompt') return true;
+  if (doc.querySelector(SEL.passwordUpdateForm) && isActionable(doc.querySelector(SEL.passwordUpdateForm) as Element)) return true;
+  const resets = Array.from(doc.querySelectorAll(SEL.resetPassword));
+  if (resets.some((el) => isActionable(el) && !el.closest('dialog:not([open])') && !!el.closest(SEL.dialog))) return true;
+  if (visibleDialogs(doc).some((d) => DIALOG_SECURITY_TEXT.test(text(d)))) return true;
+  const notices = Array.from(doc.querySelectorAll('[role="alert"], h1, h2, h3, legend')).filter((el) => isActionable(el));
+  return notices.some((el) => PAGE_SECURITY_TEXT.test(text(el)));
+}
+
+/** The SMS option HDFC.py chose (the second "SMS Mobile number" radio), or null. */
+function smsRadio(doc: Document): Element | null {
+  const labels = Array.from(doc.querySelectorAll('label'));
+  const labelOf = (r: Element) => {
+    const id = r.getAttribute('id');
+    const forLabel = id ? labels.find((l) => l.getAttribute('for') === id) : undefined;
+    return text(r.closest('label') ?? forLabel) || r.getAttribute('aria-label') || '';
+  };
+  const sms = Array.from(doc.querySelectorAll(SEL.radio)).filter((r) => SMS_LABEL.test(labelOf(r)));
+  // HDFC.py took the second; with only one SMS option, that one.
+  return sms[SMS_INDEX] ?? (sms.length === 1 ? sms[0] : null);
+}
+
+/** A selector for one radio, by its id. Null when the id cannot be used safely. */
+function radioSelector(el: Element): string | null {
+  const id = el.getAttribute('id') ?? '';
+  if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(id)) return null;
+  const sel = `input[type="radio"][id="${id}"]`;
+  return el.ownerDocument.querySelectorAll(sel).length === 1 ? sel : null;
+}
+
+const checked = (el: Element) => el.hasAttribute('checked') || el.getAttribute('aria-checked') === 'true';
+
+function hasCredentialField(doc: Document): boolean {
+  return !!doc.querySelector(SEL.username) || !!doc.querySelector(SEL.password);
+}
+
+function hasSignInStep(doc: Document): boolean {
+  return !!shown(doc, SEL.proceedHere, /^proceed here$/i) || !!smsRadio(doc) || !!shown(doc, SEL.getOtp, /^get otp$/i);
+}
+
+function onSignInPage(url: string): boolean {
+  try {
+    const u = new URL(url);
+    // /retail-app/ itself is the shell that hands over to sign-in: still part of the login.
+    return u.origin === ORIGIN && (u.pathname.startsWith('/auth/realms/retail/') || /^\/retail-app(\/|\/select-context\/?)?$/.test(u.pathname));
+  } catch {
+    return false;
+  }
+}
+
+function classifyView(page: ParsedPage): View {
+  const doc = page.doc;
+  // The security prompt comes first: it can sit on top of any page.
+  if (isSecurityPrompt(page)) return 'security_prompt';
+  if (hasCredentialField(doc)) return 'login';
+  const otp = doc.querySelector(SEL.otpInput);
+  if (otp && isActionable(otp)) return 'otp';
+  // Proceed Here, the OTP-method page and the select-context page are steps of the login.
+  if (hasSignInStep(doc) || doc.querySelector(SEL.selectContext)) return 'login';
+  if (doc.querySelector(SEL.fdOverview)) return 'fds';
+  if (doc.querySelector(SEL.accountsOverview) || doc.querySelector(SEL.multiTile) || doc.querySelector(SEL.singleTile)) return 'accounts';
+  if (doc.querySelector(SEL.mainNav)) return 'home';
+  // A sign-in or select-context page showing none of the above is still part of the login: in
+  // autofill the engine waits there for the person (login_timeout if it never moves on).
+  if (onSignInPage(page.url)) return 'login';
+  return 'unknown';
+}
+
+/**
+ * The bank's message on a login or OTP page. Only a statement that the access IS locked
+ * counts as locked, not a warning that it will be; a refusal that names the Customer ID or
+ * password is a credential refusal, so refused credentials are never filled again.
+ */
+function noticeOf(doc: Document, view: View): PageNotice | undefined {
+  if (view !== 'login' && view !== 'otp') return undefined;
+  const err = Array.from(doc.querySelectorAll(SEL.error)).filter((e) => isActionable(e)).map(text).join(' ');
+  const warnsOfLock = /\b(will be|before|after|until|attempts? (left|remaining))\b[^.]{0,60}\b(locked|disabled|blocked)\b/i.test(err);
+  if (!warnsOfLock && /\b(has been|is|been|are) (temporarily |permanently )?(locked|disabled|blocked)\b|\blocked out\b/i.test(err)) return 'locked';
+  // A refusal says so; a tip such as "never share your password" in an alert is not one.
+  const refused = /\b(invalid|incorrect|wrong|not valid|does not match|did not match|failed|not recogni[sz]ed)\b/i.test(err);
+  if (view === 'login' && refused && /customer id|user ?id|password|credential/i.test(err)) return 'bad_credentials';
+  if (view === 'otp' && (refused || /\bexpired\b/i.test(err)) && /\botp\b|one time password/i.test(err)) return 'wrong_otp';
+  const info = Array.from(doc.querySelectorAll(SEL.info)).filter((e) => isActionable(e)).map(text).join(' ');
+  if (view === 'otp' && /new otp|resent|re-sent|sent again/i.test(info)) return 'code_resent';
+  return undefined;
+}
+
+/**
+ * The next sign-in tap the app makes in autofill, as the owner asked: Proceed Here, the
+ * second SMS option, Get OTP, each only when it is showing. Never on a page with a
+ * credential field (the Login tap is the person's), so never the Login button.
+ */
+function signInTap(doc: Document, tapped: readonly string[]): Action | null {
+  if (hasCredentialField(doc)) return null;
+  // Each button once per page: a Get OTP tapped twice would send a second OTP.
+  if (!tapped.includes(SEL.proceedHere) && shown(doc, SEL.proceedHere, /^proceed here$/i)) {
+    return { type: 'click', selector: SEL.proceedHere, label: 'Proceed Here' };
+  }
+  const sms = smsRadio(doc);
+  // A radio's checked state is a live property the snapshot may not show: once tapped on this
+  // page, it counts as chosen.
+  const sel = sms ? radioSelector(sms) : null;
+  if (sms && sel && isActionable(sms) && !checked(sms) && !tapped.includes(sel)) {
+    return { type: 'click', selector: sel, label: 'SMS option' };
+  }
+  if (!tapped.includes(SEL.getOtp) && shown(doc, SEL.getOtp, /^get otp$/i)) return { type: 'click', selector: SEL.getOtp, label: 'Get OTP' };
+  return null;
+}
+
+/**
+ * A dialog on a logged-in page. Only "Do It Later" is ever tapped, with its own button, when
+ * every showing dialog holds that one button; any other dialog stops the read untouched.
+ */
+function dialogStep(doc: Document): Action | Stage | null {
+  const dialogs = visibleDialogs(doc);
+  if (dialogs.length === 0) return null;
+  const buttons = Array.from(doc.querySelectorAll(SEL.doItLater));
+  const button = buttons.length === 1 ? buttons[0] : null;
+  if (button && isActionable(button) && /^do it later$/i.test(text(button)) && dialogs.every((d) => d.contains(button))) {
+    return { type: 'click', selector: SEL.doItLater, label: 'Do It Later' };
+  }
+  return { type: 'blocked', reason: 'unknown_page' };
+}
+
+function towardAccounts(doc: Document): Action | Stage {
+  if (shown(doc, SEL.accountsLink, /^accounts$/i)) return { type: 'click', selector: SEL.accountsLink, label: 'Accounts' };
+  return { type: 'blocked', reason: 'unknown_page' };
+}
+
+/** Fixed Deposit when the FD/RD menu is open; else FD/RD; else (mobile) the menu that holds it. */
+function towardFds(doc: Document): Action | Stage {
+  if (shown(doc, SEL.fixedDeposit, /^fixed deposits?$/i)) return { type: 'click', selector: SEL.fixedDeposit, label: 'Fixed Deposit' };
+  if (shown(doc, SEL.fdRd, /^fd\s*\/\s*rd$/i)) return { type: 'click', selector: SEL.fdRd, label: 'FD/RD' };
+  if (shown(doc, SEL.mobileMenu)) return { type: 'click', selector: SEL.mobileMenu, label: 'Menu' };
+  return { type: 'blocked', reason: 'unknown_page' };
+}
+
+function waitFor(selector: string, label: string): Action {
+  const condition: WaitCondition = { kind: 'selector', selector };
+  return { type: 'waitFor', condition, timeoutMs: LIST_WAIT_MS, label };
+}
+
+function fdLoading(doc: Document): boolean {
+  const overview = doc.querySelector(SEL.fdOverview);
+  if (!overview) return false;
+  if (overview.getAttribute('aria-busy') === 'true') return true;
+  return loadingShown(overview);
+}
+
+/** HDFC.py's rule for one FD card: the last amount before "Matures on <date>". */
+const FD_TEXT = /\u20b9\s*([\d,]+(?:\.\d+)?)[^\u20b9]*?Matures on (\d{1,2} [A-Za-z]{3} \d{4})/g;
+
+/** Each card as an FD, or an unreadable one (NaN / '') so the engine fails the step. */
+function readFdCards(doc: Document): FdRead[] {
+  return Array.from(doc.querySelectorAll(`${SEL.fdOverview} ${SEL.fdCard}`)).map((card) => {
+    const t = text(card);
+    const matches = Array.from(t.matchAll(FD_TEXT));
+    // A card with a second amount (a maturity amount, say) is not guessed at: which is the principal?
+    if (matches.length !== 1 || (t.match(/\u20b9/g) ?? []).length !== 1) return { principal: NaN, maturityDate: '' };
+    return { principal: parseAmount(matches[0][1]), maturityDate: parseDate(matches[0][2]) };
+  });
+}
+
+/** The FD page can be read: not loading, and either readable FD cards or the bank's own "no deposits" line. */
+function fdReadable(doc: Document): boolean {
+  if (fdLoading(doc)) return false;
+  const cards = readFdCards(doc);
+  const empty = doc.querySelector(`${SEL.fdOverview} ${SEL.fdEmpty}`);
+  if (cards.length > 0) return !empty && cards.every((f) => Number.isFinite(f.principal) && f.principal >= 0 && f.maturityDate !== '');
+  return !!empty && isActionable(empty) && /\bno (fixed )?deposits?\b/i.test(text(empty));
+}
+
+function kindOf(raw: string): AccountKind | null {
+  if (/\bsavings a\/c\b/i.test(raw)) return 'savings';
+  if (/\bcurrent a\/c\b/i.test(raw)) return 'current';
+  return null;
+}
+
+/** One tile's view for the layout: HDFC renders a desktop and a mobile copy of each tile. */
+function tileViews(doc: Document, layout: Layout): Element[] {
+  const multi = Array.from(doc.querySelectorAll(SEL.multiTile)).map((tile) => {
+    const want = tile.querySelector(layout === 'mobile' ? '.mobile-view' : '.desktop-view');
+    return want ?? tile.querySelector(layout === 'mobile' ? '.desktop-view' : '.mobile-view') ?? tile;
+  });
+  if (multi.length > 0) return multi;
+  return Array.from(doc.querySelectorAll(SEL.singleTile));
+}
+
+function last4Of(tile: Element): string {
+  for (const span of Array.from(tile.querySelectorAll(SEL.mask))) {
+    const m = /^\*{2,}\s*(\d{4})$/.exec(text(span));
+    if (m) return m[1];
+  }
+  return '';
+}
+
+/**
+ * The whole amount the balance's container shows (currency, sign, rupees and paise together), so a
+ * minus sign or paise outside .integer are not dropped. Anything else in it makes the balance NaN.
+ */
+function balanceOf(tile: Element): number {
+  const integer = tile.querySelector(SEL.integer);
+  if (!integer || !integer.parentElement) return NaN;
+  return parseAmount((integer.parentElement.textContent ?? '').replace(/\s+/g, ''));
+}
+
+export function urlStateOf(url: string): UrlState {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return 'unknown';
+  }
+  if (u.origin !== ORIGIN) return 'unknown';
+  const p = u.pathname;
+  // Keycloak's required action for a password is the bank's reset prompt (guess: live-check item).
+  // Another required action (terms, profile) is a sign-in page the person handles; the app clicks
+  // nothing on it.
+  const action = (u.searchParams.get('execution') ?? u.searchParams.get('kc_action') ?? '').toUpperCase();
+  if (p.startsWith('/auth/realms/retail/') && /PASS|PWD|CREDENTIAL/.test(action)) return 'security_prompt';
+  // Only the sign-in pages themselves: Keycloak's account console and the like are not proof of one.
+  if (/^\/auth\/realms\/retail\/(protocol\/openid-connect|login-actions)\//.test(p)) return 'pre_login';
+  // /retail-app/ itself only hands over to sign-in or, with a session open, to the app: neither yet.
+  if (p === '/retail-app' || p === '/retail-app/') return 'unknown';
+  // Where sign-in hands over to the app: not logged in yet, so the engine keeps waiting.
+  if (/^\/retail-app\/select-context\/?$/.test(p)) return 'unknown';
+  // Only the logged-in pages the reads use; a logout, error or other app route is not proof of a login.
+  if (/^\/retail-app\/(dashboard|accounts|deposits)(\/|$)/.test(p)) return 'post_login';
+  return 'unknown';
+}
+
+export const hdfcAdapter: BankAdapter = {
+  bank: 'HDFC',
+  displayName: 'HDFC',
+  origins: [ORIGIN],
+  loginUrl: `${ORIGIN}/retail-app/`,
+  layouts: ['desktop', 'mobile'],
+  // The OTP-method, Proceed Here and select-context pages are login views; no CAPTCHA page.
+  views: ['login', 'otp', 'home', 'accounts', 'fds', 'security_prompt', 'unknown'],
+  // HDFC flagged a script login with its reset-password modal: never let the app submit it.
+  maxLoginMode: 'autofill',
+  blockers: BLOCKERS,
+  // The OTP-method, Proceed Here and select-context pages have nothing to fill: wait there.
+  waitsOnLoginSteps: true,
+  // HDFC's FD page names no account; the engine gives the FDs to the one account marked as having them.
+  fdsUnlinked: true,
+
+  classify(page: ParsedPage): Classification {
+    const view = classifyView(page);
+    const notice = noticeOf(page.doc, view);
+    return { view, layout: layoutOf(page.doc), ...(notice ? { notice } : {}) };
+  },
+
+  urlState: urlStateOf,
+
+  next(goal: Goal, page: ParsedPage, c: Classification): Action | Stage {
+    const doc = page.doc;
+    if (c.view === 'security_prompt') return { type: 'blocked', reason: 'security_prompt' };
+    if (c.notice === 'locked') return { type: 'blocked', reason: 'locked' };
+    switch (c.view) {
+      case 'unknown':
+        // A logged-in page still drawing itself (a single-page app shell with a spinner): wait, bounded.
+        if (urlStateOf(page.url) === 'post_login' && loadingShown(doc)) return waitFor(SEL.mainNav, 'the page');
+        return { type: 'blocked', reason: 'unknown_page' };
+      case 'otp':
+        return { type: 'needs_user', kind: 'otp' };
+      case 'login': {
+        // The in-between sign-in taps are the app's in autofill only; in user_types (or with no
+        // mode given) they are the person's.
+        if (goal.kind === 'login' && goal.mode === 'autofill') {
+          const tap = signInTap(doc, goal.tapped ?? []);
+          if (tap) return tap;
+        }
+        return { type: 'needs_user', kind: 'login' };
+      }
+    }
+    if (goal.kind === 'login') return { type: 'ready' };
+    // A dialog on a logged-in page is handled before anything is read or clicked under it.
+    const dialog = dialogStep(doc);
+    if (dialog) return dialog;
+    if (goal.kind === 'balance') {
+      if (c.view === 'accounts') {
+        if (hdfcAdapter.extractAccounts(page).length > 0) return { type: 'ready' };
+        // Tiles still loading: wait for them, bounded. No tiles and nothing loading: the page changed.
+        return loadingShown(doc) ? waitFor(`${SEL.multiTile}, ${SEL.singleTile}`, 'Accounts') : { type: 'blocked', reason: 'unknown_page' };
+      }
+      return towardAccounts(doc);
+    }
+    if (c.view === 'fds') {
+      if (fdLoading(doc)) return waitFor(`${SEL.fdOverview}[aria-busy="false"]`, 'Fixed Deposits');
+      return fdReadable(doc) ? { type: 'ready' } : { type: 'blocked', reason: 'unknown_page' };
+    }
+    return towardFds(doc);
+  },
+
+  // An unrecognized page or dialog might be a security warning this adapter failed to name;
+  // navigating away from it would be acting on it, so a read stops there instead.
+  recoverUrl(): string | null {
+    return null;
+  },
+
+  loginForm(page: ParsedPage, c: Classification): LoginForm | null {
+    if (c.view !== 'login') return null;
+    const doc = page.doc;
+    const form: LoginForm = { submit: SEL.loginButton };
+    if (doc.querySelector(SEL.username)) form.username = SEL.username;
+    if (doc.querySelector(SEL.password)) form.password = SEL.password;
+    return form.username || form.password ? form : null;
+  },
+
+  otpForm(_page: ParsedPage, c: Classification): CodeForm | null {
+    return c.view === 'otp' ? { input: SEL.otpInput, submit: SEL.otpSubmit } : null;
+  },
+
+  captchaForm(): CaptchaForm | null {
+    return null;
+  },
+
+  extractAccounts(page: ParsedPage): AccountRead[] {
+    const out: AccountRead[] = [];
+    for (const tile of tileViews(page.doc, layoutOf(page.doc))) {
+      const kind = kindOf(text(tile));
+      if (!kind) continue; // HDFC.py read Savings and Current accounts only
+      const l4 = last4Of(tile);
+      if (!l4) continue;
+      out.push({ last4: l4, kind, balance: balanceOf(tile) });
+    }
+    return out;
+  },
+
+  // All FDs on the page (they name no account; see fdsUnlinked). A page that is still loading or
+  // shows neither cards nor the bank's "no deposits" line gives an unreadable FD, never [].
+  extractFds(page: ParsedPage, _account: AccountTarget): FdRead[] {
+    void _account;
+    if (!fdReadable(page.doc)) return [{ principal: NaN, maturityDate: '' }];
+    return readFdCards(page.doc);
+  },
+
+  // Only from a page this adapter knows: an unrecognized page might be a warning, and leaving it is acting on it.
+  logout(page: ParsedPage, c: Classification): Action | null {
+    if (c.view !== 'home' && c.view !== 'accounts' && c.view !== 'fds') return null;
+    const doc = page.doc;
+    const dialogs = visibleDialogs(doc);
+    const confirm = shown(doc, SEL.logoutConfirm, /^log ?out$/i);
+    // The confirmation is a dialog that is about logging out (its wording is a guess, so any).
+    const asksToLogOut = (d: Element) => {
+      const body = d.cloneNode(true) as Element;
+      for (const b of Array.from(body.querySelectorAll('button, a'))) b.remove();
+      return /log ?out|sign ?out/i.test(text(body));
+    };
+    if (confirm && dialogs.length === 1 && dialogs[0].contains(confirm) && asksToLogOut(dialogs[0])) {
+      return { type: 'click', selector: SEL.logoutConfirm, label: 'Confirm logout' };
+    }
+    // Never under another dialog.
+    if (dialogs.length === 0 && shown(doc, SEL.logout, /^log ?out$/i)) return { type: 'click', selector: SEL.logout, label: 'Logout' };
+    return null;
+  },
+};

@@ -1,0 +1,430 @@
+{
+  "bank": "HDFC",
+  "_synthetic": "Every page here is SYNTHETIC: built from the names and selectors in automation/recordings/HDFC.py and the URLs the owner gave, with the rest invented (ids, data-role attributes, mobile layout, dialogs, the reset-password modal markup, the update-password page, messages). Passing on these pages does not show the adapter works on the real HDFC site. No real names, account numbers or balances; OAuth parameters are PLACEHOLDER.",
+  "fixtures": [
+    {
+      "file": "desktop/login.html",
+      "url": "https://now.hdfc.bank.in/auth/realms/retail/protocol/openid-connect/auth?response_type=code&client_id=bb-web-client&state=PLACEHOLDER&nonce=PLACEHOLDER&code_challenge=PLACEHOLDER&code_challenge_method=S256&fx=d-login",
+      "view": "login",
+      "layout": "desktop",
+      "title": "HDFC Bank NetBanking"
+    },
+    {
+      "file": "desktop/proceed-here.html",
+      "url": "https://now.hdfc.bank.in/auth/realms/retail/login-actions/authenticate?client_id=bb-web-client&tab_id=PLACEHOLDER&fx=d-proceed-here",
+      "view": "login",
+      "layout": "desktop",
+      "title": "HDFC Bank NetBanking"
+    },
+    {
+      "file": "desktop/otp-method.html",
+      "url": "https://now.hdfc.bank.in/auth/realms/retail/login-actions/authenticate?client_id=bb-web-client&tab_id=PLACEHOLDER&fx=d-otp-method",
+      "view": "login",
+      "layout": "desktop",
+      "title": "HDFC Bank NetBanking"
+    },
+    {
+      "file": "desktop/otp-method-sms.html",
+      "url": "https://now.hdfc.bank.in/auth/realms/retail/login-actions/authenticate?client_id=bb-web-client&tab_id=PLACEHOLDER&fx=d-otp-method-sms",
+      "view": "login",
+      "layout": "desktop",
+      "title": "HDFC Bank NetBanking"
+    },
+    {
+      "file": "desktop/otp.html",
+      "url": "https://now.hdfc.bank.in/auth/realms/retail/login-actions/authenticate?client_id=bb-web-client&tab_id=PLACEHOLDER&fx=d-otp",
+      "view": "otp",
+      "layout": "desktop",
+      "title": "HDFC Bank NetBanking"
+    },
+    {
+      "file": "desktop/select-context.html",
+      "url": "https://now.hdfc.bank.in/retail-app/select-context?fx=d-select-context",
+      "view": "login",
+      "layout": "desktop",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "desktop/dashboard.html",
+      "url": "https://now.hdfc.bank.in/retail-app/dashboard?fx=d-dashboard",
+      "view": "home",
+      "layout": "desktop",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "desktop/dashboard-proceed-here.html",
+      "url": "https://now.hdfc.bank.in/retail-app/dashboard?fx=d-dashboard-proceed",
+      "view": "login",
+      "layout": "desktop",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "desktop/dashboard-do-it-later.html",
+      "url": "https://now.hdfc.bank.in/retail-app/dashboard?fx=d-dashboard-later",
+      "view": "home",
+      "layout": "desktop",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "desktop/dashboard-reset-modal.html",
+      "url": "https://now.hdfc.bank.in/retail-app/dashboard?fx=d-dashboard-reset",
+      "view": "security_prompt",
+      "layout": "desktop",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "desktop/dashboard-fd-menu.html",
+      "url": "https://now.hdfc.bank.in/retail-app/dashboard?fx=d-dashboard-fdmenu",
+      "view": "home",
+      "layout": "desktop",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "desktop/accounts-multi.html",
+      "url": "https://now.hdfc.bank.in/retail-app/accounts?fx=d-accounts",
+      "view": "accounts",
+      "layout": "desktop",
+      "title": "HDFC Bank",
+      "accounts": [
+        {
+          "last4": "1234",
+          "kind": "savings",
+          "balance": 123456.78
+        },
+        {
+          "last4": "5678",
+          "kind": "savings",
+          "balance": 2500.5
+        },
+        {
+          "last4": "9012",
+          "kind": "current",
+          "balance": 7500.25
+        }
+      ]
+    },
+    {
+      "file": "desktop/fds-loading.html",
+      "url": "https://now.hdfc.bank.in/retail-app/deposits/fixed?fx=d-fds-loading",
+      "view": "fds",
+      "layout": "desktop",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "desktop/fds.html",
+      "url": "https://now.hdfc.bank.in/retail-app/deposits/fixed?fx=d-fds",
+      "view": "fds",
+      "layout": "desktop",
+      "title": "HDFC Bank",
+      "fds": {
+        "1234": [
+          {
+            "principal": 50000,
+            "maturityDate": "2027-03-15"
+          },
+          {
+            "principal": 100000,
+            "maturityDate": "2027-12-01"
+          }
+        ]
+      }
+    },
+    {
+      "file": "desktop/logout-confirm.html",
+      "url": "https://now.hdfc.bank.in/retail-app/dashboard?fx=d-logout-confirm",
+      "view": "home",
+      "layout": "desktop",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "desktop/unknown.html",
+      "url": "https://now.hdfc.bank.in/retail-app/error?fx=d-unknown",
+      "view": "unknown",
+      "layout": "desktop",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "mobile/login.html",
+      "url": "https://now.hdfc.bank.in/auth/realms/retail/protocol/openid-connect/auth?response_type=code&client_id=bb-web-client&state=PLACEHOLDER&nonce=PLACEHOLDER&code_challenge=PLACEHOLDER&code_challenge_method=S256&fx=m-login",
+      "view": "login",
+      "layout": "mobile",
+      "title": "HDFC Bank NetBanking"
+    },
+    {
+      "file": "mobile/proceed-here.html",
+      "url": "https://now.hdfc.bank.in/auth/realms/retail/login-actions/authenticate?client_id=bb-web-client&tab_id=PLACEHOLDER&fx=m-proceed-here",
+      "view": "login",
+      "layout": "mobile",
+      "title": "HDFC Bank NetBanking"
+    },
+    {
+      "file": "mobile/otp-method.html",
+      "url": "https://now.hdfc.bank.in/auth/realms/retail/login-actions/authenticate?client_id=bb-web-client&tab_id=PLACEHOLDER&fx=m-otp-method",
+      "view": "login",
+      "layout": "mobile",
+      "title": "HDFC Bank NetBanking"
+    },
+    {
+      "file": "mobile/otp-method-sms.html",
+      "url": "https://now.hdfc.bank.in/auth/realms/retail/login-actions/authenticate?client_id=bb-web-client&tab_id=PLACEHOLDER&fx=m-otp-method-sms",
+      "view": "login",
+      "layout": "mobile",
+      "title": "HDFC Bank NetBanking"
+    },
+    {
+      "file": "mobile/otp.html",
+      "url": "https://now.hdfc.bank.in/auth/realms/retail/login-actions/authenticate?client_id=bb-web-client&tab_id=PLACEHOLDER&fx=m-otp",
+      "view": "otp",
+      "layout": "mobile",
+      "title": "HDFC Bank NetBanking"
+    },
+    {
+      "file": "mobile/select-context.html",
+      "url": "https://now.hdfc.bank.in/retail-app/select-context?fx=m-select-context",
+      "view": "login",
+      "layout": "mobile",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "mobile/dashboard.html",
+      "url": "https://now.hdfc.bank.in/retail-app/dashboard?fx=m-dashboard",
+      "view": "home",
+      "layout": "mobile",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "mobile/dashboard-proceed-here.html",
+      "url": "https://now.hdfc.bank.in/retail-app/dashboard?fx=m-dashboard-proceed",
+      "view": "login",
+      "layout": "mobile",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "mobile/dashboard-do-it-later.html",
+      "url": "https://now.hdfc.bank.in/retail-app/dashboard?fx=m-dashboard-later",
+      "view": "home",
+      "layout": "mobile",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "mobile/dashboard-reset-modal.html",
+      "url": "https://now.hdfc.bank.in/retail-app/dashboard?fx=m-dashboard-reset",
+      "view": "security_prompt",
+      "layout": "mobile",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "mobile/dashboard-fd-menu.html",
+      "url": "https://now.hdfc.bank.in/retail-app/dashboard?fx=m-dashboard-fdmenu",
+      "view": "home",
+      "layout": "mobile",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "mobile/accounts-multi.html",
+      "url": "https://now.hdfc.bank.in/retail-app/accounts?fx=m-accounts",
+      "view": "accounts",
+      "layout": "mobile",
+      "title": "HDFC Bank",
+      "accounts": [
+        {
+          "last4": "1234",
+          "kind": "savings",
+          "balance": 123456.78
+        },
+        {
+          "last4": "5678",
+          "kind": "savings",
+          "balance": 2500.5
+        },
+        {
+          "last4": "9012",
+          "kind": "current",
+          "balance": 7500.25
+        }
+      ]
+    },
+    {
+      "file": "mobile/fds-loading.html",
+      "url": "https://now.hdfc.bank.in/retail-app/deposits/fixed?fx=m-fds-loading",
+      "view": "fds",
+      "layout": "mobile",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "mobile/fds.html",
+      "url": "https://now.hdfc.bank.in/retail-app/deposits/fixed?fx=m-fds",
+      "view": "fds",
+      "layout": "mobile",
+      "title": "HDFC Bank",
+      "fds": {
+        "1234": [
+          {
+            "principal": 50000,
+            "maturityDate": "2027-03-15"
+          },
+          {
+            "principal": 100000,
+            "maturityDate": "2027-12-01"
+          }
+        ]
+      }
+    },
+    {
+      "file": "mobile/logout-confirm.html",
+      "url": "https://now.hdfc.bank.in/retail-app/dashboard?fx=m-logout-confirm",
+      "view": "home",
+      "layout": "mobile",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "mobile/unknown.html",
+      "url": "https://now.hdfc.bank.in/retail-app/error?fx=m-unknown",
+      "view": "unknown",
+      "layout": "mobile",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "mobile/dashboard-menu.html",
+      "url": "https://now.hdfc.bank.in/retail-app/dashboard?fx=m-dashboard-menu",
+      "view": "home",
+      "layout": "mobile",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "desktop/login-error.html",
+      "url": "https://now.hdfc.bank.in/auth/realms/retail/login-actions/authenticate?client_id=bb-web-client&tab_id=PLACEHOLDER&fx=d-login-error",
+      "view": "login",
+      "layout": "desktop",
+      "title": "HDFC Bank NetBanking",
+      "notice": "bad_credentials"
+    },
+    {
+      "file": "desktop/login-locked.html",
+      "url": "https://now.hdfc.bank.in/auth/realms/retail/login-actions/authenticate?client_id=bb-web-client&tab_id=PLACEHOLDER&fx=d-login-locked",
+      "view": "login",
+      "layout": "desktop",
+      "title": "HDFC Bank NetBanking",
+      "notice": "locked"
+    },
+    {
+      "file": "desktop/login-lock-warning.html",
+      "url": "https://now.hdfc.bank.in/auth/realms/retail/login-actions/authenticate?client_id=bb-web-client&tab_id=PLACEHOLDER&fx=d-login-lock-warning",
+      "view": "login",
+      "layout": "desktop",
+      "title": "HDFC Bank NetBanking",
+      "notice": "bad_credentials"
+    },
+    {
+      "file": "desktop/otp-wrong.html",
+      "url": "https://now.hdfc.bank.in/auth/realms/retail/login-actions/authenticate?client_id=bb-web-client&tab_id=PLACEHOLDER&fx=d-otp-wrong",
+      "view": "otp",
+      "layout": "desktop",
+      "title": "HDFC Bank NetBanking",
+      "notice": "wrong_otp"
+    },
+    {
+      "file": "desktop/otp-resent.html",
+      "url": "https://now.hdfc.bank.in/auth/realms/retail/login-actions/authenticate?client_id=bb-web-client&tab_id=PLACEHOLDER&fx=d-otp-resent",
+      "view": "otp",
+      "layout": "desktop",
+      "title": "HDFC Bank NetBanking",
+      "notice": "code_resent"
+    },
+    {
+      "file": "desktop/kc-update-password.html",
+      "url": "https://now.hdfc.bank.in/auth/realms/retail/login-actions/required-action?execution=UPDATE_PASSWORD&client_id=bb-web-client&tab_id=PLACEHOLDER&fx=d-kc-update",
+      "view": "security_prompt",
+      "layout": "desktop",
+      "title": "Update password"
+    },
+    {
+      "file": "desktop/dashboard-do-it-later-2.html",
+      "url": "https://now.hdfc.bank.in/retail-app/dashboard?fx=d-dashboard-later-2",
+      "view": "home",
+      "layout": "desktop",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "desktop/dashboard-other-dialog.html",
+      "url": "https://now.hdfc.bank.in/retail-app/dashboard?fx=d-dashboard-dialog",
+      "view": "home",
+      "layout": "desktop",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "desktop/dashboard-reset-hidden.html",
+      "url": "https://now.hdfc.bank.in/retail-app/dashboard?fx=d-dashboard-reset-hidden",
+      "view": "home",
+      "layout": "desktop",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "desktop/security-alert.html",
+      "url": "https://now.hdfc.bank.in/retail-app/dashboard?fx=d-security-alert",
+      "view": "security_prompt",
+      "layout": "desktop",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "desktop/accounts-single.html",
+      "url": "https://now.hdfc.bank.in/retail-app/accounts?fx=d-accounts-single",
+      "view": "accounts",
+      "layout": "desktop",
+      "title": "HDFC Bank",
+      "accounts": [
+        {
+          "last4": "1234",
+          "kind": "savings",
+          "balance": 123456.78
+        }
+      ]
+    },
+    {
+      "file": "desktop/accounts-no-tiles.html",
+      "url": "https://now.hdfc.bank.in/retail-app/accounts?fx=d-accounts-notiles",
+      "view": "accounts",
+      "layout": "desktop",
+      "title": "HDFC Bank",
+      "accounts": []
+    },
+    {
+      "file": "desktop/accounts-reset-modal.html",
+      "url": "https://now.hdfc.bank.in/retail-app/accounts?fx=d-accounts-reset",
+      "view": "security_prompt",
+      "layout": "desktop",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "desktop/fds-empty.html",
+      "url": "https://now.hdfc.bank.in/retail-app/deposits/fixed?fx=d-fds-empty",
+      "view": "fds",
+      "layout": "desktop",
+      "title": "HDFC Bank",
+      "fds": {
+        "1234": []
+      }
+    },
+    {
+      "file": "desktop/fds-unreadable.html",
+      "url": "https://now.hdfc.bank.in/retail-app/deposits/fixed?fx=d-fds-unreadable",
+      "view": "fds",
+      "layout": "desktop",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "desktop/fds-reset-modal.html",
+      "url": "https://now.hdfc.bank.in/retail-app/deposits/fixed?fx=d-fds-reset",
+      "view": "security_prompt",
+      "layout": "desktop",
+      "title": "HDFC Bank"
+    },
+    {
+      "file": "desktop/logged-out.html",
+      "url": "https://now.hdfc.bank.in/retail-app/logout?fx=d-logged-out",
+      "view": "unknown",
+      "layout": "desktop",
+      "title": "HDFC Bank"
+    }
+  ]
+}
