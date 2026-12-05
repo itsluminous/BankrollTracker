@@ -1,8 +1,10 @@
 import type {NextConfig} from 'next';
+import {pageExtensions} from './src/lib/dev-preview/page-extensions';
 require('dotenv').config();
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // Dev-only preview pages (page.dev.tsx) exist only under `next dev`.
+  pageExtensions: pageExtensions(process.env.NODE_ENV),
   typescript: {
     ignoreBuildErrors: true,
   },

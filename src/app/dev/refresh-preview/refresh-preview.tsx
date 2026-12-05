@@ -1,0 +1,256 @@
+'use client';
+
+/**
+ * Dev preview of the Refresh dialog in every state, for screenshots. Reached
+ * only through page.dev.tsx, which exists only under `next dev`. It drives the
+ * real engine over the fake host and an in-memory store on a fake clock:
+ * nothing here talks to Supabase, a bank or the network.
+ */
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Home, LineChart, Power, Wallet } from 'lucide-react';
+import { FakeClock, MemoryRefreshStore, MemoryResultSink, type SecretResolver } from '@/lib/refresh';
+import { exampleAdapter } from '@/lib/refresh/adapters/example';
+import type { FakeHost, FakePage } from '@/lib/refresh/testing/fake-host';
+import type { BankPageProps, RefreshDeps, RefreshPlatform } from '@/lib/refresh-ui/deps';
+import { useRefreshController, type RefreshController } from '@/hooks/use-refresh-controller';
+import { RefreshDialog } from '@/components/refresh/refresh-dialog';
+import { RefreshIconButton } from '@/components/refresh/refresh-button';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { PREVIEW_CODES, previewHost, previewLogins, seedPartialRun, tick, type PreviewScenario } from './scenes';
+
+export const SCENES = [
+  'idle',
+  'progress',
+  'captcha',
+  'otp-manual',
+  'otp-autofill',
+  'login',
+  'timeout',
+  'security',
+  'offer',
+  'summary',
+  'web',
+] as const;
+export type Scene = (typeof SCENES)[number];
+
+interface PageView {
+  host: FakeHost | null;
+  pages: Record<string, FakePage>;
+  version: number;
+}
+const PageCtx = createContext<PageView>({ host: null, pages: {}, version: 0 });
+
+const FRAME_STYLE = `<style>
+body{font:14px/1.5 Arial,Helvetica,sans-serif;margin:0;padding:16px;background:#fff;color:#1f2937}
+nav{display:flex;gap:12px;padding:8px 12px;margin:-16px -16px 16px;background:#1e3a5f}
+nav a{color:#fff;text-decoration:none}
+h1,h2{font-size:18px;margin:0 0 12px}
+table{border-collapse:collapse;width:100%}th,td{border:1px solid #d1d5db;padding:6px 8px;text-align:left}
+input{display:block;margin:4px 0 10px;padding:6px;border:1px solid #9ca3af;border-radius:4px;width:220px}
+button{padding:6px 14px;background:#1e3a5f;color:#fff;border:0;border-radius:4px}
+.modal,[role=dialog]{border:2px solid #b91c1c;padding:12px;margin-top:12px;background:#fef2f2}
+</style>`;
+
+/** The fixture page the fake host shows, in a sandboxed frame: no script, no same-origin, links inert. */
+function PreviewBankPage({ interactive, origin }: BankPageProps) {
+  const { host, pages, version } = useContext(PageCtx);
+  const url = host?.currentUrl ?? '';
+  const html = (pages[url]?.html ?? '<p>Loading...</p>').replace(/\shref=/gi, ' data-href=');
+  return (
+    <div className="flex h-full flex-col" data-version={version}>
+      <div className="truncate border-b bg-muted px-2 py-1 font-mono text-xs text-muted-foreground">{origin ?? url.replace(/^(https:\/\/[^/]+).*/, '$1')}</div>
+      <iframe
+        title="Bank page (synthetic fixture)"
+        sandbox=""
+        srcDoc={FRAME_STYLE + html}
+        className="w-full flex-1 bg-white"
+        style={{ pointerEvents: interactive ? 'auto' : 'none' }}
+      />
+    </div>
+  );
+}
+
+const stubVault: SecretResolver = { resolve: async () => '' };
+
+function makeDeps(scene: Scene, clock: FakeClock, store: MemoryRefreshStore, pages: Record<string, FakePage>, onHost: (h: FakeHost) => void): RefreshDeps {
+  const logins = previewLogins();
+  if (scene === 'login') logins[0] = { ...logins[0], loginMode: 'user_types' };
+  const sc: PreviewScenario =
+    scene === 'security'
+      ? { captcha: false, otp: false, landing: '/app/welcome' }
+      : scene === 'timeout' || scene === 'progress'
+        ? { captcha: false }
+        : {};
+  const platform: RefreshPlatform = {
+    device: 'Preview',
+    adapters: [exampleAdapter],
+    createHost: () => {
+      const h = previewHost(clock, pages, logins, sc);
+      onHost(h);
+      return h;
+    },
+    BankPage: PreviewBankPage,
+    ...(scene === 'otp-autofill'
+      ? { smsAutofill: { listen: (signal: AbortSignal) => clock.sleep(3000, signal).then(() => PREVIEW_CODES.otp, () => null) } }
+      : {}),
+  };
+  return {
+    platform: scene === 'web' ? null : platform,
+    store,
+    sink: new MemoryResultSink(),
+    loadLogins: async () => logins,
+    getUnlockedVault: async () => stubVault,
+    clock,
+  };
+}
+
+const viewOf = (c: RefreshController) => (c.state.phase === 'running' || c.state.phase === 'finished' ? c.state.view : null);
+
+function setInput(label: string, value: string) {
+  const el = [...document.querySelectorAll('label')].find((l) => l.textContent === label);
+  const input = el?.htmlFor ? (document.getElementById(el.htmlFor) as HTMLInputElement | null) : null;
+  if (!input) return;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+/** Drives a scene to its frame: start, answer what the scene answers, stop when it is reached. */
+async function drive(scene: Scene, clock: FakeClock, ctl: () => RefreshController, rerender: () => void) {
+  const c = () => ctl();
+  const until = async (done: () => boolean, onStep?: () => void) => {
+    for (let i = 0; i < 20_000; i++) {
+      onStep?.();
+      rerender();
+      if (done()) return;
+      if (!(await tick(clock))) await new Promise((r) => setTimeout(r, 20));
+    }
+  };
+  const answer = (loginIds: string[], kinds: Array<'otp' | 'captcha'>) => () => {
+    const p = viewOf(c())?.prompt;
+    if (p && p.inApp && loginIds.includes(p.bankLoginId) && kinds.includes(p.kind as 'otp' | 'captcha')) {
+      c().answer(p.stepId, p.kind === 'otp' ? PREVIEW_CODES.otp : PREVIEW_CODES.captcha);
+    }
+  };
+  const wait = async (ms: number) => {
+    const end = clock.now() + ms;
+    await until(() => clock.now() >= end);
+  };
+
+  // The open dialog loads logins and the retry offer itself.
+  await until(() => c().state.phase !== 'loading' && c().state.phase !== 'idle');
+  if (scene === 'idle' || scene === 'offer' || scene === 'web') return;
+  void c().start(c().state.phase === 'ready' && (c().state as { offer: unknown }).offer ? 'retry' : 'full');
+
+  const rows = () => viewOf(c())?.rows ?? [];
+  switch (scene) {
+    case 'progress':
+      await until(() => document.querySelector('iframe')?.getAttribute('srcdoc')?.includes('accounts-table') === true, answer(['login-hdfc'], ['otp']));
+      return;
+    case 'captcha':
+      await until(() => viewOf(c())?.prompt?.kind === 'captcha');
+      await wait(28_000);
+      return;
+    case 'otp-manual':
+      await until(() => viewOf(c())?.prompt?.kind === 'otp', answer(['login-hdfc'], ['captcha']));
+      await wait(28_000);
+      setInput('Or type the OTP', '482');
+      return;
+    case 'otp-autofill':
+      await until(() => viewOf(c())?.prompt?.kind === 'otp', answer(['login-hdfc'], ['captcha']));
+      await until(() => document.querySelector('[data-testid=sms-status]')?.textContent?.includes('Filled') === true);
+      return;
+    case 'login':
+      await until(() => viewOf(c())?.prompt?.kind === 'login');
+      await wait(15_000);
+      return;
+    case 'timeout':
+      await until(() => rows()[0]?.timedOut === true && rows()[1]?.status !== 'waiting');
+      return;
+    case 'security':
+    case 'summary':
+      await until(() => c().state.phase === 'finished', answer(['login-pnb'], ['otp', 'captcha']));
+  }
+}
+
+export function RefreshPreview({ pages, scene, theme }: { pages: Record<string, FakePage>; scene: Scene; theme: 'light' | 'dark' }) {
+  const { t } = useTranslation();
+  const clock = useMemo(() => new FakeClock(), []);
+  const store = useMemo(() => new MemoryRefreshStore(), []);
+  const [host, setHost] = useState<FakeHost | null>(null);
+  const [version, setVersion] = useState(0);
+  const [seeded, setSeeded] = useState(scene !== 'offer' && scene !== 'web');
+  const deps = useMemo(() => makeDeps(scene, clock, store, pages, setHost), [scene, clock, store, pages]);
+  const controller = useRefreshController(deps);
+  const ctlRef = useRef(controller);
+  ctlRef.current = controller;
+  const [open, setOpen] = useState(true);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+  }, [theme]);
+
+  // offer, web and summary need a partly failed run already stored for today.
+  useEffect(() => {
+    if (seeded) return;
+    let live = true;
+    seedPartialRun(clock, store, pages).then(() => live && setSeeded(true));
+    return () => {
+      live = false;
+    };
+  }, [seeded, clock, store, pages]);
+
+  useEffect(() => {
+    if (!seeded) return;
+    let live = true;
+    drive(scene, clock, () => ctlRef.current, () => live && setVersion((v) => v + 1)).then(() => {
+      if (live) document.body.dataset.previewReady = scene;
+    });
+    return () => {
+      live = false;
+    };
+  }, [seeded, scene, clock]);
+
+  return (
+    <PageCtx.Provider value={{ host, pages, version }}>
+      <div className="flex min-h-screen w-full flex-col bg-background">
+        <header className="sticky top-0 z-10 flex h-16 items-center justify-between gap-4 border-b bg-background/80 px-4 backdrop-blur-sm md:px-6">
+          <div className="flex items-center gap-2">
+            <Wallet className="h-6 w-6 text-primary" />
+            <h1 className="text-xl font-semibold text-foreground">{t('bankroll.balanceTracker')}</h1>
+          </div>
+          <div className="flex items-center gap-4">
+            <RefreshIconButton badge={controller.badge} onClick={() => setOpen(true)} showLabel />
+            <Button variant="outline">
+              <LineChart className="mr-2 h-4 w-4" />
+              <span className="hidden md:inline">{t('bankroll.trend')}</span>
+            </Button>
+            <Button variant="outline" className="hidden md:inline-flex">
+              <Power className="mr-2 h-4 w-4" />
+              {t('bankroll.logout')}
+            </Button>
+          </div>
+        </header>
+        <main className="p-4 md:p-8">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Home className="h-5 w-5" /> Preview: {scene}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="text-sm text-muted-foreground">Synthetic example-bank pages on the engine&apos;s fake host. Dev only.</CardContent>
+          </Card>
+        </main>
+        <RefreshDialog
+          open={open}
+          onOpenChange={setOpen}
+          controller={controller}
+          platform={deps.platform}
+          clock={clock}
+          onAddByHand={() => setOpen(false)}
+        />
+      </div>
+    </PageCtx.Provider>
+  );
+}

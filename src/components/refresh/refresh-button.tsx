@@ -16,6 +16,27 @@ const LABEL_KEY: Record<RefreshBadge, string> = {
   partial: 'refresh.buttonPartial',
 };
 
+/** The icon alone, for the header and the dev preview. */
+export function RefreshIconButton({ badge, onClick, showLabel = false }: { badge: RefreshBadge; onClick: () => void; showLabel?: boolean }) {
+  const { t } = useTranslation();
+  const label = t(LABEL_KEY[badge]);
+  return (
+    <Button variant="outline" onClick={onClick} aria-label={label} title={label} className="relative" data-badge={badge}>
+      <RefreshCw className={cn('h-4 w-4', showLabel && 'mr-2', badge === 'running' && 'animate-spin')} aria-hidden />
+      {showLabel && <span>{t('refresh.button')}</span>}
+      {(badge === 'needs_you' || badge === 'partial') && (
+        <span
+          aria-hidden
+          className={cn(
+            'absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full ring-2 ring-background',
+            badge === 'needs_you' ? 'bg-primary' : 'bg-destructive',
+          )}
+        />
+      )}
+    </Button>
+  );
+}
+
 export interface RefreshButtonProps {
   deps: RefreshDeps;
   /** Opens the existing data entry form for today. */
@@ -29,26 +50,11 @@ export interface RefreshButtonProps {
  * refresh keeps going when the dialog closes, and the icon shows it.
  */
 export function RefreshButton({ deps, onAddByHand, showLabel = false }: RefreshButtonProps) {
-  const { t } = useTranslation();
   const controller = useRefreshController(deps);
   const [open, setOpen] = useState(false);
-  const badge = controller.badge;
-  const label = t(LABEL_KEY[badge]);
   return (
     <>
-      <Button variant="outline" onClick={() => setOpen(true)} aria-label={label} title={label} className="relative" data-badge={badge}>
-        <RefreshCw className={cn('h-4 w-4', showLabel && 'mr-2', badge === 'running' && 'animate-spin')} aria-hidden />
-        {showLabel && <span>{t('refresh.button')}</span>}
-        {(badge === 'needs_you' || badge === 'partial') && (
-          <span
-            aria-hidden
-            className={cn(
-              'absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full ring-2 ring-background',
-              badge === 'needs_you' ? 'bg-primary' : 'bg-destructive',
-            )}
-          />
-        )}
-      </Button>
+      <RefreshIconButton badge={controller.badge} onClick={() => setOpen(true)} showLabel={showLabel} />
       <RefreshDialog
         open={open}
         onOpenChange={setOpen}
