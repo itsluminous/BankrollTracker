@@ -12,7 +12,10 @@ import type { LoginWithAccounts } from '@/components/settings/use-bank-logins';
 import '@/lib/i18n';
 import { AppProviders } from '../app-providers';
 
-jest.mock('@/lib/supabase', () => ({ supabase: {} }));
+jest.mock('@/lib/supabase', () => {
+  const { fakeSupabase } = jest.requireActual('@/lib/refresh-ui/testing/fake-supabase');
+  return { supabase: fakeSupabase().client };
+});
 jest.mock('@/hooks/use-auth', () => ({ useAuth: () => ({ user: { id: 'user-1' }, session: null, loading: false }) }));
 jest.mock('@/components/vault/vault-provider', () => ({
   VaultProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -42,7 +45,11 @@ const item: LoginWithAccounts = {
 describe('AppProviders', () => {
   it('gives Settings the engine policy store, so a stored cap shows', async () => {
     window.localStorage.clear();
-    await appPolicyStore().setLoginPolicy(capAfterSecurityPrompt(LOGIN, Date.now()));
+    const { supabase } = jest.requireMock('@/lib/supabase');
+    // The fake client's tables are reachable through a query; seed the login row the cap lives on.
+    const seeded = await supabase.from('bank_logins').insert({ id: LOGIN, bank: 'PNB', login_mode: 'auto' });
+    expect(seeded.error).toBeNull();
+    await appPolicyStore(supabase).setLoginPolicy(capAfterSecurityPrompt(LOGIN, Date.now()));
     render(
       <AppProviders>
         <LoginModeControl item={item} onChange={async () => undefined} />

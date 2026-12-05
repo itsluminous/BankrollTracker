@@ -1,5 +1,6 @@
 /**
- * Types for the bank refresh tables (supabase/migrations/20261205000000_bank_refresh.sql).
+ * Types for the bank refresh tables (supabase/migrations/20261205000000_bank_refresh.sql
+ * and 20261205120000_paise_followup.sql).
  *
  * Row types mirror the database columns (snake_case, bytea as PostgREST's
  * "\x<hex>" text). App types are camelCase with bytea as Uint8Array.
@@ -67,6 +68,10 @@ export interface RefreshRunRow {
 export interface RefreshStepRow {
   id: string;
   run_id: string;
+  /** Position in the run, 0-based. */
+  step_order: number;
+  /** The parent run's step this one retries, or null. */
+  retry_of: string | null;
   bank_login_id: string;
   bank_account_id: string | null;
   kind: RefreshStepKind;
@@ -76,11 +81,25 @@ export interface RefreshStepRow {
   finished_at: string | null;
 }
 
-/** Columns the migration adds to the existing accounts table. */
+/** Columns the migrations add to the existing accounts table. */
 export interface AccountRefreshColumns {
   bank_account_id: string | null;
   source: AccountSource;
   refreshed_at: string | null;
+  /** The balance in paise. `balance` (whole rupees) is kept in step by a trigger. */
+  balance_paise: number;
+}
+
+/** Why a login was capped. A closed list in the database. */
+export type LoginCapReason = 'security_prompt';
+
+/** The per-login cap columns on bank_logins (the refresh engine's login policy). */
+export interface BankLoginPolicyRow {
+  id: string;
+  login_mode_cap: LoginMode | null;
+  login_cap_reason: LoginCapReason | null;
+  login_cap_set_at: string | null;
+  login_cap_blocked_until: string | null;
 }
 
 // ---- App-side shapes -------------------------------------------------------
@@ -194,6 +213,8 @@ export interface NewRefreshRun {
 export interface RefreshStep {
   id: string;
   runId: string;
+  stepOrder: number;
+  retryOf: string | null;
   bankLoginId: string;
   bankAccountId: string | null;
   kind: RefreshStepKind;
@@ -207,6 +228,10 @@ export interface NewRefreshStep {
   /** Optional caller-chosen uuid. */
   id?: string;
   runId: string;
+  /** Position in the run, 0-based, unique within the run. */
+  stepOrder: number;
+  /** The parent run's step this one retries (same login, account and kind). */
+  retryOf?: string | null;
   bankLoginId: string;
   bankAccountId?: string | null;
   kind: RefreshStepKind;
@@ -225,8 +250,18 @@ export interface RefreshStepUpdate {
   finishedAt?: string | null;
 }
 
+/** Per-login cap as stored. Times are ISO strings; null cap means no cap. */
+export interface BankLoginPolicy {
+  bankLoginId: string;
+  modeCap: LoginMode | null;
+  reason: LoginCapReason | null;
+  setAt: string | null;
+  blockedUntil: string | null;
+}
+
 export interface SnapshotFd {
-  principal: number;
+  /** Principal in paise (non-negative integer). Use rupeesToPaise for a rupee amount. */
+  principalPaise: number;
   /** yyyy-MM-dd */
   maturityDate: string;
 }
@@ -237,7 +272,8 @@ export interface SnapshotAccountInput {
   holderName: string;
   bankName: string;
   accountNumber: string;
-  balance: number;
+  /** Balance in paise (integer, negative when overdrawn). Use rupeesToPaise for a rupee amount. */
+  balancePaise: number;
   /** Omit to keep the account's FDs for the day; [] removes them. */
   fds?: SnapshotFd[];
 }

@@ -1,6 +1,8 @@
 import { COOL_OFF_MS, FakeClock, MemoryRefreshStore, capAfterSecurityPrompt } from '@/lib/refresh';
 import { loginPolicySourceOver } from '../login-policy-source';
 import { appPolicyStore } from '../app-policy-store';
+import { DbPolicyStore } from '../db-policy-store';
+import { LocalPolicyStore } from '../local-policy-store';
 import { productionRefreshDeps } from '../production-deps';
 import { fakeSupabase } from '../testing/fake-supabase';
 
@@ -29,16 +31,44 @@ describe('loginPolicySourceOver', () => {
 });
 
 describe('appPolicyStore', () => {
-  it('is the policy store the production engine deps use', async () => {
-    window.localStorage.clear();
-    const deps = productionRefreshDeps({ client: fakeSupabase().client });
-    const cap = capAfterSecurityPrompt('dddddddd-0000-4000-8000-000000000001', Date.now());
-    await deps.store.setLoginPolicy(cap);
-    expect(await appPolicyStore().getLoginPolicy(cap.bankLoginId)).toEqual(cap);
+  const LOGIN = 'dddddddd-0000-4000-8000-000000000001';
 
-    // A raise through Settings' source is seen by the engine's store at once (same instance, no reload).
-    await appPolicyStore().setLoginPolicy({ ...cap, raiseBlockedUntil: 0 });
-    expect(await loginPolicySourceOver(appPolicyStore()).raise(cap.bankLoginId)).toEqual({ ok: true });
-    expect((await deps.store.getLoginPolicy(cap.bankLoginId))?.modeCap).toBeNull();
+  it('is the policy store the production engine deps use, backed by the login row', async () => {
+    window.localStorage.clear();
+    const sb = fakeSupabase();
+    sb.tables.bank_logins.push({ id: LOGIN, bank: 'PNB', login_mode: 'auto' });
+    const deps = productionRefreshDeps({ client: sb.client });
+    const cap = capAfterSecurityPrompt(LOGIN, Date.now());
+    await deps.store.setLoginPolicy(cap);
+    expect(appPolicyStore(sb.client)).toBe(appPolicyStore(sb.client));
+    expect(await appPolicyStore(sb.client).getLoginPolicy(LOGIN)).toEqual(cap);
+    expect(sb.tables.bank_logins[0]).toMatchObject({
+      login_mode_cap: 'user_types',
+      login_cap_reason: 'security_prompt',
+      login_cap_set_at: new Date(cap.lastSecurityPromptAt as number).toISOString(),
+      login_cap_blocked_until: new Date(cap.raiseBlockedUntil as number).toISOString(),
+    });
+
+    // Once the database's cool-off has ended, a raise through Settings' source is seen by the engine at once.
+    sb.tables.bank_logins[0].login_cap_blocked_until = new Date(Date.now() - 1000).toISOString();
+    expect(await loginPolicySourceOver(appPolicyStore(sb.client)).raise(LOGIN)).toEqual({ ok: true });
+    expect((await deps.store.getLoginPolicy(LOGIN))?.modeCap).toBeNull();
+    expect(sb.tables.bank_logins[0]).toMatchObject({ login_mode_cap: null, login_cap_blocked_until: null, login_cap_reason: 'security_prompt' });
+  });
+
+  it('reads a cap refused by the database as a cool-off with its end', async () => {
+    window.localStorage.clear();
+    const sb = fakeSupabase();
+    const until = Date.now() + COOL_OFF_MS;
+    sb.tables.bank_logins.push({ id: LOGIN, login_mode_cap: 'user_types', login_cap_blocked_until: new Date(until).toISOString() });
+    // The store's own clock says the cool-off is over (a fast device clock); the database refuses.
+    const emptyDevice = { getItem: () => null, setItem: () => undefined };
+    const store = new DbPolicyStore(sb.client, new LocalPolicyStore(emptyDevice), { now: () => until + DAY, sleep: async () => undefined });
+    sb.refuseUpdates('bank_logins', { code: 'BR001', message: 'cool-off' });
+    expect(await loginPolicySourceOver(store, { now: () => until + DAY, sleep: async () => undefined }).raise(LOGIN)).toEqual({
+      ok: false,
+      reason: 'cool_off',
+      until,
+    });
   });
 });

@@ -60,7 +60,7 @@ const account = (over: Partial<SnapshotAccountInput> = {}): SnapshotAccountInput
   holderName: 'Synthetic Holder',
   bankName: 'TESTBANK',
   accountNumber: '00001111',
-  balance: 1500,
+  balancePaise: 150000,
   ...over,
 });
 
@@ -96,7 +96,7 @@ describe('upsertDailySnapshot', () => {
   it('calls the RPC with snake_case arguments and maps the result', async () => {
     const { client, calls } = fakeClient(okResult);
     const result = await upsertDailySnapshot(client, '2026-12-05', [
-      account({ bankAccountId: '11111111-2222-4333-8444-555555555555', fds: [{ principal: 700, maturityDate: '2027-06-01' }] }),
+      account({ bankAccountId: '11111111-2222-4333-8444-555555555555', fds: [{ principalPaise: 70000, maturityDate: '2027-06-01' }] }),
     ]);
     expect(calls).toEqual([
       {
@@ -111,8 +111,8 @@ describe('upsertDailySnapshot', () => {
                 holder_name: 'Synthetic Holder',
                 bank_name: 'TESTBANK',
                 account_number: '00001111',
-                balance: 1500,
-                fds: [{ principal: 700, maturity_date: '2027-06-01' }],
+                balance_paise: 150000,
+                fds: [{ principal_paise: 70000, maturity_date: '2027-06-01' }],
               },
             ],
           },
@@ -140,13 +140,13 @@ describe('upsertDailySnapshot', () => {
     ['year zero', '0000-01-01', [account()]],
     ['an empty list', '2026-12-05', []],
     ['more than 50 accounts', '2026-12-05', Array.from({ length: 51 }, () => account())],
-    ['a fractional balance', '2026-12-05', [account({ balance: 12.5 })]],
+    ['a fractional paise balance', '2026-12-05', [account({ balancePaise: 12.5 })]],
     ['a missing bank name', '2026-12-05', [account({ bankName: '  ' })]],
     ['a holder name over 200 characters', '2026-12-05', [account({ holderName: 'x'.repeat(201) })]],
     ['a bad bankAccountId', '2026-12-05', [account({ bankAccountId: 'not-a-uuid' })]],
-    ['a bad FD date', '2026-12-05', [account({ fds: [{ principal: 1, maturityDate: '2027-13-01' }] })]],
-    ['a negative FD principal', '2026-12-05', [account({ fds: [{ principal: -1, maturityDate: '2027-01-01' }] })]],
-    ['the same account twice', '2026-12-05', [account(), account({ bankName: 'testbank', balance: 1 })]],
+    ['a bad FD date', '2026-12-05', [account({ fds: [{ principalPaise: 1, maturityDate: '2027-13-01' }] })]],
+    ['a negative FD principal', '2026-12-05', [account({ fds: [{ principalPaise: -1, maturityDate: '2027-01-01' }] })]],
+    ['the same account twice', '2026-12-05', [account(), account({ bankName: 'testbank', balancePaise: 1 })]],
     [
       'the same link twice',
       '2026-12-05',
@@ -169,7 +169,7 @@ describe('upsertDailySnapshot', () => {
 
   it('rejects a payload over the size cap before any call', async () => {
     const { client, calls } = fakeClient(okResult);
-    const fds = Array.from({ length: 100 }, () => ({ principal: 1, maturityDate: '2027-01-01' }));
+    const fds = Array.from({ length: 100 }, () => ({ principalPaise: 1, maturityDate: '2027-01-01' }));
     const big = Array.from({ length: 50 }, (_, i) =>
       account({ accountNumber: String(i), holderName: '\u0939'.repeat(200), fds }),
     );
@@ -189,7 +189,7 @@ describe('upsertDailySnapshot', () => {
   it('does not echo submitted values in validation errors', async () => {
     const { client } = fakeClient(okResult);
     await expect(
-      upsertDailySnapshot(client, '2026-12-05', [account({ accountNumber: '9876543210', balance: 1.5 })]),
+      upsertDailySnapshot(client, '2026-12-05', [account({ accountNumber: '9876543210', balancePaise: 1.5 })]),
     ).rejects.toThrow(expect.objectContaining({ message: expect.not.stringContaining('9876543210') }));
   });
 
@@ -412,16 +412,23 @@ describe('refresh runs and steps', () => {
   it('inserts steps, requiring an account for balance and fds steps only', async () => {
     const { client, calls } = fakeClient({ data: [], error: null });
     await insertRefreshSteps(client, [
-      { runId: 'run-1', bankLoginId: 'l1', kind: 'login' },
-      { runId: 'run-1', bankLoginId: 'l1', bankAccountId: 'a1', kind: 'balance' },
+      { runId: 'run-1', stepOrder: 0, bankLoginId: 'l1', kind: 'login' },
+      { runId: 'run-1', stepOrder: 1, bankLoginId: 'l1', bankAccountId: 'a1', kind: 'balance' },
     ]);
     const rows = calls.find((c) => c.method === 'insert')?.args[0] as Array<Record<string, unknown>>;
     expect(rows).toHaveLength(2);
     expect(rows.every((r) => !('user_id' in r))).toBe(true);
-    await expect(insertRefreshSteps(client, [{ runId: 'r', bankLoginId: 'l', kind: 'balance' }])).rejects.toThrow();
+    expect(rows.map((r) => [r.step_order, r.retry_of])).toEqual([[0, null], [1, null]]);
+    await expect(insertRefreshSteps(client, [{ runId: 'r', stepOrder: 0, bankLoginId: 'l', kind: 'balance' }])).rejects.toThrow();
     await expect(
-      insertRefreshSteps(client, [{ runId: 'r', bankLoginId: 'l', bankAccountId: 'a', kind: 'login' }]),
+      insertRefreshSteps(client, [{ runId: 'r', stepOrder: 0, bankLoginId: 'l', bankAccountId: 'a', kind: 'login' }]),
     ).rejects.toThrow();
+    for (const stepOrder of [-1, 1.5, 10000]) {
+      await expect(insertRefreshSteps(client, [{ runId: 'r', stepOrder, bankLoginId: 'l', kind: 'login' }])).rejects.toThrow('stepOrder');
+    }
+    await expect(
+      insertRefreshSteps(client, [{ runId: 'r', stepOrder: 0, bankLoginId: 'l', kind: 'login', retryOf: 'not-a-uuid' }]),
+    ).rejects.toThrow('retryOf');
   });
 
   it('updates a step and refuses an error code that is not a short code', async () => {

@@ -17,6 +17,8 @@ export interface FakeSupabase {
   failNext(table: string, times?: number): void;
   /** The next write to the table commits but its response is lost (the caller sees an error). */
   loseNextResponse(table: string): void;
+  /** Every later update to the table fails with this error (a database rule refusing it). */
+  refuseUpdates(table: string, error: { code: string; message: string }): void;
 }
 
 let seq = 0;
@@ -31,6 +33,7 @@ export function fakeSupabase(now: () => number = () => Date.UTC(2026, 11, 5, 4, 
   const writes: FakeSupabase['writes'] = [];
   const failures = new Map<string, number>();
   const lost = new Set<string>();
+  const refused = new Map<string, { code: string; message: string }>();
 
   const defaults = (table: string, row: Row): Row => {
     const out: Row = { ...row };
@@ -64,6 +67,7 @@ export function fakeSupabase(now: () => number = () => Date.UTC(2026, 11, 5, 4, 
         return { data: null, error: new Error(`fake ${table} failure`) };
       }
       const rows = (tables[table] ??= []);
+      if (op === 'update' && refused.has(table)) return { data: null, error: refused.get(table) };
       let out: Row[];
       if (op === 'insert') {
         const items = (Array.isArray(payload) ? payload : [payload]) as Row[];
@@ -85,7 +89,8 @@ export function fakeSupabase(now: () => number = () => Date.UTC(2026, 11, 5, 4, 
       }
       if (order) {
         const { col, asc } = order;
-        out = [...out].sort((a, b) => (String(a[col]) < String(b[col]) ? -1 : String(a[col]) > String(b[col]) ? 1 : 0) * (asc ? 1 : -1));
+        const key = (v: unknown) => (typeof v === 'number' ? v : String(v));
+        out = [...out].sort((a, b) => (key(a[col]) < key(b[col]) ? -1 : key(a[col]) > key(b[col]) ? 1 : 0) * (asc ? 1 : -1));
       }
       if (limit !== null) out = out.slice(0, limit);
       const copy = out.map((r) => ({ ...r }));
@@ -120,6 +125,9 @@ export function fakeSupabase(now: () => number = () => Date.UTC(2026, 11, 5, 4, 
     },
     loseNextResponse(table) {
       lost.add(table);
+    },
+    refuseUpdates(table, error) {
+      refused.set(table, error);
     },
   };
 }

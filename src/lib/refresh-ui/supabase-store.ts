@@ -11,19 +11,16 @@ import {
 import type { RefreshRun as DbRun, RefreshStep as DbStep } from '@/lib/db/bank-refresh-types';
 import {
   ERROR_CODES,
-  planFull,
   validateRun,
   validateRunPatch,
   validateStep,
   validateStepPatch,
   type ErrorCode,
   type LoginPolicy,
-  type LoginTarget,
   type RefreshRun,
   type RefreshStep,
   type RefreshStore,
   type RunPatch,
-  type StepKind,
   type StepPatch,
 } from '@/lib/refresh';
 import type { PolicyStore } from './local-policy-store';
@@ -32,13 +29,9 @@ export interface SupabaseRefreshStoreOptions {
   client: SupabaseClient;
   /** Short device label stored with each run, for example "Android app". */
   device: string;
-  /** Current Settings, in order; steps are ordered by it because the table has no order column. */
-  getLogins: () => readonly LoginTarget[];
-  /** Login policies stay on the device (no schema change). */
+  /** Per-login caps: bank_logins columns, with a device cache (DbPolicyStore). */
   policies: PolicyStore;
 }
-
-const KIND_RANK: Record<StepKind, number> = { login: 0, balance: 1, fds: 2 };
 
 function toMs(iso: string): number;
 function toMs(iso: string | null): number | null;
@@ -75,34 +68,21 @@ function fromDbRun(row: DbRun): RefreshRun {
   };
 }
 
-/**
- * Steps come back without an order. Order them as a full refresh over the
- * current Settings would (login, then each account's balance and fds); steps
- * for logins or accounts no longer in Settings go last, by kind then id.
- */
-export function orderSteps(rows: readonly DbStep[], logins: readonly LoginTarget[]): RefreshStep[] {
-  const position = new Map<string, number>();
-  planFull(logins).forEach((p, i) => position.set(`${p.bankLoginId}|${p.accountId ?? ''}|${p.kind}`, i));
-  const sorted = [...rows].sort((a, b) => {
-    const pa = position.get(`${a.bankLoginId}|${a.bankAccountId ?? ''}|${a.kind}`) ?? Number.MAX_SAFE_INTEGER;
-    const pb = position.get(`${b.bankLoginId}|${b.bankAccountId ?? ''}|${b.kind}`) ?? Number.MAX_SAFE_INTEGER;
-    if (pa !== pb) return pa - pb;
-    if (KIND_RANK[a.kind] !== KIND_RANK[b.kind]) return KIND_RANK[a.kind] - KIND_RANK[b.kind];
-    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-  });
-  return sorted.map((row, order) => ({
+/** A stored step as the engine sees it: order and retry link come from the row. */
+export function fromDbStep(row: DbStep): RefreshStep {
+  return {
     id: row.id,
     runId: row.runId,
-    order,
+    order: row.stepOrder,
     bankLoginId: row.bankLoginId,
     accountId: row.bankAccountId,
     kind: row.kind,
     status: row.status,
     errorCode: toErrorCode(row.errorCode),
-    retryOf: null,
+    retryOf: row.retryOf,
     startedAt: toMs(row.startedAt),
     finishedAt: toMs(row.finishedAt),
-  }));
+  };
 }
 
 /**
@@ -110,7 +90,7 @@ export function orderSteps(rows: readonly DbStep[], logins: readonly LoginTarget
  * Every write is checked with the engine's closed-shape validators first, so
  * nothing but ids, codes, statuses and times can reach the tables.
  *
- * Not stored: step order (derived, see orderSteps) and retryOf (always null).
+ * Step order and retryOf are stored (refresh_steps.step_order, retry_of).
  */
 export class SupabaseRefreshStore implements RefreshStore {
   /** createRun is retried by the engine; these keep a retry from inserting twice. */
@@ -142,7 +122,16 @@ export class SupabaseRefreshStore implements RefreshStore {
     const insert = (list: RefreshStep[]) =>
       insertRefreshSteps(
         this.o.client,
-        list.map((s) => ({ id: s.id, runId: s.runId, bankLoginId: s.bankLoginId, bankAccountId: s.accountId, kind: s.kind, status: s.status })),
+        list.map((s) => ({
+          id: s.id,
+          runId: s.runId,
+          stepOrder: s.order,
+          retryOf: s.retryOf,
+          bankLoginId: s.bankLoginId,
+          bankAccountId: s.accountId,
+          kind: s.kind,
+          status: s.status,
+        })),
       );
     if (missing.length) {
       try {
@@ -183,7 +172,8 @@ export class SupabaseRefreshStore implements RefreshStore {
   }
 
   async listSteps(runId: string): Promise<RefreshStep[]> {
-    return orderSteps(await listRefreshSteps(this.o.client, runId), this.o.getLogins());
+    const rows = await listRefreshSteps(this.o.client, runId);
+    return [...rows].sort((a, b) => a.stepOrder - b.stepOrder).map(fromDbStep);
   }
 
   async latestRun(recordDate: string): Promise<RefreshRun | null> {

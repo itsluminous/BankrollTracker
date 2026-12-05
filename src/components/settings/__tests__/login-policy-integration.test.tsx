@@ -63,18 +63,20 @@ describe('Settings login mode and the engine policy store', () => {
     await pump(deps.clock, () => !!screen.queryByTestId('security-stop'));
     dialog.unmount();
 
-    // The engine wrote its cap to the device policy store.
-    const stored = JSON.parse(window.localStorage.getItem(POLICY_STORAGE_KEY) ?? '{}')[PNB_LOGIN_ID];
-    expect(stored).toMatchObject({ modeCap: 'user_types' });
+    // The engine wrote its cap to the login's row, and the device cache let it go once the row held it.
+    const row = deps.sb.tables.bank_logins.find((r) => r.id === PNB_LOGIN_ID)!;
+    expect(row).toMatchObject({ login_mode_cap: 'user_types', login_cap_reason: 'security_prompt' });
+    const stored = { raiseBlockedUntil: Date.parse(String(row.login_cap_blocked_until)), lastSecurityPromptAt: Date.parse(String(row.login_cap_set_at)) };
     expect(stored.raiseBlockedUntil - stored.lastSecurityPromptAt).toBe(COOL_OFF_MS);
     expect(stored.lastSecurityPromptAt).toBeGreaterThanOrEqual(started);
+    expect(JSON.parse(window.localStorage.getItem(POLICY_STORAGE_KEY) ?? '{}').policies ?? {}).toEqual({});
 
     // Settings, as the app mounts it, reads that cap: the saved 'auto' is shown lowered.
     const item = await settingsItem(deps);
     expect(item.login.loginMode).toBe('auto');
     const onChange = jest.fn(async () => undefined);
     render(
-      <RefreshPolicyProvider>
+      <RefreshPolicyProvider client={deps.sb.client}>
         <LoginModeControl item={item} onChange={onChange} />
       </RefreshPolicyProvider>,
     );

@@ -21,7 +21,7 @@ function RealProviders({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   return (
     <VaultProvider client={supabase} userId={user?.id ?? null}>
-      <RefreshPolicyProvider>{children}</RefreshPolicyProvider>
+      <RefreshPolicyProvider client={supabase}>{children}</RefreshPolicyProvider>
     </VaultProvider>
   );
 }
