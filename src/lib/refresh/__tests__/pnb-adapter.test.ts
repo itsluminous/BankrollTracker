@@ -493,3 +493,28 @@ describe('PNB review round 4 (code-review.md)', () => {
     }
   });
 });
+
+describe('PNB review round 5 (code-review.md)', () => {
+  const page = (file: string, edit: (html: string) => string) => {
+    const f = fx(file);
+    return parsePage(f.url, edit(f.html));
+  };
+  const matchesBlocker = (doc: Document) => pnbAdapter.blockers.some((b) => doc.querySelector(b) !== null);
+
+  it('Z1: a full-page "reset now" form without a password field, beside the menu, is the security prompt', () => {
+    const p = page('desktop/home.html', (h) =>
+      h.replace('<h2>Welcome to Internet Banking</h2>', '<form id="pwExpired"><p>Your password has expired.</p><input type="submit" id="RESET_NOW" value="Reset Now"></form>'),
+    );
+    expect(pnbAdapter.classify(p).view).toBe('security_prompt');
+  });
+
+  it('Z2: a closed native dialog used as a template neither blocks nor counts as a dialog', () => {
+    const p = page('desktop/home.html', (h) => h.replace('</body>', '<dialog role="dialog"><p>Please reset your password.</p><button id="RESET_NOW">Reset</button></dialog></body>'));
+    expect(pnbAdapter.classify(p).view).toBe('home');
+    expect(matchesBlocker(p.doc)).toBe(false);
+    expect(pnbAdapter.next(BALANCE, p, pnbAdapter.classify(p))).toMatchObject({ type: 'click', label: 'Manage Accounts' });
+    const open = page('desktop/home.html', (h) => h.replace('</body>', '<dialog role="dialog" open><p>Please reset your password.</p><button id="RESET_NOW">Reset</button></dialog></body>'));
+    expect(pnbAdapter.classify(open).view).toBe('security_prompt');
+    expect(matchesBlocker(open.doc)).toBe(true);
+  });
+});

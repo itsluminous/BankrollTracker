@@ -63,7 +63,8 @@ const SEL = {
   mobileMenu: '[id="mobileMenuToggle"]', // guess
   accountSummaryItem: '[id="Account-Details_Account-Summary"]', // from PNB.py
   // Role and aria only: a class such as .modal also matches templates that CSS keeps hidden.
-  dialog: '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]',
+  // A native <dialog> counts only when open, whatever role it carries.
+  dialog: '[role="dialog"]:not(dialog), [role="alertdialog"]:not(dialog), [aria-modal="true"]:not(dialog), dialog[open]',
   popupOk: '[id="POPUP_OK"]', // guess: PNB.py clicks the button named "OK"
   // Account Summary (from PNB.py). PNB.py's selector was "#SummaryList tr.listwhiterow, tr.listgreyrow",
   // whose second part is not scoped, so rows are taken wherever they are, as long as they carry PNB's
@@ -102,7 +103,11 @@ const NOT_HIDDEN = [
   ':not([style*="visibility: hidden"])',
   ':not([style*="visibility:hidden"])',
 ].join('');
-const SHOWING_DIALOGS = ['[role="dialog"]', '[role="alertdialog"]', '[aria-modal="true"]', 'dialog[open]'].map((d) => `${d}${NOT_HIDDEN}`);
+// Inline styles are matched only as written above (one space or none, lower case); other spellings
+// still match the blocker (they fail closed: one wait, then layout_changed).
+const SHOWING_DIALOGS = ['[role="dialog"]:not(dialog)', '[role="alertdialog"]:not(dialog)', '[aria-modal="true"]:not(dialog)', 'dialog[open]'].map(
+  (d) => `${d}${NOT_HIDDEN}`,
+);
 const BLOCKERS: readonly string[] = [
   `form#changePassword${NOT_HIDDEN}`,
   ...['RESET_NOW', 'CHANGE_PASSWORD'].flatMap((id) => SHOWING_DIALOGS.map((d) => `${d} [id="${id}"]`)),
@@ -203,10 +208,13 @@ function layoutOf(doc: Document): Layout {
 /** A visible forced password change or reset. A hidden template or a menu link does not count. */
 function isSecurityPrompt(doc: Document): boolean {
   if (shown(doc, SEL.securityForm)) return true;
-  // A reset/change control counts only inside a dialog, or a form that asks for a password (a page-wide
-  // form around the menu, as Finacle pages may have, does not make the menu's link a prompt).
-  const inPasswordForm = (el: Element) => !!el.closest('form')?.querySelector('input[type="password"]');
-  const showing = (el: Element) => isActionable(el) && (!!el.closest(SEL.dialog) || inPasswordForm(el));
+  // A reset/change control counts inside a dialog, or inside a form that is not page-wide: a form that
+  // also holds the menu (as Finacle pages may) does not make the menu's Change Password link a prompt.
+  const inOwnForm = (el: Element) => {
+    const form = el.closest('form');
+    return !!form && !form.querySelector(SEL.menuBar);
+  };
+  const showing = (el: Element) => isActionable(el) && (!!el.closest(SEL.dialog) || inOwnForm(el));
   if (Array.from(doc.querySelectorAll(SEL.securityButton)).some(showing)) return true;
   return visibleDialogs(doc).some((d) => SECURITY_TEXT.test(text(d)));
 }
