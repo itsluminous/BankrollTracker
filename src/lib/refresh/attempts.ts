@@ -28,10 +28,10 @@ const ACCEPTED_CODES: readonly ErrorCode[] = ['otp_timeout', 'otp_wrong'];
 
 /** Runs looked at, per chain, when counting a login's earlier submits. */
 export const MAX_HISTORY_RUNS = 20;
-/** Days of run history looked at: the record date and the days before it. */
+/** Days of run history looked at: the record date and the days before it (plus the day after, see loginStepHistory). */
 export const HISTORY_DAYS = 7;
 
-/** YYYY-MM-DD `n` days before `date`. */
+/** YYYY-MM-DD `n` days before `date` (n = -1: the day after). */
 function daysBefore(date: string, n: number): string | null {
   const t = Date.parse(`${date}T00:00:00Z`);
   return Number.isFinite(t) ? new Date(t - n * 86_400_000).toISOString().slice(0, 10) : null;
@@ -99,9 +99,10 @@ export async function loginStepHistory(
   };
   await day(recordDate, parentRunId);
   // The day after too: another device whose clock or time zone is ahead may already store its runs
-  // under the next date (a refusal there must still be seen here).
-  const next = daysBefore(recordDate, -1);
-  if (next) await day(next, null);
+  // under the next date. A refusal there must still be seen here; an accepted step there is left
+  // out, because a clock that is ahead could place it above a later refusal and settle it.
+  const nextDay = daysBefore(recordDate, -1);
+  if (nextDay) await day(nextDay, null);
   for (let n = 1; n < HISTORY_DAYS; n++) {
     const d = daysBefore(recordDate, n);
     if (d) await day(d, null);
@@ -110,6 +111,7 @@ export async function loginStepHistory(
   for (const run of runs) {
     for (const s of await store.listSteps(run.id)) {
       if (s.kind !== 'login') continue;
+      if (run.recordDate === nextDay && isAccepted(s)) continue;
       const at = isAccepted(s)
         ? (s.startedAt ?? s.finishedAt ?? run.startedAt)
         : (s.finishedAt ?? (s.status === 'pending' || s.status === 'skipped' ? (s.startedAt ?? run.startedAt) : Infinity));

@@ -88,6 +88,29 @@ describe('history across a date boundary (security review S1)', () => {
   });
 });
 
+describe('history across a date boundary, clock ahead (review round 3)', () => {
+  it("an accepted login another phone stored under the next date does not settle this phone's own refusal", async () => {
+    const runs = new MemoryRefreshStore();
+    const clock = new FakeClock();
+    const login = hdfcLogin('hdfc-1', { loginMode: 'autofill' });
+    const aStore = new DeviceStore(runs);
+    const a = adapterRig({ adapter: hdfcAdapter, host: (c) => hdfcHost(c, { password: 'WRONG-PASS' }, [login.id]), logins: [login], store: aStore as unknown as MemoryRefreshStore, clock });
+    hdfcPerson(a.clock, a.host, { typesCredentials: false, tapsSignIn: true, typesOtp: false });
+    const refused = await a.run({ recordDate: '2026-12-05' });
+    expect(refused.steps[0]).toMatchObject({ status: 'failed', errorCode: 'login_rejected' });
+    // Phone B, its clock hours ahead: a login it says HDFC accepted, stored under the next date and timed after A's refusal.
+    const at = clock.now() + 3 * 60 * 60 * 1000;
+    await runs.createRun(
+      { id: 'b-run', recordDate: '2026-12-06', mode: 'full', parentRunId: null, status: 'done', startedAt: at, finishedAt: at },
+      [{ id: 'b-login', runId: 'b-run', order: 0, bankLoginId: login.id, accountId: null, kind: 'login', status: 'done', errorCode: null, retryOf: null, startedAt: at, finishedAt: at }],
+    );
+    const again = adapterRig({ adapter: hdfcAdapter, host: (c) => hdfcHost(c, {}, [login.id]), logins: [login], store: aStore as unknown as MemoryRefreshStore, clock });
+    const onA = await again.run({ recordDate: '2026-12-05', mode: 'full' });
+    expect(onA.steps[0]).toMatchObject({ status: 'skipped', errorCode: 'login_blocked' });
+    expect(again.host.log.filter((x) => x.op === 'fill')).toEqual([]);
+  });
+});
+
 describe('a clear racing a cap lifted on another device (DbPolicyStore)', () => {
   it('writes only the attempts record: the lifted cap is not written back', async () => {
     const LOGIN = 'aaaaaaaa-0000-4000-8000-0000000000a1';
