@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Test Bank - Login</title>
+<style>
+body{font-family:sans-serif;margin:0;background:#f5f6fa;color:#1a237e}
+header{background:#1a237e;color:#fff;padding:14px 16px;font-weight:bold}
+main{padding:16px}
+label{display:block;margin-top:10px}
+input{width:100%;box-sizing:border-box;padding:10px;font-size:16px;border:2px solid #1a237e}
+button{margin-top:14px;width:100%;padding:12px;font-size:16px;background:#1a237e;color:#fff;border:0}
+.hidden-by-class{display:none}
+a{display:block;margin-top:12px;color:#1a237e}
+.note{font-size:12px;color:#555;margin-top:10px}
+</style></head>
+<body>
+<header>TEST BANK (local page, not a real bank)</header>
+<main>
+<form id="login" action="otp.html" method="get">
+  <input type="hidden" name="csrf" value="hidden-token-should-strip">
+  <label for="user">Customer ID</label><input id="user" name="user" autocomplete="off">
+  <label for="pwd">Password</label><input id="pwd" name="pwd" type="password" value="default-should-strip">
+  <input id="mirror" name="mirror" value="mirrored-should-strip" data-value="data-should-strip" style="display:none">
+  <textarea id="note" name="note" style="display:none">textarea-should-strip</textarea>
+  <button id="submit" type="submit">LOGIN</button>
+  <button id="hidden-btn" class="hidden-by-class" type="button">Hidden</button>
+  <button id="disabled-btn" type="button" disabled>Disabled</button>
+</form>
+<a id="newwin" href="child.html" target="_blank">Open statement in a new window</a>
+<a id="ext" href="https://example.com/">A link to another site</a>
+<form id="extpost" action="https://example.com/collect" method="post"><label id="extpost-label">Field <input id="extpost-field" name="x"></label><button id="extpost-btn" type="submit"><span id="extpost-span">Post to another site</span></button></form>
+<form id="jsform" action="javascript:void(0)"><input id="js-field" name="j"><button id="js-btn" type="button">Script-driven form</button></form>
+<button id="script-post" type="button" onclick="var f=document.getElementById('extpost');HTMLFormElement.prototype.submit.call(f)">Page script posts to another site</button>
+<p class="note">Served from the test APK at appassets.androidplatform.net.</p>
+</main>
+</body></html>

@@ -1,0 +1,273 @@
+/**
+ * RefreshHost over the native BankWebView plugin (Android app only).
+ *
+ * - Allowed origins: the engine opens a bank only with navigate(loginUrl,
+ *   null). The host finds the adapter whose `origins` contain that URL's
+ *   origin and locks the native scope to exactly those origins. A URL that
+ *   matches no adapter is refused before anything reaches the plugin.
+ * - Credentials: a SecretRef is resolved here, after every check the host can
+ *   make, and the plain value goes only into the one native fill call. It is
+ *   never logged, returned or kept. Bridge logging is off in
+ *   capacitor.config.ts.
+ * - Errors carry only a fixed code.
+ */
+import type { BankAdapter } from '../adapter';
+import { abortError, isAbortError, systemClock, type Clock } from '../clock';
+import { PageChangedError, type ActGuard, type RefreshHost, type WaitCondition } from '../host';
+import { isSecretRef, type SecretRef, type SecretResolver } from '../secrets';
+import type { CapturedImage, PageSnapshot, WindowInfo } from '../types';
+import type { BankViewBounds, BankWebViewPlugin, NativeGuard, ViewInfo } from './bank-webview-plugin';
+
+/** What the Refresh screens use on top of the engine's RefreshHost. */
+export interface BankRefreshHost extends RefreshHost {
+  /** Which layout the bank is likely to serve on this phone. */
+  viewInfo(): Promise<ViewInfo>;
+  /** Places the bank page; null restores the default (bank page above a strip of the app). */
+  setBounds(bounds: BankViewBounds | null): Promise<void>;
+  /**
+   * Offers the SMS User Consent sheet. Resolves the code when the person
+   * taps Allow, or null when SMS autofill is unavailable, declined, timed out
+   * or aborted. Never throws for those: typing the code stays available.
+   */
+  smsCode(signal?: AbortSignal): Promise<string | null>;
+  /** Closes every bank window. */
+  close(): Promise<void>;
+}
+
+export class OutOfScopeError extends Error {
+  constructor() {
+    super('That address is not one of the bank pages this refresh may open');
+    this.name = 'OutOfScopeError';
+  }
+}
+
+/** Any other native failure. The message names only the code. */
+export class BankWebViewError extends Error {
+  constructor(readonly code: string) {
+    super(`Bank page operation failed (${code})`);
+    this.name = 'BankWebViewError';
+  }
+}
+
+export interface CapacitorRefreshHostOptions {
+  plugin: BankWebViewPlugin;
+  adapters: readonly BankAdapter[];
+  secrets: SecretResolver;
+  clock?: Clock;
+  /** How often a URL wait re-reads the native window URL. */
+  urlPollMs?: number;
+}
+
+const SMS_CODES = new Set(['SMS_UNAVAILABLE', 'SMS_DECLINED', 'SMS_TIMEOUT', 'SMS_NO_CODE', 'SMS_CANCELLED', 'BUSY']);
+
+function codeOf(e: unknown): string {
+  const c = typeof e === 'object' && e !== null ? (e as { code?: unknown }).code : undefined;
+  return typeof c === 'string' && /^[A-Z_]{2,40}$/.test(c) ? c : 'UNKNOWN';
+}
+
+/** A native rejection as an engine error. The native message is never reused. */
+function mapError(e: unknown): Error {
+  if (isAbortError(e)) return e as Error;
+  if (e instanceof PageChangedError || e instanceof OutOfScopeError || e instanceof BankWebViewError) return e;
+  const code = codeOf(e);
+  if (code === 'PAGE_CHANGED') return new PageChangedError();
+  if (code === 'OUT_OF_SCOPE') return new OutOfScopeError();
+  return new BankWebViewError(code);
+}
+
+function check(signal?: AbortSignal): void {
+  if (signal?.aborted) throw abortError();
+}
+
+/** Rejects with an AbortError as soon as `signal` aborts; the native call itself runs to its own end. */
+function untilAbort<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return p;
+  if (signal.aborted) return Promise.reject(abortError());
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    p.then(
+      (v) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(v);
+      },
+      (e) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(e);
+      },
+    );
+  });
+}
+
+/** The https origin of a URL, or null. */
+function httpsOrigin(url: string): string | null {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'https:' || u.username || u.password) return null;
+    return u.origin;
+  } catch {
+    return null;
+  }
+}
+
+function toNative(g: ActGuard): NativeGuard {
+  return { origin: g.origin, loadId: g.loadId, navSeq: g.navSeq, blockers: [...g.blockers] };
+}
+
+export class CapacitorRefreshHost implements BankRefreshHost {
+  private readonly plugin: BankWebViewPlugin;
+  private readonly adapters: readonly BankAdapter[];
+  private readonly secrets: SecretResolver;
+  private readonly clock: Clock;
+  private readonly urlPollMs: number;
+  /** Origins of the bank currently open, set by navigate(url, null). */
+  private scope: readonly string[] | null = null;
+
+  constructor(o: CapacitorRefreshHostOptions) {
+    this.plugin = o.plugin;
+    this.adapters = o.adapters;
+    this.secrets = o.secrets;
+    this.clock = o.clock ?? systemClock;
+    this.urlPollMs = o.urlPollMs ?? 250;
+  }
+
+  private async call<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    check(signal);
+    try {
+      return await untilAbort(fn(), signal);
+    } catch (e) {
+      throw mapError(e);
+    }
+  }
+
+  private inScope(origin: string | null): boolean {
+    return origin !== null && this.scope !== null && this.scope.includes(origin);
+  }
+
+  async snapshot(signal?: AbortSignal): Promise<PageSnapshot> {
+    const s = await this.call(() => this.plugin.snapshot(), signal);
+    return { windowId: s.windowId, loadId: s.loadId, navSeq: s.navSeq, url: s.url, title: s.title, html: s.html };
+  }
+
+  async fill(selector: string, value: string | SecretRef, guard: ActGuard, signal?: AbortSignal): Promise<void> {
+    check(signal);
+    if (!this.inScope(guard.origin)) throw new OutOfScopeError();
+    let plain: string | null = isSecretRef(value) ? await this.secrets.resolve(value, signal) : value;
+    try {
+      // Checked again after the vault answered: an abort in between never sends the value.
+      check(signal);
+      const v = plain;
+      plain = null;
+      await this.call(() => this.plugin.fill({ selector, value: v, guard: toNative(guard) }), signal);
+    } finally {
+      plain = null;
+    }
+  }
+
+  async click(selector: string, guard: ActGuard, signal?: AbortSignal): Promise<void> {
+    if (!this.inScope(guard.origin)) throw new OutOfScopeError();
+    await this.call(() => this.plugin.click({ selector, guard: toNative(guard) }), signal);
+  }
+
+  async navigate(url: string, guard: ActGuard | null, signal?: AbortSignal): Promise<void> {
+    check(signal);
+    const origin = httpsOrigin(url);
+    if (guard === null) {
+      // Opening a bank: the adapter that declares this origin decides the scope.
+      const adapter = origin ? this.adapters.find((a) => a.origins.includes(origin)) : undefined;
+      if (!adapter) throw new OutOfScopeError();
+      await this.call(() => this.plugin.setScope({ origins: [...adapter.origins] }), signal);
+      this.scope = [...adapter.origins];
+      await this.call(() => this.plugin.navigate({ url }), signal);
+      return;
+    }
+    if (!this.inScope(origin) || !this.inScope(guard.origin)) throw new OutOfScopeError();
+    await this.call(() => this.plugin.navigate({ url, guard: toNative(guard) }), signal);
+  }
+
+  /** A native wait that is ended natively too when `signal` aborts, so it stops polling the page. */
+  private async nativeWait(fn: () => Promise<{ ok: boolean }>, signal?: AbortSignal): Promise<boolean> {
+    const onAbort = () => {
+      void this.plugin.cancelWaits().catch(() => undefined);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      return (await this.call(fn, signal)).ok;
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+    }
+  }
+
+  async waitFor(condition: WaitCondition, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
+    const timeout = Math.max(0, timeoutMs);
+    if (condition.kind === 'idle') {
+      return this.nativeWait(() => this.plugin.waitIdle({ timeoutMs: timeout }), signal);
+    }
+    if (condition.kind === 'selector') {
+      return this.nativeWait(() => this.plugin.waitSelector({ selector: condition.selector, timeoutMs: timeout }), signal);
+    }
+    // URL waits read only the native window URL (no script), so they are safe before login.
+    const end = this.clock.now() + timeout;
+    for (;;) {
+      const wins = await this.windows(signal);
+      const url = wins.find((w) => w.focused)?.url;
+      condition.pattern.lastIndex = 0;
+      if (url !== undefined && condition.pattern.test(url)) return true;
+      const left = end - this.clock.now();
+      if (left <= 0) return false;
+      await this.clock.sleep(Math.min(this.urlPollMs, left), signal);
+    }
+  }
+
+  async captureRect(selector: string, signal?: AbortSignal): Promise<CapturedImage> {
+    const r = await this.call(() => this.plugin.captureRect({ selector }), signal);
+    if (r.mime !== 'image/png' || typeof r.base64 !== 'string' || r.base64.length === 0) {
+      throw new BankWebViewError('CAPTURE_FAILED');
+    }
+    return { mime: 'image/png', base64: r.base64, width: r.width, height: r.height };
+  }
+
+  async windows(signal?: AbortSignal): Promise<WindowInfo[]> {
+    const r = await this.call(() => this.plugin.windows(), signal);
+    return r.windows.map((w) => ({ id: w.id, url: w.url, title: w.title, loadId: w.loadId, navSeq: w.navSeq, focused: w.focused }));
+  }
+
+  async focusWindow(windowId: string, signal?: AbortSignal): Promise<void> {
+    await this.call(() => this.plugin.focusWindow({ windowId }), signal);
+  }
+
+  async setVisible(visible: boolean): Promise<void> {
+    await this.call(() => this.plugin.setVisible({ visible }));
+  }
+
+  async viewInfo(): Promise<ViewInfo> {
+    return this.call(() => this.plugin.viewInfo());
+  }
+
+  async setBounds(bounds: BankViewBounds | null): Promise<void> {
+    await this.call(() => this.plugin.setBounds(bounds ?? { reset: true }));
+  }
+
+  async smsCode(signal?: AbortSignal): Promise<string | null> {
+    if (signal?.aborted) return null;
+    const onAbort = () => {
+      void this.plugin.cancelSmsConsent().catch(() => undefined);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      const r = await untilAbort(this.plugin.startSmsConsent(), signal);
+      return typeof r.code === 'string' && /^[0-9]{4,8}$/.test(r.code) ? r.code : null;
+    } catch (e) {
+      if (isAbortError(e) || SMS_CODES.has(codeOf(e))) return null;
+      // Anything else (no plugin, bridge failure) also leaves typing the code as the way in.
+      return null;
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+    }
+  }
+
+  async close(): Promise<void> {
+    this.scope = null;
+    await this.call(() => this.plugin.close());
+  }
+}
