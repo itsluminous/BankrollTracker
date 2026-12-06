@@ -55,6 +55,12 @@ export interface PnbScenario {
   otherDialog?: boolean;
   /** Which summary page the Account Summary item opens (desktop). */
   summary?: 'summary' | 'summary-no-fds' | 'summary-no-table' | 'summary-dialog';
+  /**
+   * The home page's Manage Accounts submenu is hidden by a style that only the host's layout check
+   * sees (inline opacity 0, standing in for a stylesheet :hover rule), not by markup the adapter
+   * reads, as the real logged-in page appears to do (task pnb-account-summary-fix).
+   */
+  menuHiddenByStyleOnly?: boolean;
   /** Every menu also has a "Change Password" link (as Finacle menus often do). */
   changePasswordLink?: boolean;
   /** The password page's Log In always lands on PNB's "login is locked" page. */
@@ -132,6 +138,10 @@ export function pnbHost(clock: FakeClock, sc: PnbScenario = {}, loginIds: string
   for (const id of loginIds) secrets[id] = { username: sc.username ?? SENTINEL.username, password: sc.password ?? SENTINEL.password };
 
   const pages = fixturePages(loadFixtureSet(PNB_FIXTURES));
+  if (sc.menuHiddenByStyleOnly) {
+    const k = U.home;
+    pages[k] = { ...pages[k], html: pages[k].html.replace('<ul style="display: none">', '<ul style="opacity: 0">') };
+  }
   if (sc.changePasswordLink) {
     for (const k of Object.keys(pages)) {
       pages[k] = { ...pages[k], html: pages[k].html.replace('<li id="Fund_Transfer">', '<li><a id="CHANGE_PASSWORD">Change Password</a></li><li id="Fund_Transfer">') };
