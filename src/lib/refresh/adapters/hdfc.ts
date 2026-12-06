@@ -79,8 +79,9 @@ const SEL = {
   // Real page: HDFC's loader (loaderController in global.min.js sets style display flex, then
   // none). While its server answers Login or Get OTP it empties and hides #bb-modal and shows
   // this, so the page shows the filled sign-in form again until the answer is drawn.
-  loader: '#loader-overlay',
-  loaderDone: '#loader-overlay:not([style*="flex"])',
+  loaderShowing: '#loader-overlay[style*="flex"]',
+  // The loader is gone: also true on the next document (HDFC navigates after the OTP Submit), which has none.
+  loaderDone: 'html:not(:has(#loader-overlay[style*="flex"]))',
   // HDFC answered Get OTP: its step was hidden for the request, its loader shows, or the OTP entry is there.
   mfaAnswered: '#bb-modal[hidden], #loader-overlay[style*="flex"], #bb-modal #otpValue',
   mfaGetOtp: '#bb-modal #mfa-get-otp-btn',
@@ -172,7 +173,11 @@ const SMS_INDEX = 1;
  * each; its 25-round cap keeps a list that never loads under the 5-minute window (about 4 min).
  */
 const LIST_WAIT_MS = 10_000;
-/** One wait for HDFC's loader to go; the engine reads again after each (its round cap bounds the total). */
+/**
+ * One wait for HDFC's loader to go or for its answer to Get OTP; the engine reads again after each.
+ * Its round cap (maxRoundsPerStep) bounds the total, shared with the login's taps: a loader that
+ * never goes ends the step as layout_changed after about 4 minutes, nothing typed or tapped again.
+ */
 const LOADER_WAIT_MS = 10_000;
 /**
  * HDFC's password step opens with a 0.35 s animation (opacity and height, global.min.css); typing
@@ -309,8 +314,7 @@ function hasCredentialField(doc: Document): boolean {
  * form under it is neither a form to fill nor the bank's answer, so the app waits for the answer.
  */
 function hdfcBusy(doc: Document): boolean {
-  const el = doc.querySelector(SEL.loader);
-  return !!el && /display:\s*flex/i.test(el.getAttribute('style') ?? '');
+  return !!doc.querySelector(SEL.loaderShowing);
 }
 
 /** Get OTP: the real page's copy in #bb-modal, or the synthetic pages' button. */

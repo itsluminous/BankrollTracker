@@ -280,10 +280,15 @@ const SERVER_MS = 1500;
 describe("HDFC's real sequence: its loader over the sign-in form while its server answers", () => {
   /**
    * Login and Get OTP each show HDFC's loader over the (emptied, hidden) modal for SERVER_MS, then
-   * the next step: the channel choice after Login, the OTP entry after Get OTP. `afterOtp` is what
-   * the OTP Submit leads to (by default the loader, then the dashboard).
+   * the next step: the channel choice after Login, the OTP entry after Get OTP, the dashboard (a
+   * navigation) after the OTP Submit. `refuse`: Login is answered with the refused form instead,
+   * the loader still showing when `stuckLoader`.
    */
-  function sequenceRig(mode: LoginMode, answers: Answer[], o: { lagMs?: number } = {}) {
+  const MSG = '<div id="login-errors"><div role="alert">Invalid Customer ID or Password</div></div>';
+  const REFUSED = STEP2.replace('<div id="login-errors" class="d-none"></div>', MSG);
+  const REFUSED_UNDER_LOADER = LOADING.replace('<div id="login-errors" class="d-none"></div>', MSG);
+
+  function sequenceRig(mode: LoginMode, answers: Answer[], o: { lagMs?: number; loginTo?: string; getOtpTo?: string | null } = {}) {
     const t = target(mode, `hdfc-seq-${mode}`);
     const r = adapterRig({
       adapter: hdfcAdapter,
@@ -293,14 +298,14 @@ describe("HDFC's real sequence: its loader over the sign-in form while its serve
         const answer = (to: string): Transition => ({
           decide: () => {
             if (o.lagMs) void c.sleep(o.lagMs).then(() => h.pageMorph(at('loading')));
-            void c.sleep(SERVER_MS + (o.lagMs ?? 0)).then(() => (to === 'dashboard' ? h.userNavigate(DASHBOARD) : h.pageMorph(at(to))));
+            if (to !== 'none') void c.sleep(SERVER_MS + (o.lagMs ?? 0)).then(() => (to === 'dashboard' ? h.userNavigate(DASHBOARD) : h.pageMorph(at(to))));
             return o.lagMs ? null : { morph: at('loading') };
           },
         });
         const h = host(c, t.id, true, {
-          pages: { loading: LOADING, entry: ENTRY, channel: CHANNEL },
-          login: answer('channel'),
-          getOtp: answer('entry'),
+          pages: { loading: LOADING, entry: ENTRY, channel: CHANNEL, refused: REFUSED, refusedLoading: REFUSED_UNDER_LOADER },
+          login: answer(o.loginTo ?? 'channel'),
+          getOtp: answer(o.getOtpTo ?? 'entry'),
           otpSubmit: answer('dashboard'),
         });
         return h;
@@ -350,6 +355,63 @@ describe("HDFC's real sequence: its loader over the sign-in form while its serve
     expect(asked[0]).toBeLessThan(2 * (SERVER_MS + 400) + 2_500);
     const loginAsks = r.events.filter((e) => e.type === 'needs_user' && (e as { kind: string }).kind === 'login');
     expect(loginAsks).toEqual([]);
+  });
+
+  it('auto: after the OTP Submit HDFC navigates away from its loader; the app does not wait out a loader that is gone', async () => {
+    const { r } = sequenceRig('auto', [{ value: CODE, afterMs: 500 }]);
+    let submittedAt = 0;
+    const click = r.host.click.bind(r.host);
+    r.host.click = async (selector, guard, signal) => {
+      if (selector === SEL_OTP_SUBMIT) submittedAt = r.clock.now();
+      return click(selector, guard, signal);
+    };
+    const summary = await r.run();
+    expect(stepCodes(summary)[0]).toBe('login=done');
+    const loginStep = summary.steps[0] as { finishedAt?: number };
+    expect(typeof loginStep.finishedAt).toBe('number');
+    expect((loginStep.finishedAt as number) - submittedAt).toBeLessThan(SERVER_MS + 5_000);
+  });
+
+  it.each([
+    ['the refused form after the loader', 'refused'],
+    ['the refusal drawn with the loader still showing', 'refusedLoading'],
+  ])('auto: %s is never a reason to type or tap again; the try stays counted', async (_name, loginTo) => {
+    const { r, t } = sequenceRig('auto', [], { loginTo });
+    const summary = await r.run();
+    const code = stepCodes(summary)[0];
+    expect(loginTo === 'refused' ? code === 'login=failed(login_rejected)' : ['login=failed(login_rejected)', 'login=failed(layout_changed)'].includes(code)).toBe(true);
+    expect(fills(r.host)).toEqual([SEL_USER, SEL_PASS]);
+    expect(r.host.clicks()).toEqual([SEL_LOGIN]);
+    expect(await refusedSubmits(r, t.id)).toBe(1);
+  });
+
+  it('auto: a loader that never goes ends the step, bounded, with nothing typed or tapped again', async () => {
+    const { r, t, start } = sequenceRig('auto', [], { loginTo: 'none' });
+    const summary = await r.run();
+    expect(stepCodes(summary)[0]).toBe('login=failed(layout_changed)');
+    expect(fills(r.host)).toEqual([SEL_USER, SEL_PASS]);
+    expect(r.host.clicks()).toEqual([SEL_LOGIN]);
+    expect(r.clock.now() - start).toBeLessThan(5 * 60_000);
+    expect(await refusedSubmits(r, t.id)).toBe(1);
+  });
+
+  it('auto: Get OTP never answered ends the step, bounded, not as a refusal; the accepted password is not counted', async () => {
+    const { r, t, start } = sequenceRig('auto', [], { getOtpTo: 'none', lagMs: 400 });
+    const summary = await r.run();
+    expect(stepCodes(summary)[0]).toBe('login=failed(layout_changed)');
+    expect(r.host.clicks()).toEqual([SEL_LOGIN, SEL_BOTH, SEL_GET_OTP]);
+    expect(r.clock.now() - start).toBeLessThan(5 * 60_000);
+    expect(await refusedSubmits(r, t.id)).toBe(0);
+  });
+
+  it('autofill: the person taps Login and HDFC refuses after its loader: a refusal, nothing filled again', async () => {
+    const { r, t } = sequenceRig('autofill', [], { loginTo: 'refused' });
+    void r.clock.sleep(10_000).then(() => r.host.userClick(SEL_LOGIN));
+    const summary = await r.run();
+    expect(stepCodes(summary)[0]).toBe('login=failed(login_rejected)');
+    expect(fills(r.host)).toEqual([SEL_USER, SEL_PASS]);
+    expect(r.host.clicks()).toEqual([]);
+    expect(await refusedSubmits(r, t.id)).toBe(1);
   });
 
   it('auto: an OTP kupraki types on the page and submits there is handled: the app waits out the loader and is logged in', async () => {
