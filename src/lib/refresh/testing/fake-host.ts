@@ -86,6 +86,8 @@ export class FakeHost implements RefreshHost {
    * order. Kept apart from `log` so the action log stays as before. Never holds a value.
    */
   readonly lockLog: Array<{ op: 'fill' | 'click'; selector: string; locked: boolean } | { op: 'lock'; locked: boolean }> = [];
+  /** What the person tried on the bank page while the login lock held it (native drops these). */
+  personRefused = 0;
   /** Test hook: when set, taking the lock rejects with this error (the engine must then type nothing). */
   failLock: Error | null = null;
   /** Plain values that went into fields. Kept apart from the log; tests only use it via `fieldValue`. */
@@ -244,6 +246,15 @@ export class FakeHost implements RefreshHost {
    * and finishes after `delayMs`. Until then snapshots show the old page.
    */
   userSubmits(url: string, delayMs: number): void {
+    if (this.lockedForPerson()) return;
+    this.pageNavigates(url, delayMs);
+  }
+
+  /**
+   * The bank page navigating by itself (its own script, a timer): like userSubmits, but the login
+   * lock does not stop it, since the lock keeps out only the person.
+   */
+  pageNavigates(url: string, delayMs: number): void {
     const w = this.focused();
     w.navSeq += 1;
     w.pending = { url, at: this.cfg.clock.now() + delayMs };
@@ -252,6 +263,7 @@ export class FakeHost implements RefreshHost {
 
   /** The user tapping a button on the bank page (no guard: this is the person, not the engine). Returns whether it was there. */
   userClick(selector: string): boolean {
+    if (this.lockedForPerson()) return false;
     const w = this.focused();
     if (!this.hasElement(w, selector)) return false;
     const rule = this.cfg.clicks?.[w.url]?.[selector];
@@ -267,6 +279,7 @@ export class FakeHost implements RefreshHost {
 
   /** The user typing into a field on the bank page. */
   userType(selector: string, value: string): void {
+    if (this.lockedForPerson()) return;
     const w = this.focused();
     if (this.hasElement(w, selector)) w.fields.set(selector, value);
   }
@@ -292,6 +305,11 @@ export class FakeHost implements RefreshHost {
     return this.typed.get(`${this.focusedId}|${selector}`);
   }
 
+  /** What a field of the focused page holds now, whoever typed it (the bank would receive this on submit). */
+  pageFieldValue(selector: string): string | undefined {
+    return this.focused().fields.get(selector);
+  }
+
   get currentUrl(): string {
     return this.focused().url;
   }
@@ -301,6 +319,13 @@ export class FakeHost implements RefreshHost {
   }
 
   // ---- internals --------------------------------------------------------------
+
+  /** As native: while the login lock is held, nothing the person does reaches the page. */
+  private lockedForPerson(): boolean {
+    if (!this.pageLocked) return false;
+    this.personRefused += 1;
+    return true;
+  }
 
   private focused(): FakeWindow {
     const w = this.wins.find((x) => x.id === this.focusedId);

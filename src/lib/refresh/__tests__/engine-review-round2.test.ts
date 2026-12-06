@@ -40,13 +40,14 @@ describe('G1: a security prompt drawn into the page after the read stops the act
   });
 });
 
-describe('G2: Enter pressed on the bank page between the engine\'s read and its action', () => {
+describe('G2: the bank page navigates between the engine\'s read and its action', () => {
   it('the host refuses, so the OTP is not typed or submitted a second time', async () => {
     const r = rig({ scenario: { captcha: false }, answers: [{ value: SENTINEL.otp }] });
     let otpReads = 0;
     r.host.onSnapshot = (snap) => {
-      // The read right before the fill: the user presses Enter now.
-      if (snap.url === `${D}/login/otp` && ++otpReads === 4) r.host.userSubmits(`${D}/app/home`, 2000);
+      // The read right before the fill. The login lock keeps the person's Enter out by now, so the
+      // navigation is the page's own (a script or timer of the bank), which the guard must catch.
+      if (snap.url === `${D}/login/otp` && ++otpReads === 4) r.host.pageNavigates(`${D}/app/home`, 2000);
     };
     const summary = await r.run();
     expect(summary.status).toBe('done');
