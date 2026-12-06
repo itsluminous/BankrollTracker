@@ -281,14 +281,14 @@ describe("HDFC's real sequence: its loader over the sign-in form while its serve
   /**
    * Login and Get OTP each show HDFC's loader over the (emptied, hidden) modal for SERVER_MS, then
    * the next step: the channel choice after Login, the OTP entry after Get OTP, the dashboard (a
-   * navigation) after the OTP Submit. `refuse`: Login is answered with the refused form instead,
-   * the loader still showing when `stuckLoader`.
+   * navigation) after the OTP Submit. `loginTo` / `getOtpTo`: the page key HDFC answers Login or
+   * Get OTP with instead ('none': never answered, the loader stays).
    */
   const MSG = '<div id="login-errors"><div role="alert">Invalid Customer ID or Password</div></div>';
   const REFUSED = STEP2.replace('<div id="login-errors" class="d-none"></div>', MSG);
   const REFUSED_UNDER_LOADER = LOADING.replace('<div id="login-errors" class="d-none"></div>', MSG);
 
-  function sequenceRig(mode: LoginMode, answers: Answer[], o: { lagMs?: number; loginTo?: string; getOtpTo?: string | null } = {}) {
+  function sequenceRig(mode: LoginMode, answers: Answer[], o: { lagMs?: number; loginTo?: string; getOtpTo?: string } = {}) {
     const t = target(mode, `hdfc-seq-${mode}`);
     const r = adapterRig({
       adapter: hdfcAdapter,
@@ -378,8 +378,8 @@ describe("HDFC's real sequence: its loader over the sign-in form while its serve
   ])('auto: %s is never a reason to type or tap again; the try stays counted', async (_name, loginTo) => {
     const { r, t } = sequenceRig('auto', [], { loginTo });
     const summary = await r.run();
-    const code = stepCodes(summary)[0];
-    expect(loginTo === 'refused' ? code === 'login=failed(login_rejected)' : ['login=failed(login_rejected)', 'login=failed(layout_changed)'].includes(code)).toBe(true);
+    // A refusal message is read as one whether or not HDFC's loader still shows over it.
+    expect(stepCodes(summary)[0]).toBe('login=failed(login_rejected)');
     expect(fills(r.host)).toEqual([SEL_USER, SEL_PASS]);
     expect(r.host.clicks()).toEqual([SEL_LOGIN]);
     expect(await refusedSubmits(r, t.id)).toBe(1);

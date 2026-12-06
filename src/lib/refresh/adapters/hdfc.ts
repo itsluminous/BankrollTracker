@@ -79,11 +79,11 @@ const SEL = {
   // Real page: HDFC's loader (loaderController in global.min.js sets style display flex, then
   // none). While its server answers Login or Get OTP it empties and hides #bb-modal and shows
   // this, so the page shows the filled sign-in form again until the answer is drawn.
-  loaderShowing: '#loader-overlay[style*="flex"]',
+  loaderShowing: '#loader-overlay:is([style*="display: flex"], [style*="display:flex"])',
   // The loader is gone: also true on the next document (HDFC navigates after the OTP Submit), which has none.
-  loaderDone: 'html:not(:has(#loader-overlay[style*="flex"]))',
+  loaderDone: 'html:not(:has(#loader-overlay:is([style*="display: flex"], [style*="display:flex"])))',
   // HDFC answered Get OTP: its step was hidden for the request, its loader shows, or the OTP entry is there.
-  mfaAnswered: '#bb-modal[hidden], #loader-overlay[style*="flex"], #bb-modal #otpValue',
+  mfaAnswered: '#bb-modal[hidden], #loader-overlay:is([style*="display: flex"], [style*="display:flex"]), #bb-modal #otpValue',
   mfaGetOtp: '#bb-modal #mfa-get-otp-btn',
   mfaRadio: '#bb-modal input[type="radio"]',
   mfaOtpInput: '#bb-modal #otpValue',
@@ -176,7 +176,8 @@ const LIST_WAIT_MS = 10_000;
 /**
  * One wait for HDFC's loader to go or for its answer to Get OTP; the engine reads again after each.
  * Its round cap (maxRoundsPerStep) bounds the total, shared with the login's taps: a loader that
- * never goes ends the step as layout_changed after about 4 minutes, nothing typed or tapped again.
+ * never goes ends the step as layout_changed after 25 rounds (each also settles and reads: some
+ * minutes on a phone), nothing typed or tapped again.
  */
 const LOADER_WAIT_MS = 10_000;
 /**
@@ -586,7 +587,8 @@ export const hdfcAdapter: BankAdapter = {
         // no mode given) they are the person's.
         if (goal.kind === 'login' && (goal.mode === 'autofill' || goal.mode === 'auto')) {
           // HDFC is answering a submit (its loader over the sign-in form): wait for the answer,
-          // bounded, and read again; never fill, tap or judge the form under it.
+          // bounded, and read again; never fill or tap the form under it. (A refusal message
+          // showing there is still read as one, before this: classify's notice.)
           if (hdfcBusy(doc)) return { type: 'waitFor', condition: { kind: 'selector', selector: SEL.loaderDone }, timeoutMs: LOADER_WAIT_MS, label: 'HDFC' };
           const tap = signInTap(doc, goal.tapped ?? []);
           if (tap) return tap;
