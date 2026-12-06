@@ -307,7 +307,10 @@ describe('a native refusal before anything was typed is layout_changed and not a
 });
 
 describe('PNB through the shared refusal mapping', () => {
-  it('a CAPTCHA image the host cannot find (NOT_FOUND) is layout_changed, with no password typed or counted', async () => {
+  // A CAPTCHA picture the host cannot find now hands the CAPTCHA to the person on the bank page
+  // (kupraki's choice; see pnb-real-password-page.test.ts): nobody types it here, so the login times
+  // out, still with no password typed or counted.
+  it('a CAPTCHA image the host cannot find (NOT_FOUND) goes to the bank page, with no password typed or counted', async () => {
     const login = pnbLogin('pnb-1', { loginMode: 'auto' });
     const r = adapterRig({
       adapter: pnbAdapter,
@@ -322,7 +325,8 @@ describe('PNB through the shared refusal mapping', () => {
       answers: [{ value: SENTINEL.captcha }],
     });
     const summary = await r.run();
-    expect(stepCodes(summary)[0]).toBe('login=failed(layout_changed)');
+    expect(stepCodes(summary)[0]).toBe('login=failed(captcha_timeout)');
+    expect(r.events.some((e) => e.type === 'needs_user' && e.kind === 'captcha' && e.inApp === false)).toBe(true);
     expect(r.host.log.filter((a) => a.op === 'fill' && (a as { selector: string }).selector === PNB_SEL.password)).toEqual([]);
     expect(await refused(r, login.id)).toBe(0);
   });
