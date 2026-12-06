@@ -49,6 +49,11 @@ export interface FakeHostConfig {
   navigateLatencyMs?: number;
   /** Single-use links (PNB): a second load of any of `urls` lands on `expired` instead. */
   singleUse?: { urls: string[]; expired: string };
+  /**
+   * URL to how long an unguarded navigate to it stays loading before its page is there (PNB's
+   * login page waits for a slow script of the bank's before it draws anything). Default: at once.
+   */
+  slowLoadsMs?: Record<string, number>;
 }
 
 export type LoggedAction =
@@ -182,7 +187,13 @@ export class FakeHost implements RefreshHost {
     const target = single && single.urls.includes(url) && this.loadedOnce.has(url) ? single.expired : url;
     if (single?.urls.includes(url)) this.loadedOnce.add(url);
     const latency = guard ? (this.cfg.navigateLatencyMs ?? 0) : 0;
-    if (latency > 0) {
+    const slow = guard ? 0 : (this.cfg.slowLoadsMs?.[url] ?? 0);
+    if (slow > 0) {
+      // Loading: the window still shows what it showed, and stays busy until the page is there.
+      w.navSeq += 1;
+      w.pending = { url: target, at: this.cfg.clock.now() + slow };
+      void this.cfg.clock.sleep(slow).then(() => this.settlePending(w));
+    } else if (latency > 0) {
       void this.cfg.clock.sleep(latency).then(() => this.load(w, target));
     } else {
       this.load(w, target);
@@ -344,6 +355,11 @@ export class FakeHost implements RefreshHost {
 
   get currentUrl(): string {
     return this.focused().url;
+  }
+
+  /** Whether the focused window is still loading a page (a navigation has started, its page is not there yet). */
+  get loading(): boolean {
+    return this.focused().pending !== null;
   }
 
   clicks(): string[] {

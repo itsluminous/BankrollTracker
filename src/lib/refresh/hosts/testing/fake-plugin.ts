@@ -125,8 +125,15 @@ export class FakeBankWebViewPlugin implements BankWebViewPlugin {
     await this.wrap(() => this.host.navigate(o.url, o.guard ? fromNative(o.guard) : null));
   }
 
+  /**
+   * Like native (BankWebViewController.snapshotAttempt): a snapshot of a window still loading is
+   * refused PAGE_CHANGED (after native's own short retries) instead of reading a half-loaded page.
+   */
+  refuseSnapshotWhileLoading = false;
+
   async snapshot(): Promise<NativeSnapshot> {
     this.rec('snapshot');
+    if (this.refuseSnapshotWhileLoading && this.host.loading) throw new NativeError('PAGE_CHANGED');
     const raw = await this.wrap(() => this.host.snapshot());
     const s = { ...raw, windowId: this.wid(raw.windowId) };
     if (!this.allowed(s.url)) return { ...s, html: '<html><head></head><body></body></html>' };

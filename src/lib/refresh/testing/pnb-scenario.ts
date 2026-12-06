@@ -85,6 +85,11 @@ export interface PnbScenario {
   changePasswordLink?: boolean;
   /** The password page's Log In always lands on PNB's "login is locked" page. */
   lockOnSubmit?: boolean;
+  /**
+   * How long PNB's login page takes to arrive (its page waits on a slow script of the bank's,
+   * dganalytics.js, seen taking 30 s to over 90 s on 2026-12-06). Default: at once.
+   */
+  loginPageLoadMs?: number;
   /** The resolver the host fills with (a production vault resolver); default: fixed test values. */
   secrets?: SecretResolver;
   /** What the vault returns. */
@@ -176,6 +181,7 @@ export function pnbHost(clock: FakeClock, sc: PnbScenario = {}, loginIds: string
     redirects,
     navigateLatencyMs: sc.navigateLatencyMs,
     singleUse: sc.singleUseLinks ? { urls: [PNB_SUMMARY_LINK], expired: PNB_EXPIRED } : undefined,
+    slowLoadsMs: sc.loginPageLoadMs ? { [pnbAdapter.loginUrl]: sc.loginPageLoadMs } : undefined,
     secrets: sc.secrets ?? fixedSecrets(secrets),
     clock,
   });
