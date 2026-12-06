@@ -3,6 +3,7 @@
  * pages (__fixtures__/pnb) with scripted clicks that follow PNB.py's flow,
  * and a scripted person for the user_types login. Nothing contacts PNB.
  */
+import * as fs from 'fs';
 import * as path from 'path';
 import type { FakeClock } from '../clock';
 import type { LoginTarget } from '../types';
@@ -18,6 +19,8 @@ export const PNB = 'https://iretail.pnb.bank.in';
 /** The landing page's site; the engine never starts there. */
 export const PNB_LANDING = 'https://ibanking.pnb.bank.in';
 const AUTH = `${PNB}/corp/AuthenticationController`;
+/** The Account Summary item's link on the real menu fixture, resolved (its token is a placeholder). */
+export const PNB_SUMMARY_LINK = `${PNB}/corp/Finacle?bwayparam=SCRUBBED-Account-Details_Account-Summary`;
 const APP = `${PNB}/corp/Finacle`;
 
 export const SEL = {
@@ -56,12 +59,13 @@ export interface PnbScenario {
   /** Which summary page the Account Summary item opens (desktop). */
   summary?: 'summary' | 'summary-no-fds' | 'summary-no-table' | 'summary-dialog';
   /**
-   * The home page's Manage Accounts submenu is hidden by a stylesheet :hover rule instead of the
-   * inline display:none the synthetic page uses, so a check that reads markup only sees the
-   * Account Summary item as showing. The real logged-in page is not seen yet; this is one way it
-   * may hide the menu (task pnb-account-summary-fix).
+   * The home page is PNB's REAL menu bar (__fixtures__/pnb/real/home-menu.html: panels shown only on
+   * CSS :hover, menu links to Finacle?bwayparam=...), and following the Account Summary link opens
+   * the summary page. `summaryLinkGoes` sends that link somewhere else instead ('home': the bank
+   * answers with the dashboard again).
    */
-  menuHiddenByStylesheet?: boolean;
+  realMenu?: boolean;
+  summaryLinkGoes?: 'home';
   /** Every menu also has a "Change Password" link (as Finacle menus often do). */
   changePasswordLink?: boolean;
   /** The password page's Log In always lands on PNB's "login is locked" page. */
@@ -139,10 +143,10 @@ export function pnbHost(clock: FakeClock, sc: PnbScenario = {}, loginIds: string
   for (const id of loginIds) secrets[id] = { username: sc.username ?? SENTINEL.username, password: sc.password ?? SENTINEL.password };
 
   const pages = fixturePages(loadFixtureSet(PNB_FIXTURES));
-  if (sc.menuHiddenByStylesheet) {
-    const k = U.home;
-    const css = '<style>#Manage_Accounts ul{display:none}#Manage_Accounts:hover ul{display:block}</style>';
-    pages[k] = { ...pages[k], html: pages[k].html.replace('<ul style="display: none">', '<ul>').replace('</head>', `${css}</head>`) };
+  const redirects: Record<string, string> = { [pnbAdapter.loginUrl]: U.userId };
+  if (sc.realMenu) {
+    pages[U.home] = { html: fs.readFileSync(path.join(PNB_FIXTURES, 'real', 'home-menu.html'), 'utf8'), title: 'PNB E-Banking' };
+    redirects[PNB_SUMMARY_LINK] = sc.summaryLinkGoes === 'home' ? U.home : U.summary;
   }
   if (sc.changePasswordLink) {
     for (const k of Object.keys(pages)) {
@@ -153,7 +157,7 @@ export function pnbHost(clock: FakeClock, sc: PnbScenario = {}, loginIds: string
     pages,
     clicks,
     // The engine opens the Retail login page directly; it serves the layout's User ID page.
-    redirects: { [pnbAdapter.loginUrl]: U.userId },
+    redirects,
     secrets: sc.secrets ?? fixedSecrets(secrets),
     clock,
   });

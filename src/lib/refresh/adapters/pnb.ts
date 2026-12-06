@@ -27,9 +27,11 @@
  * Rules kept here, not in the engine:
  * - Only the known informational popup is dismissed (its OK button). Any
  *   other dialog stops the read; nothing else on it is clicked.
- * - The engine has no hover: the Account Summary item is clicked when it is
- *   showing, else the "Manage Accounts" menu (or the mobile menu button) is
- *   clicked first to open it.
+ * - The engine has no hover, and PNB's menu panels open only on CSS :hover (real
+ *   menu and PNB's public new_style_HW.css, 2026-12-06), so the Account Summary
+ *   item is in the page but never drawn: the host refuses to click it. The
+ *   engine follows the item's own link instead (a same-site GET, what the click
+ *   does), and clicks it only when it has no usable link.
  * - FD rows name no linked account (fdsUnlinked): the engine gives them to the
  *   one account marked as having FDs and refuses to guess between two.
  * - Amounts keep paise. "Dr." is a negative balance.
@@ -54,6 +56,8 @@ const LOGIN_URL =
 /** Path parts of the pages before and after login (the User ID page's path is real; the rest a guess). */
 const PRE_LOGIN_PATHS = [/^\/$/, /^\/corp\/AuthenticationController/i];
 const POST_LOGIN_PATHS = [/^\/corp\/Finacle/i];
+/** Where PNB's menu links point (real menu: href="Finacle?bwayparam=..." on the /corp/ pages). */
+const MENU_LINK_PATH = '/corp/Finacle';
 
 /** Selectors. One place to change when PNB changes its markup. */
 const SEL = {
@@ -75,9 +79,11 @@ const SEL = {
   infoMessage: '.infoMessage',
   // Logged-in pages.
   menuBar: '[id="menuBar"], [id="Manage_Accounts"]',
-  manageAccounts: '[id="Manage_Accounts"] > a', // from PNB.py (hovered there)
+  // Synthetic pages only: on the real menu the id is on the link itself (href javascript:void(0)) and a
+  // click does not open its :hover panel, so this fallback matches nothing there (the summary link is followed).
+  manageAccounts: '[id="Manage_Accounts"] > a',
   mobileMenu: '[id="mobileMenuToggle"]', // guess
-  accountSummaryItem: '[id="Account-Details_Account-Summary"]', // from PNB.py
+  accountSummaryItem: '[id="Account-Details_Account-Summary"]', // from PNB.py; real menu: an <a href="Finacle?bwayparam=...">
   // Role and aria only: a class such as .modal also matches templates that CSS keeps hidden.
   // A native <dialog> counts only when open, whatever role it carries.
   dialog: '[role="dialog"]:not(dialog), [role="alertdialog"]:not(dialog), [aria-modal="true"]:not(dialog), dialog[open]',
@@ -298,11 +304,37 @@ function dialogStep(doc: Document): Action | Stage | null {
 }
 
 /**
- * Where to click next on a logged-in page to reach the Account Summary. The engine has no hover,
- * so the menu is clicked open. Manage Accounts comes before the mobile menu button, so an open
- * mobile menu is not toggled shut again.
+ * The Account Summary item's own link as an absolute URL, or null. Only a link to PNB's menu
+ * address on the Retail site counts (https, same origin, path /corp/Finacle), resolved against the
+ * page's URL; there must be exactly one such item. Anything else (no href, javascript:, another
+ * site or path, credentials in the URL, two items) is null and the item is clicked as before.
  */
-function towardSummary(doc: Document): Action | Stage {
+export function summaryLink(doc: Document, pageUrl: string): string | null {
+  const items = doc.querySelectorAll(SEL.accountSummaryItem);
+  if (items.length !== 1 || items[0].tagName !== 'A') return null;
+  const href = items[0].getAttribute('href');
+  if (!href || !href.trim()) return null;
+  let u: URL;
+  try {
+    u = new URL(href, pageUrl);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'https:' || u.origin !== RETAIL_ORIGIN || u.username || u.password) return null;
+  if (u.pathname !== MENU_LINK_PATH || !u.search) return null;
+  u.hash = '';
+  return u.href;
+}
+
+/**
+ * The next step on a logged-in page toward the Account Summary. PNB opens its menu panels on
+ * :hover only, which the engine cannot give, so the item's own link is followed (summaryLink).
+ * Without one, the item is clicked if its markup shows it, else Manage Accounts, then the mobile
+ * menu button (Manage Accounts first, so an open mobile menu is not toggled shut again).
+ */
+function towardSummary(doc: Document, pageUrl: string): Action | Stage {
+  const link = summaryLink(doc, pageUrl);
+  if (link) return { type: 'navigate', url: link, label: 'Account Summary' };
   if (shown(doc, SEL.accountSummaryItem)) return { type: 'click', selector: SEL.accountSummaryItem, label: 'Account Summary' };
   if (shown(doc, SEL.manageAccounts)) return { type: 'click', selector: SEL.manageAccounts, label: 'Manage Accounts' };
   if (shown(doc, SEL.mobileMenu)) return { type: 'click', selector: SEL.mobileMenu, label: 'Menu' };
@@ -373,7 +405,7 @@ export const pnbAdapter: BankAdapter = {
       case 'fd_detail':
         return shown(doc, SEL.back) ? { type: 'click', selector: SEL.back, label: 'Back' } : { type: 'blocked', reason: 'unknown_page' };
       default:
-        return towardSummary(doc);
+        return towardSummary(doc, page.url);
     }
   },
 

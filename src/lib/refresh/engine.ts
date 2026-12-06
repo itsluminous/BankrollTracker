@@ -762,6 +762,8 @@ export class RefreshEngine {
     let recovered = false;
     // The last click and the page it was made on, so a click that changes nothing is not repeated.
     let lastClick: { selector: string; state: PageState; waited: boolean } | null = null;
+    // Navigations the adapter asked for in this step (recoverUrl's one is counted apart, by `recovered`).
+    let navigates = 0;
     for (let round = 0; round < this.opts.maxRoundsPerStep; round++) {
       // Let a navigation in flight (the user pressed Enter on the page) finish before judging the page.
       await this.settle(ctx);
@@ -805,6 +807,11 @@ export class RefreshEngine {
           }
           continue;
         case 'navigate':
+          // An adapter may follow a link the page holds (PNB's hover-only menu); a bank that keeps
+          // answering with a page that asks for it again is stopped after a few loads, not 25 rounds.
+          if (++navigates > MAX_NAVIGATES_PER_STEP) fail('layout_changed');
+          await this.perform(ctx, next, r.state);
+          continue;
         case 'waitFor':
           await this.perform(ctx, next, r.state);
           continue;
@@ -1836,6 +1843,8 @@ const MAX_PASSWORD_STEP_SETTLE_MS = 3_000;
 const LOGIN_STEP_GRACE_MS = 60_000;
 /** One control on one document: enough for popups the page shows one after another in place. */
 const MAX_CLICKS_PER_DOC = 5;
+/** Navigations an adapter may ask for in one step before it fails as layout_changed. */
+const MAX_NAVIGATES_PER_STEP = 3;
 
 const docKey = (s: PageState) => `${s.loadId}|${s.navSeq}`;
 

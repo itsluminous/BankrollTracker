@@ -1,28 +1,32 @@
 /**
- * Reproduction for the v0.1.3 phone report (task pnb-account-summary-fix): a PNB login logs in,
- * then the balance and FD steps fail as layout_changed with 'Click "Account Summary"' as the last
- * action. Here the home page hides its submenu with a stylesheet :hover rule, and the host refuses
- * a target that computed style does not draw, as the phone's ScriptBuilder ACTIONABLE rule does.
- * This is one of the mechanisms consistent with the report, not the confirmed one: the real
- * logged-in markup is not seen yet. Synthetic pages and a fake host only; nothing contacts PNB.
+ * The v0.1.3 phone report (task pnb-account-summary-fix): a PNB login logs in, then the balance and
+ * FD steps fail as layout_changed with 'Click "Account Summary"' as the last action. PNB's real menu
+ * (__fixtures__/pnb/real/home-menu.html) keeps the Account Summary link in the page and shows its
+ * panel only on CSS :hover, which the app cannot give; the phone's host refuses a target computed
+ * style does not draw. The test host here refuses the same way. Nothing contacts PNB.
  */
-import { pnbAdapter } from '../adapters/pnb';
+import * as fs from 'fs';
+import * as path from 'path';
+import { pnbAdapter, summaryLink } from '../adapters/pnb';
 import type { RefreshEvent } from '../events';
 import { TargetRefusedError } from '../host';
 import { adapterRig } from '../testing/adapter-rig';
 import type { FakeHost } from '../testing/fake-host';
 import { blockNetwork } from '../testing/network-guard';
-import { pnbHost, pnbLogin, SEL } from '../testing/pnb-scenario';
+import { PNB, PNB_FIXTURES, PNB_SUMMARY_LINK, pnbHost, pnbLogin, SEL, type PnbScenario } from '../testing/pnb-scenario';
 import { stepCodes } from '../testing/rig';
 import { SENTINEL } from '../testing/scenario';
 
 blockNetwork();
 
+const REAL_MENU = fs.readFileSync(path.join(PNB_FIXTURES, 'real', 'home-menu.html'), 'utf8');
+const HOME_URL = `${PNB}/corp/Finacle?bwayparam=SCRUBBED-Dashboard`;
+
 const actions = (events: RefreshEvent[]) =>
   events.filter((e): e is Extract<RefreshEvent, { type: 'action' }> => e.type === 'action').map((e) => e.description);
 
-/** Whether computed style (with the page's stylesheet, no hover) draws the target, as native act() judges it, minus the layout box jsdom lacks. */
-function drawn(html: string, selector: string): boolean {
+/** A live jsdom document (stylesheets apply), for computed-style checks. */
+function live<T>(html: string, read: (doc: Document) => T): T {
   const frame = document.createElement('iframe');
   document.body.appendChild(frame);
   try {
@@ -30,15 +34,24 @@ function drawn(html: string, selector: string): boolean {
     doc.open();
     doc.write(html);
     doc.close();
+    return read(doc);
+  } finally {
+    frame.remove();
+  }
+}
+
+/** Native act() without the layout box jsdom lacks: computed display / visibility / opacity up the tree. */
+function drawn(html: string, selector: string): boolean {
+  return live(html, (doc) => {
     const win = doc.defaultView as Window;
-    for (let n: Element | null = doc.querySelector(selector); n; n = n.parentElement) {
+    const el = doc.querySelector(selector);
+    if (!el) return false;
+    for (let n: Element | null = el; n; n = n.parentElement) {
       const s = win.getComputedStyle(n);
       if (s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse' || parseFloat(s.opacity) === 0) return false;
     }
     return true;
-  } finally {
-    frame.remove();
-  }
+  });
 }
 
 /** The phone's click: refused before acting when computed style does not draw the target. */
@@ -53,36 +66,98 @@ function withComputedStyleRefusal(host: FakeHost): FakeHost {
   return host;
 }
 
-function rig() {
+function rig(sc: PnbScenario = {}) {
   const login = pnbLogin();
   return adapterRig({
     adapter: pnbAdapter,
-    host: (c) => withComputedStyleRefusal(pnbHost(c, { menuHiddenByStylesheet: true, otp: false }, [login.id])),
+    host: (c) => withComputedStyleRefusal(pnbHost(c, { realMenu: true, otp: false, ...sc }, [login.id])),
     logins: [login],
     answers: [{ value: SENTINEL.captcha }],
   });
 }
 
-describe('PNB: Account Summary item in the markup, drawn only while the menu is hovered', () => {
-  it('matches the phone symptom: the item is clicked directly, the host refuses it, every read is layout_changed', async () => {
+const navigations = (host: FakeHost) => host.log.filter((a) => a.op === 'navigate').map((a) => (a as { url: string }).url);
+
+describe('PNB real menu: the Account Summary panel shows only on :hover', () => {
+  it('the fixture is the menu the phone saw: the item is in the markup, not drawn, and Manage Accounts is the link itself', () => {
+    expect(drawn(REAL_MENU, SEL.summaryItem)).toBe(false);
+    expect(drawn(REAL_MENU, 'a[id="Manage_Accounts"]')).toBe(true);
+    // The selector the adapter used before this fix matched nothing on the real menu.
+    expect(live(REAL_MENU, (d) => d.querySelector('[id="Manage_Accounts"] > a'))).toBeNull();
+    expect(REAL_MENU).not.toMatch(/bwayparam=(?!SCRUBBED-)/);
+  });
+
+  it('follows the item\'s own link and reads every step (failed as layout_changed on master)', async () => {
     const r = rig();
     const summary = await r.run();
-    expect(stepCodes(summary)).toEqual([
-      'login=done',
+    expect(stepCodes(summary)).toEqual(['login=done', 'balance:1234=done', 'fds:1234=done', 'balance:5678=done']);
+    expect(r.sink.saves.map((s) => [s.accountId, s.balance])).toEqual([
+      ['pnb-1-acc-1234', 123456.78],
+      ['pnb-1-acc-5678', -2500],
+    ]);
+    expect(navigations(r.host).filter((u) => u === PNB_SUMMARY_LINK)).toHaveLength(1);
+    // The hidden item and the menu are never clicked; the popup's OK and the FD pages still are.
+    expect(r.host.clicks()).not.toContain(SEL.summaryItem);
+    expect(r.host.clicks()).not.toContain(SEL.manageAccounts);
+    expect(r.host.clicks()).toContain(SEL.popupOk);
+    expect(actions(r.events)).toContain('Open Account Summary');
+    // The link (it carries PNB's session token) never reaches the event stream.
+    expect(JSON.stringify(r.events)).not.toContain('bwayparam');
+  });
+
+  it('a bank that answers the link with the dashboard again stops after 3 loads per step', async () => {
+    const r = rig({ summaryLinkGoes: 'home' });
+    const summary = await r.run();
+    expect(stepCodes(summary).slice(1)).toEqual([
       'balance:1234=failed(layout_changed)',
       'fds:1234=failed(layout_changed)',
       'balance:5678=failed(layout_changed)',
     ]);
-    const acts = actions(r.events);
-    expect(acts[acts.length - 1]).toBe('Click "Account Summary"');
-    expect(r.host.clicks()).not.toContain(SEL.manageAccounts);
+    expect(navigations(r.host).filter((u) => u === PNB_SUMMARY_LINK)).toHaveLength(9);
+  });
+});
+
+describe('summaryLink: only PNB\'s own menu address', () => {
+  const page = `${PNB}/corp/Finacle?bwayparam=SCRUBBED-Dashboard`;
+  const doc = (href: string | null, extra = '') => {
+    const a = href === null ? '<a id="Account-Details_Account-Summary">Account Summary</a>' : `<a id="Account-Details_Account-Summary" href="${href}">Account Summary</a>`;
+    return new DOMParser().parseFromString(`<ul><li>${a}</li>${extra}</ul>`, 'text/html');
+  };
+
+  it('resolves the real relative link against the page', () => {
+    expect(summaryLink(doc('Finacle?bwayparam=abc'), page)).toBe(`${PNB}/corp/Finacle?bwayparam=abc`);
+    expect(summaryLink(doc('/corp/Finacle?bwayparam=abc#x'), page)).toBe(`${PNB}/corp/Finacle?bwayparam=abc`);
   });
 
-  // Records the wanted outcome. Expected to fail until the menu's real opening mechanism is known
-  // and handled; it then becomes a plain test.
-  it.failing('desired: the summary is read', async () => {
-    const r = rig();
-    const summary = await r.run();
-    expect(stepCodes(summary)).toEqual(['login=done', 'balance:1234=done', 'fds:1234=done', 'balance:5678=done']);
+  it.each([
+    ['no href', null],
+    ['empty', ''],
+    ['javascript:', 'javascript:void(0);'],
+    ['another site', 'https://evil.example/corp/Finacle?bwayparam=abc'],
+    ['protocol-relative', '//evil.example/corp/Finacle?bwayparam=abc'],
+    ['the landing site', 'https://ibanking.pnb.bank.in/corp/Finacle?bwayparam=abc'],
+    ['plain http', 'http://iretail.pnb.bank.in/corp/Finacle?bwayparam=abc'],
+    ['credentials in the URL', 'https://u:p@iretail.pnb.bank.in/corp/Finacle?bwayparam=abc'],
+    ['another path', 'Logout?bwayparam=abc'],
+    ['no query', 'Finacle'],
+  ])('%s: null', (_n, href) => {
+    expect(summaryLink(doc(href), page)).toBeNull();
+  });
+
+  it('two items, or an item that is not a link: null', () => {
+    expect(summaryLink(doc('Finacle?a=1', '<li><a id="Account-Details_Account-Summary" href="Finacle?a=2">x</a></li>'), page)).toBeNull();
+    const span = new DOMParser().parseFromString('<span id="Account-Details_Account-Summary">x</span>', 'text/html');
+    expect(summaryLink(span, page)).toBeNull();
+  });
+
+  it('on the real menu page: the summary link, so the adapter navigates instead of clicking', () => {
+    const d = new DOMParser().parseFromString(REAL_MENU, 'text/html');
+    const c = pnbAdapter.classify({ url: HOME_URL, title: '', doc: d });
+    expect(c.view).toBe('home');
+    expect(pnbAdapter.next({ kind: 'balance', account: { id: 'a', kind: 'savings', last4: '1234', hasFds: false } }, { url: HOME_URL, title: '', doc: d }, c)).toEqual({
+      type: 'navigate',
+      url: PNB_SUMMARY_LINK,
+      label: 'Account Summary',
+    });
   });
 });
