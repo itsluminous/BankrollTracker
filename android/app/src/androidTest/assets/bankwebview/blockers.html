@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Test Bank - Blockers</title>
+<style>
+body{font-family:sans-serif;margin:0;background:#f5f6fa;color:#1a237e}
+header{background:#1a237e;color:#fff;padding:14px 16px;font-weight:bold}
+main{padding:16px}
+input{width:100%;box-sizing:border-box;padding:10px;font-size:16px;border:2px solid #1a237e}
+button{margin-top:10px;width:100%;padding:10px;font-size:16px;background:#1a237e;color:#fff;border:0}
+.gone{display:none}
+.prompt{position:fixed;left:10px;right:10px;top:60px;background:#fff;border:3px solid #b71c1c;padding:16px;color:#b71c1c}
+.note{font-size:12px;color:#555;margin-top:10px}
+.cf::after{content:"";display:table;clear:both}
+.cf-space::after{content:" ";display:table;clear:both}
+.pseudo-prompt{position:relative;height:0}
+.pseudo-prompt::before{content:"Please reset your password";position:fixed;left:10px;top:200px;color:#b71c1c}
+</style></head>
+<body>
+<header>TEST BANK blockers (local page, not a real bank)</header>
+<main>
+<label for="uid">User ID</label><input id="uid" name="uid" autocomplete="off">
+<!-- As on PNB's real User ID page: Continue is enabled only when a key is released in the field. -->
+<button id="continue" type="button" disabled>Continue</button>
+<button id="show-reset" type="button">Show the reset prompt</button>
+<button id="go" type="button">Go</button>
+<p class="note">Served from the test APK at appassets.androidplatform.net.</p>
+</main>
+
+<!-- Present but not rendered: must NOT stop an action. -->
+<div id="empty-wrapper" aria-modal="true"><div hidden>Another Login Detected</div><div hidden>Close the other session</div></div>
+<div id="class-hidden" role="dialog" class="gone">Please reset your password</div>
+<div id="vis-hidden" role="dialog" style="visibility:hidden">Please reset your password</div>
+<div class="multi gone">first copy, hidden</div>
+<div id="big-template" class="gone"></div>
+<div id="clearfix" aria-modal="true" class="cf"></div>
+<div id="clearfix-space" aria-modal="true" class="cf-space"></div>
+
+<!-- Rendered, even if the matched element itself has no box: MUST stop an action. -->
+<div id="zero-wrapper" aria-modal="true" style="height:0;overflow:visible"><div class="prompt">Please reset your password</div></div>
+<div id="contents-wrapper" style="display:contents"><div class="prompt">Please reset your password</div></div>
+<div id="transparent" class="prompt" style="opacity:0">Please reset your password</div>
+<div id="scaled" class="prompt" style="transform:scale(0)">Please reset your password</div>
+<div class="multi prompt">second copy, showing</div>
+<div id="vis-hidden-parent" style="visibility:hidden"><div class="prompt" style="visibility:visible">Please reset your password</div></div>
+<div id="text-zero" style="height:0;overflow:visible;margin-top:30px;color:#b71c1c">Please reset your password</div>
+<div id="pseudo" class="pseudo-prompt"></div>
+<div id="reset-modal" role="dialog" aria-modal="true" class="prompt gone">Please reset your password! <button>Reset Password</button></div>
+
+<script>
+document.getElementById('uid').addEventListener('keyup', function (e) {
+  document.getElementById('continue').disabled = this.value === '';
+  // Enter submits, as on PNB's page (it clicks Continue on Enter): the test checks none is sent.
+  if (e.key === 'Enter' || e.keyCode === 13 || e.which === 13) location.href = 'otp.html?enter=1';
+});
+// A large hidden template (more nodes than the native check measures) that must not block.
+var big = document.getElementById('big-template');
+for (var i = 0; i < 6000; i++) big.appendChild(document.createElement('span'));
+document.getElementById('show-reset').addEventListener('click', function () {
+  document.getElementById('reset-modal').classList.remove('gone');
+});
+</script>
+</body></html>

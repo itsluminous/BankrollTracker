@@ -1187,7 +1187,10 @@ export class RefreshEngine {
     } catch (e) {
       if (!(e instanceof PageChangedError)) throw e;
       // The host refused on a page that did not change: a blocker showed. Stop rather than
-      // resolve and offer the secret again and again.
+      // resolve and offer the secret again and again. Presence is enough here, on purpose: the
+      // host already judged on the real layout that a blocker shows (SAME covers the document and
+      // any navigation, so nothing else refuses on an unchanged page), and the markup cannot
+      // overrule it without retrying, and counting a password submit, under a showing prompt.
       const after = await this.read(ctx);
       if (SAME(after.state, now.state) && ctx.adapter.blockers.some((b) => after.page.doc.querySelector(b))) fail('layout_changed');
       return false;

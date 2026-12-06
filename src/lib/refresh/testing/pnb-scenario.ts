@@ -7,17 +7,20 @@ import * as path from 'path';
 import type { FakeClock } from '../clock';
 import type { LoginTarget } from '../types';
 import type { SecretResolver } from '../secrets';
+import { pnbAdapter } from '../adapters/pnb';
 import { FakeHost, fixedSecrets, type Transition } from './fake-host';
 import { fixturePages, loadFixtureSet } from './fixture-harness';
 import { SENTINEL } from './scenario';
 
 export const PNB_FIXTURES = path.join(__dirname, '..', '__fixtures__', 'pnb');
-export const PNB = 'https://ibanking.pnb.bank.in';
+/** The Retail site: the login pages and (as the synthetic pages assume) the logged-in ones. */
+export const PNB = 'https://iretail.pnb.bank.in';
+/** The landing page's site; the engine never starts there. */
+export const PNB_LANDING = 'https://ibanking.pnb.bank.in';
 const AUTH = `${PNB}/corp/AuthenticationController`;
 const APP = `${PNB}/corp/Finacle`;
 
 export const SEL = {
-  retailLink: 'a#retailLogin',
   userId: '[id="AuthenticationFG.USER_PRINCIPAL"]',
   userIdSubmit: '[id="STU_VALIDATE_CREDENTIALS"]',
   password: '[id="AuthenticationFG.ACCESS_CODE"]',
@@ -39,16 +42,19 @@ export interface PnbScenario {
   otp?: boolean;
   /** The informational popup after login. Default true. */
   popup?: boolean;
-  /** How long the new tab sits on about:blank before loading. */
+  /**
+   * Test device for the host's new-tab handling (PNB is not known to do this since the login opens
+   * directly on its Retail site): the User ID page's Continue, with the right User ID, opens the
+   * password page (or `newTabUrl`) in a NEW tab that sits on about:blank for `newTabDelayMs`.
+   */
   newTabDelayMs?: number;
+  newTabUrl?: string;
   /** Where the password page's Log In goes when the credentials and CAPTCHA are right (desktop page names). */
   afterLogin?: 'security-prompt';
   /** The home page shows a dialog that is not the known popup. */
   otherDialog?: boolean;
   /** Which summary page the Account Summary item opens (desktop). */
   summary?: 'summary' | 'summary-no-fds' | 'summary-no-table' | 'summary-dialog';
-  /** Where the landing link's new tab goes (default: the User ID page). */
-  newTabUrl?: string;
   /** Every menu also has a "Change Password" link (as Finacle menus often do). */
   changePasswordLink?: boolean;
   /** The password page's Log In always lands on PNB's "login is locked" page. */
@@ -69,7 +75,6 @@ export function pnbHost(clock: FakeClock, sc: PnbScenario = {}, loginIds: string
   const usePopup = sc.popup ?? true;
 
   const U = {
-    landing: `${PNB}/?fx=${p}-landing`,
     userId: url(AUTH, `${p}-userid`),
     userIdAgain: layout === 'desktop' ? url(AUTH, 'd-userid-again') : url(AUTH, 'm-userid'),
     password: url(AUTH, `${p}-password`),
@@ -93,10 +98,14 @@ export function pnbHost(clock: FakeClock, sc: PnbScenario = {}, loginIds: string
   const clicks: Record<string, Record<string, Transition>> = {};
   const on = (u: string, sel: string, t: Transition) => ((clicks[u] ??= {})[sel] = t);
 
-  // The landing page's link opens the login page in a new tab (8804cd7).
-  on(U.landing, SEL.retailLink, { openWindow: sc.newTabUrl ?? U.userId, delayMs: sc.newTabDelayMs });
+  const newTab = sc.newTabDelayMs !== undefined || sc.newTabUrl !== undefined;
   for (const u of [U.userId, U.userIdAgain]) {
-    on(u, SEL.userIdSubmit, { decide: (f) => ({ goto: f.get(SEL.userId) === SENTINEL.username ? U.password : U.userIdAgain }) });
+    on(u, SEL.userIdSubmit, {
+      decide: (f) => {
+        if (f.get(SEL.userId) !== SENTINEL.username) return { goto: U.userIdAgain };
+        return newTab ? { openWindow: sc.newTabUrl ?? U.password, delayMs: sc.newTabDelayMs } : { goto: U.password };
+      },
+    });
   }
   for (const u of [U.password, U.wrongCaptcha, U.badCredentials]) {
     on(u, SEL.loginSubmit, {
@@ -131,8 +140,8 @@ export function pnbHost(clock: FakeClock, sc: PnbScenario = {}, loginIds: string
   return new FakeHost({
     pages,
     clicks,
-    // loginUrl is the site root; the fixture for it carries a query string.
-    redirects: { [`${PNB}/`]: U.landing },
+    // The engine opens the Retail login page directly; it serves the layout's User ID page.
+    redirects: { [pnbAdapter.loginUrl]: U.userId },
     secrets: sc.secrets ?? fixedSecrets(secrets),
     clock,
   });
@@ -162,8 +171,7 @@ export function pnbPerson(clock: FakeClock, host: FakeHost, o: { typesCredential
   const on = (part: string) => new RegExp(`fx=[dm]-${part}`).test(host.currentUrl);
   const loop = (): void => {
     void clock.sleep(everyMs).then(() => {
-      if (on('landing')) host.userClick(SEL.retailLink);
-      else if (on('password')) {
+      if (on('password')) {
         if (o.typesCredentials) host.userType(SEL.password, SENTINEL.password);
         if (o.typesCredentials || host.hasFilledFields()) {
           host.userType(SEL.captcha, SENTINEL.captcha);

@@ -240,8 +240,7 @@ describe('refresh credentials from the vault (production deps)', () => {
         // The person types the credentials and the CAPTCHA and taps, as in user_types.
         const on = (part: string) => new RegExp(`fx=[dm]-${part}`).test(h.currentUrl);
         const loop = () => void r.clock.sleep(2000).then(() => {
-          if (on('landing')) h.userClick(PNB_SEL.retailLink);
-          else if (on('userid')) {
+          if (on('userid')) {
             h.userType(PNB_SEL.userId, SENTINEL.username);
             h.userClick(PNB_SEL.userIdSubmit);
           } else if (on('password')) {

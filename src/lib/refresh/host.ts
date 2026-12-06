@@ -6,8 +6,11 @@ import type { SecretRef } from './secrets';
  * open): the host must refuse (throw PageChangedError, without typing,
  * clicking or navigating) unless the focused window still shows this
  * document from this origin, no navigation started since the snapshot, and
- * no blocker selector matches (an in-page security prompt that appeared
- * after the snapshot). The check must be atomic with the action, inside the
+ * no blocker selector matches an element that is rendered (an in-page
+ * security prompt that appeared after the snapshot). Rendered means the
+ * element or something inside it has a visible, non-zero box on the real
+ * layout; a match that is hidden or has no box (an empty wrapper a page keeps
+ * in its markup) does not refuse, and any doubt refuses. The check must be atomic with the action, inside the
  * host, and for a fill it must come after the SecretRef is resolved, right
  * before typing, so a redirect at any point before the keystrokes cannot
  * receive a credential. Fill and click must also refuse a target that is not
@@ -18,7 +21,7 @@ export interface ActGuard {
   loadId: string;
   /** A navigation started since the snapshot (the user pressed Enter) also refuses the action. */
   navSeq: number;
-  /** Selectors of the bank's security prompt: if any matches at the moment of acting, refuse. */
+  /** Selectors of the bank's security prompt: if any matches a rendered element at the moment of acting, refuse. */
   blockers: readonly string[];
 }
 

@@ -120,7 +120,8 @@ export interface BankAdapter {
   loginAttemptLimit?: number;
   /**
    * Selectors that match the bank's security prompt. Sent with every action so
-   * the host refuses to act if the prompt appeared after the engine's read.
+   * the host refuses to act if the prompt appeared after the engine's read and
+   * is rendered (a match the page keeps hidden or without a box does not count).
    */
   blockers: readonly string[];
 

@@ -11,21 +11,21 @@
     },
     {
       "file": "desktop/login-userid.html",
-      "url": "https://ibanking.pnb.bank.in/corp/AuthenticationController?fx=d-userid",
+      "url": "https://iretail.pnb.bank.in/corp/AuthenticationController?fx=d-userid",
       "view": "login",
       "layout": "desktop",
       "title": "Login"
     },
     {
       "file": "desktop/login-password.html",
-      "url": "https://ibanking.pnb.bank.in/corp/AuthenticationController?fx=d-password",
+      "url": "https://iretail.pnb.bank.in/corp/AuthenticationController?fx=d-password",
       "view": "login",
       "layout": "desktop",
       "title": "Login"
     },
     {
       "file": "desktop/login-wrong-captcha.html",
-      "url": "https://ibanking.pnb.bank.in/corp/AuthenticationController?fx=d-password-captcha",
+      "url": "https://iretail.pnb.bank.in/corp/AuthenticationController?fx=d-password-captcha",
       "view": "login",
       "layout": "desktop",
       "title": "Login",
@@ -33,35 +33,35 @@
     },
     {
       "file": "desktop/otp.html",
-      "url": "https://ibanking.pnb.bank.in/corp/AuthenticationController?fx=d-otp",
+      "url": "https://iretail.pnb.bank.in/corp/AuthenticationController?fx=d-otp",
       "view": "otp",
       "layout": "desktop",
       "title": "One Time Password"
     },
     {
       "file": "desktop/home-popup.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=d-home-popup",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=d-home-popup",
       "view": "home",
       "layout": "desktop",
       "title": "Home"
     },
     {
       "file": "desktop/home.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=d-home",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=d-home",
       "view": "home",
       "layout": "desktop",
       "title": "Home"
     },
     {
       "file": "desktop/home-menu.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=d-home-menu",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=d-home-menu",
       "view": "home",
       "layout": "desktop",
       "title": "Home"
     },
     {
       "file": "desktop/summary.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=d-summary",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=d-summary",
       "view": "accounts",
       "layout": "desktop",
       "title": "Account Summary",
@@ -85,28 +85,28 @@
     },
     {
       "file": "desktop/fd-1.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=d-fd-1",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=d-fd-1",
       "view": "fd_detail",
       "layout": "desktop",
       "title": "Term Deposit Details"
     },
     {
       "file": "desktop/fd-3.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=d-fd-3",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=d-fd-3",
       "view": "fd_detail",
       "layout": "desktop",
       "title": "Term Deposit Details"
     },
     {
       "file": "desktop/security-prompt.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=d-security",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=d-security",
       "view": "security_prompt",
       "layout": "desktop",
       "title": "Security"
     },
     {
       "file": "desktop/unknown.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=d-unknown",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=d-unknown",
       "view": "unknown",
       "layout": "desktop",
       "title": "Unavailable"
@@ -120,21 +120,21 @@
     },
     {
       "file": "mobile/login-userid.html",
-      "url": "https://ibanking.pnb.bank.in/corp/AuthenticationController?fx=m-userid",
+      "url": "https://iretail.pnb.bank.in/corp/AuthenticationController?fx=m-userid",
       "view": "login",
       "layout": "mobile",
       "title": "Login"
     },
     {
       "file": "mobile/login-password.html",
-      "url": "https://ibanking.pnb.bank.in/corp/AuthenticationController?fx=m-password",
+      "url": "https://iretail.pnb.bank.in/corp/AuthenticationController?fx=m-password",
       "view": "login",
       "layout": "mobile",
       "title": "Login"
     },
     {
       "file": "mobile/login-wrong-captcha.html",
-      "url": "https://ibanking.pnb.bank.in/corp/AuthenticationController?fx=m-password-captcha",
+      "url": "https://iretail.pnb.bank.in/corp/AuthenticationController?fx=m-password-captcha",
       "view": "login",
       "layout": "mobile",
       "title": "Login",
@@ -142,35 +142,35 @@
     },
     {
       "file": "mobile/otp.html",
-      "url": "https://ibanking.pnb.bank.in/corp/AuthenticationController?fx=m-otp",
+      "url": "https://iretail.pnb.bank.in/corp/AuthenticationController?fx=m-otp",
       "view": "otp",
       "layout": "mobile",
       "title": "One Time Password"
     },
     {
       "file": "mobile/home-popup.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=m-home-popup",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=m-home-popup",
       "view": "home",
       "layout": "mobile",
       "title": "Home"
     },
     {
       "file": "mobile/home.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=m-home",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=m-home",
       "view": "home",
       "layout": "mobile",
       "title": "Home"
     },
     {
       "file": "mobile/home-menu.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=m-home-menu",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=m-home-menu",
       "view": "home",
       "layout": "mobile",
       "title": "Home"
     },
     {
       "file": "mobile/summary.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=m-summary",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=m-summary",
       "view": "accounts",
       "layout": "mobile",
       "title": "Account Summary",
@@ -189,42 +189,42 @@
     },
     {
       "file": "mobile/fd-2.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=m-fd-2",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=m-fd-2",
       "view": "fd_detail",
       "layout": "mobile",
       "title": "Term Deposit Details"
     },
     {
       "file": "mobile/fd-3.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=m-fd-3",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=m-fd-3",
       "view": "fd_detail",
       "layout": "mobile",
       "title": "Term Deposit Details"
     },
     {
       "file": "mobile/security-prompt.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=m-security",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=m-security",
       "view": "security_prompt",
       "layout": "mobile",
       "title": "Security"
     },
     {
       "file": "mobile/unknown.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=m-unknown",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=m-unknown",
       "view": "unknown",
       "layout": "mobile",
       "title": "Unavailable"
     },
     {
       "file": "desktop/login-userid-again.html",
-      "url": "https://ibanking.pnb.bank.in/corp/AuthenticationController?fx=d-userid-again",
+      "url": "https://iretail.pnb.bank.in/corp/AuthenticationController?fx=d-userid-again",
       "view": "login",
       "layout": "desktop",
       "title": "Login"
     },
     {
       "file": "desktop/login-bad-credentials.html",
-      "url": "https://ibanking.pnb.bank.in/corp/AuthenticationController?fx=d-password-bad",
+      "url": "https://iretail.pnb.bank.in/corp/AuthenticationController?fx=d-password-bad",
       "view": "login",
       "layout": "desktop",
       "title": "Login",
@@ -232,7 +232,7 @@
     },
     {
       "file": "desktop/login-locked.html",
-      "url": "https://ibanking.pnb.bank.in/corp/AuthenticationController?fx=d-locked",
+      "url": "https://iretail.pnb.bank.in/corp/AuthenticationController?fx=d-locked",
       "view": "login",
       "layout": "desktop",
       "title": "Login",
@@ -240,7 +240,7 @@
     },
     {
       "file": "desktop/otp-wrong.html",
-      "url": "https://ibanking.pnb.bank.in/corp/AuthenticationController?fx=d-otp-wrong",
+      "url": "https://iretail.pnb.bank.in/corp/AuthenticationController?fx=d-otp-wrong",
       "view": "otp",
       "layout": "desktop",
       "title": "One Time Password",
@@ -248,7 +248,7 @@
     },
     {
       "file": "desktop/otp-resent.html",
-      "url": "https://ibanking.pnb.bank.in/corp/AuthenticationController?fx=d-otp-resent",
+      "url": "https://iretail.pnb.bank.in/corp/AuthenticationController?fx=d-otp-resent",
       "view": "otp",
       "layout": "desktop",
       "title": "One Time Password",
@@ -256,14 +256,14 @@
     },
     {
       "file": "desktop/home-other-dialog.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=d-home-dialog",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=d-home-dialog",
       "view": "home",
       "layout": "desktop",
       "title": "Home"
     },
     {
       "file": "desktop/summary-no-fds.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=d-summary-nofd",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=d-summary-nofd",
       "view": "accounts",
       "layout": "desktop",
       "title": "Account Summary",
@@ -282,21 +282,21 @@
     },
     {
       "file": "desktop/summary-no-table.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=d-summary-notable",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=d-summary-notable",
       "view": "unknown",
       "layout": "desktop",
       "title": "Account Summary"
     },
     {
       "file": "desktop/fd-no-maturity.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=d-fd-nomat",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=d-fd-nomat",
       "view": "fd_detail",
       "layout": "desktop",
       "title": "Term Deposit Details"
     },
     {
       "file": "mobile/login-bad-credentials.html",
-      "url": "https://ibanking.pnb.bank.in/corp/AuthenticationController?fx=m-password-bad",
+      "url": "https://iretail.pnb.bank.in/corp/AuthenticationController?fx=m-password-bad",
       "view": "login",
       "layout": "mobile",
       "title": "Login",
@@ -304,7 +304,7 @@
     },
     {
       "file": "mobile/login-locked.html",
-      "url": "https://ibanking.pnb.bank.in/corp/AuthenticationController?fx=m-locked",
+      "url": "https://iretail.pnb.bank.in/corp/AuthenticationController?fx=m-locked",
       "view": "login",
       "layout": "mobile",
       "title": "Login",
@@ -312,7 +312,7 @@
     },
     {
       "file": "mobile/otp-wrong.html",
-      "url": "https://ibanking.pnb.bank.in/corp/AuthenticationController?fx=m-otp-wrong",
+      "url": "https://iretail.pnb.bank.in/corp/AuthenticationController?fx=m-otp-wrong",
       "view": "otp",
       "layout": "mobile",
       "title": "One Time Password",
@@ -320,14 +320,14 @@
     },
     {
       "file": "mobile/home-other-dialog.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=m-home-dialog",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=m-home-dialog",
       "view": "home",
       "layout": "mobile",
       "title": "Home"
     },
     {
       "file": "desktop/login-password-or-captcha.html",
-      "url": "https://ibanking.pnb.bank.in/corp/AuthenticationController?fx=d-password-either",
+      "url": "https://iretail.pnb.bank.in/corp/AuthenticationController?fx=d-password-either",
       "view": "login",
       "layout": "desktop",
       "title": "Login",
@@ -335,14 +335,14 @@
     },
     {
       "file": "desktop/home-password-expiry.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=d-home-expiry",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=d-home-expiry",
       "view": "home",
       "layout": "desktop",
       "title": "Home"
     },
     {
       "file": "desktop/summary-dialog.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=d-summary-dialog",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=d-summary-dialog",
       "view": "accounts",
       "layout": "desktop",
       "title": "Account Summary",
@@ -366,7 +366,7 @@
     },
     {
       "file": "desktop/summary-split.html",
-      "url": "https://ibanking.pnb.bank.in/corp/Finacle?fx=d-summary-split",
+      "url": "https://iretail.pnb.bank.in/corp/Finacle?fx=d-summary-split",
       "view": "accounts",
       "layout": "desktop",
       "title": "Account Summary",

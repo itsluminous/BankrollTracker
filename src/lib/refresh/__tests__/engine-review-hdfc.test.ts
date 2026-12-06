@@ -101,7 +101,8 @@ describe('review round 2: engine', () => {
     r.host.onSnapshot = (snap) => {
       if (!shown && snap.url === `${STUB}/login`) {
         shown = true;
-        r.host.pageOverlay('<div class="blocker"></div>');
+        // A blocker with content: the host counts a blocker only while it is rendered.
+        r.host.pageOverlay('<div class="blocker">Session alert</div>');
       }
     };
     const summary = await r.run();

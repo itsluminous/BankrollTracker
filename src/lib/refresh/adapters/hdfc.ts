@@ -44,7 +44,7 @@
  */
 import type { Action, BankAdapter, CaptchaForm, CodeForm, Goal, LoginForm, ParsedPage, Stage, UrlState } from '../adapter';
 import type { WaitCondition } from '../host';
-import { isActionable } from '../dom';
+import { isActionable, isHiddenShell } from '../dom';
 import type { AccountKind, AccountRead, AccountTarget, Classification, FdRead, Layout, PageNotice, View } from '../types';
 
 const ORIGIN = 'https://now.hdfc.bank.in';
@@ -54,7 +54,7 @@ const SEL = {
   // Login page. The accessible names are from HDFC.py; carrying them as aria-label is a guess.
   username: 'input[aria-label="Enter Customer ID/User ID"]',
   password: 'input[aria-label="Enter Password"]',
-  loginButton: 'button#kc-login', // guess (HDFC.py: the button named "Login"); the engine clicks it in auto only
+  loginButton: 'input#kc-login', // real page (an input type=submit, value Login); the engine clicks it in auto only
   error: '[data-role="error"], [role="alert"]', // guess
   info: '[data-role="info"], [role="status"]', // guess
   // Sign-in steps the app taps in autofill and auto (names from HDFC.py, attributes guessed).
@@ -107,8 +107,11 @@ const SHOWING_DIALOGS = ['[role="dialog"]:not(dialog)', '[role="alertdialog"]:no
 /** The only dialogs the app ever taps in: Do It Later, Proceed Here, the logout confirmation. */
 const OWN_DIALOG_BUTTONS = [SEL.doItLater, SEL.proceedHere, SEL.logoutConfirm];
 /**
- * Sent with every action; the host refuses to act while one matches, so a prompt that appears
- * between the engine's read and its click stops the click. Besides the update-password form and
+ * Sent with every action; the host refuses to act while one matches an element that is rendered,
+ * so a prompt that appears between the engine's read and its click stops the click. (The sign-in
+ * page always holds an empty div#multi-tab-active-session-alert-modal[aria-modal]: it matches
+ * below but has no visible box, so the host lets the sign-in go on; it blocks once HDFC shows
+ * its "Another Login Detected" content.) Besides the update-password form and
  * a Reset Password control, ANY showing dialog that does not hold one of the app's own dialog
  * buttons blocks: the real reset modal's markup is not known, and every other dialog stops the
  * read anyway. (A dialog that does hold one of those buttons is judged by its text at the read.)
@@ -186,9 +189,9 @@ function layoutOf(doc: Document): Layout {
   return doc.querySelector(MOBILE_MARKER) ? 'mobile' : 'desktop';
 }
 
-/** Visible dialogs, outermost only. */
+/** Visible dialogs, outermost only. A dialog whose whole content its markup hides (HDFC's wrapper) is not one. */
 function visibleDialogs(doc: Document): Element[] {
-  const all = Array.from(doc.querySelectorAll(SEL.dialog)).filter((d) => isActionable(d) && !d.closest('dialog:not([open])'));
+  const all = Array.from(doc.querySelectorAll(SEL.dialog)).filter((d) => isActionable(d) && !isHiddenShell(d) && !d.closest('dialog:not([open])'));
   return all.filter((d) => !all.some((o) => o !== d && o.contains(d)));
 }
 

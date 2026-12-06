@@ -159,6 +159,53 @@ public class BankWebViewCoreTest {
     }
 
     @Test
+    public void blockersCountOnlyWhileRenderedAndErrTowardStopping() {
+        List<String> b = Collections.singletonList("[aria-modal=\"true\"]");
+        for (String s : new String[] {
+            ScriptBuilder.fill("https://bank.example", "1", "#a", "v", b, ORIGINS),
+            ScriptBuilder.click("https://bank.example", "1", "#a", b, ORIGINS),
+            ScriptBuilder.blockers("https://bank.example", "1", b),
+        }) {
+            assertTrue(s.contains(ScriptBuilder.SHOWS));
+            // Every match of every selector is judged, not only the first one.
+            assertTrue(s.contains("var m=document.querySelectorAll(A.b[i]);for(var j=0;j<m.length;j++){if(shows(m[j]))return {e:'PAGE_CHANGED'};}"));
+            assertFalse("presence alone no longer refuses", s.contains("if(document.querySelector(A.b[i]))"));
+        }
+        String shows = ScriptBuilder.SHOWS;
+        // Not rendered: display none on the element or an ancestor, checked before anything else.
+        assertTrue(shows.contains("for(var a=el;a;a=a.parentElement){if(cs(a).display==='none')return false;}"));
+        // Rendered: a box with computed visibility 'visible' (the layout box counts too, so a scale(0)
+        // start does not hide a prompt), CSS content, or a text line box.
+        assertTrue(shows.contains("visibility==='visible'"));
+        assertTrue(shows.contains("(r.width>0&&r.height>0)||(n instanceof HTMLElement&&OW.call(n)>0&&OH.call(n)>0)"));
+        assertTrue(shows.contains("cs(n,'::before').content,cs(n,'::after').content"));
+        // Empty or blank CSS content (a clearfix's "" or " ") is not a prompt.
+        assertTrue(shows.contains("!/^(none|normal|\"\\s*\"|'\\s*')$/.test(pc[p])"));
+        assertTrue(shows.contains("document.createTreeWalker(el,4)"));
+        // Layout is read through the prototypes, never through members a named form control can shadow.
+        assertTrue(shows.contains("var P=Element.prototype,R=P.getClientRects,B=P.getBoundingClientRect"));
+        assertFalse(shows.contains("n.getClientRects()"));
+        // Opacity is never a reason to let an action through; any error, or a huge subtree, stops it.
+        assertFalse(shows.contains("opacity"));
+        assertTrue(shows.endsWith("return false;}catch(x){return true;}}"));
+        assertTrue(shows.contains("if(d.length>" + ScriptBuilder.MAX_BLOCKER_NODES + ")return true;"));
+        assertTrue("the display check comes before the size cap",
+            shows.indexOf("display==='none'") < shows.indexOf("d.length>" + ScriptBuilder.MAX_BLOCKER_NODES));
+    }
+
+    @Test
+    public void fillReleasesAKeyButSendsNoEnter() {
+        String fill = ScriptBuilder.fill("https://bank.example", "1", "#a", "v", Collections.<String>emptyList(), ORIGINS);
+        int input = fill.indexOf("new Event('input'");
+        int keyup = fill.indexOf("new KeyboardEvent('keyup',{bubbles:true})");
+        assertTrue(input > 0 && keyup > input);
+        for (String banned : new String[] {"Enter", "keyCode", "keydown", "keypress", "'key'", "key:"}) {
+            assertFalse(banned, fill.contains(banned));
+        }
+        assertFalse(ScriptBuilder.click("https://bank.example", "1", "#a", Collections.<String>emptyList(), ORIGINS).contains("KeyboardEvent"));
+    }
+
+    @Test
     public void snapshotStripsScriptsAndSensitiveValues() {
         String s = ScriptBuilder.snapshot("https://bank.example");
         assertTrue(s.contains("querySelectorAll('script')"));

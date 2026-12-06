@@ -95,15 +95,29 @@ describe('PNB parsing', () => {
 describe('PNB urlState (native URL only, used before login)', () => {
   it('tells the pages before and after login apart, and knows no other site', () => {
     expect(pnbAdapter.urlState('https://ibanking.pnb.bank.in/')).toBe('pre_login');
-    expect(pnbAdapter.urlState('https://ibanking.pnb.bank.in/corp/AuthenticationController?x=1')).toBe('pre_login');
-    expect(pnbAdapter.urlState('https://ibanking.pnb.bank.in/corp/Finacle?x=1')).toBe('post_login');
-    expect(pnbAdapter.urlState('https://ibanking.pnb.bank.in/other')).toBe('unknown');
+    expect(pnbAdapter.urlState(pnbAdapter.loginUrl)).toBe('pre_login');
+    for (const o of ['https://iretail.pnb.bank.in', 'https://ibanking.pnb.bank.in']) {
+      expect(pnbAdapter.urlState(`${o}/corp/AuthenticationController?x=1`)).toBe('pre_login');
+      expect(pnbAdapter.urlState(`${o}/corp/Finacle?x=1`)).toBe('post_login');
+      expect(pnbAdapter.urlState(`${o}/other`)).toBe('unknown');
+    }
     expect(pnbAdapter.urlState('https://evil.example/corp/Finacle')).toBe('unknown');
+    // Exact origins only: look-alike hosts, other ports, http and user info are not PNB.
+    for (const u of [
+      'https://iretail.pnb.bank.in.evil.example/corp/Finacle',
+      'https://x.iretail.pnb.bank.in/corp/Finacle',
+      'https://iretail.pnb.bank.in:8443/corp/Finacle',
+      'http://iretail.pnb.bank.in/corp/Finacle',
+      'https://icorporate.pnb.bank.in/corp/Finacle',
+    ]) {
+      expect(pnbAdapter.urlState(u)).toBe('unknown');
+    }
     expect(pnbAdapter.urlState('not a url')).toBe('unknown');
   });
 
-  it('allows only the PNB origin', () => {
-    expect(pnbAdapter.origins).toEqual(['https://ibanking.pnb.bank.in']);
+  it('allows only the two PNB origins, and opens the login on the Retail one', () => {
+    expect(pnbAdapter.origins).toEqual(['https://iretail.pnb.bank.in', 'https://ibanking.pnb.bank.in']);
+    expect(new URL(pnbAdapter.loginUrl).origin).toBe('https://iretail.pnb.bank.in');
     expect(pnbAdapter.recoverUrl('desktop')).toBeNull();
     expect(pnbAdapter.recoverUrl('mobile')).toBeNull();
   });
@@ -151,9 +165,9 @@ describe('PNB next', () => {
     return pnbAdapter.next(goal, page, c);
   };
 
-  it('landing page: opens Retail Internet Banking for a login, and means the session is gone otherwise', () => {
-    expect(next('desktop/landing.html', LOGIN)).toEqual({ type: 'click', selector: 'a#retailLogin', label: 'Retail Internet Banking' });
-    expect(next('mobile/landing.html', LOGIN)).toMatchObject({ type: 'click', selector: 'a#retailLogin' });
+  it('landing page: a login never starts there (it opens directly on the Retail site), and mid-read it means the session is gone', () => {
+    expect(next('desktop/landing.html', LOGIN)).toEqual({ type: 'blocked', reason: 'unknown_page' });
+    expect(next('mobile/landing.html', LOGIN)).toEqual({ type: 'blocked', reason: 'unknown_page' });
     expect(next('desktop/landing.html', BALANCE)).toEqual({ type: 'needs_user', kind: 'login' });
   });
 
@@ -218,7 +232,6 @@ describe('PNB next', () => {
   it('every action label passes the engine label rule and every selector is one of the adapter\'s fixed selectors', () => {
     const LABEL = /^[A-Za-z0-9 .,'()&/-]{1,40}$/;
     const FIXED = new Set([
-      'a#retailLogin',
       '[id="POPUP_OK"]',
       '[id="Account-Details_Account-Summary"]',
       '[id="Manage_Accounts"] > a',

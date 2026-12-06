@@ -43,8 +43,45 @@ public final class ScriptBuilder {
             + "function formOk(el){var lb=el.closest('label');"
             + "return one(el)&&one(el.closest('button,input'))&&one(lb?lb.control:null);}";
 
+    /**
+     * A blocker (the bank's security prompt) stops the action only while it is RENDERED. Not
+     * rendered: the matched element or an ancestor has computed display none (a closed dialog, a
+     * hidden template), or nothing in it draws. Rendered: the element or an element inside it has
+     * a box with width and height above zero and computed visibility 'visible'; or a text node
+     * inside it has a visible line box (text overflowing a zero-height wrapper); or a box-less
+     * element inside it has ::before/::after content that is not empty or blank (a prompt drawn by
+     * CSS; a clearfix's "" or " " is not). A
+     * wrapper a page keeps in its markup but does not show (an empty or zero-height div whose
+     * content is hidden, as HDFC's sign-in page always has) does not stop every fill and click.
+     * Every match of each selector is checked, not only the first. It errs toward stopping:
+     * opacity and off-screen position are ignored (a prompt that is fading in, or scrolled away,
+     * still stops the action), the layout box also counts so a scale(0) animation start does not
+     * hide a prompt, an element that is not display none but holds more than MAX_BLOCKER_NODES
+     * elements counts as rendered unchecked, and any error counts as rendered. Layout is read through the prototypes,
+     * so a form control named like a method cannot change the answer (it would only throw: stop).
+     */
+    static final int MAX_BLOCKER_NODES = 5000;
+
+    static final String SHOWS =
+        "function shows(el){try{var P=Element.prototype,R=P.getClientRects,B=P.getBoundingClientRect,cs=window.getComputedStyle;"
+            + "for(var a=el;a;a=a.parentElement){if(cs(a).display==='none')return false;}"
+            + "var d=P.querySelectorAll.call(el,'*');if(d.length>" + MAX_BLOCKER_NODES + ")return true;"
+            + "var H=HTMLElement.prototype,OW=Object.getOwnPropertyDescriptor(H,'offsetWidth').get,OH=Object.getOwnPropertyDescriptor(H,'offsetHeight').get;"
+            + "for(var k=-1;k<d.length;k++){var n=k<0?el:d[k];if(!R.call(n).length)continue;var s=cs(n);"
+            + "if(s.visibility==='visible'){var r=B.call(n);"
+            + "if((r.width>0&&r.height>0)||(n instanceof HTMLElement&&OW.call(n)>0&&OH.call(n)>0))return true;}"
+            + "var pc=[cs(n,'::before').content,cs(n,'::after').content];"
+            + "for(var p=0;p<2;p++){if(pc[p]&&!/^(none|normal|\"\\s*\"|'\\s*')$/.test(pc[p]))return true;}}"
+            + "var w=document.createTreeWalker(el,4),t,g=document.createRange();"
+            + "while((t=w.nextNode())){if(!/\\S/.test(t.data))continue;var pe=t.parentElement;"
+            + "if(!pe||cs(pe).visibility!=='visible')continue;g.selectNodeContents(t);var q=g.getClientRects();"
+            + "for(var x=0;x<q.length;x++){if(q[x].width>0&&q[x].height>0)return true;}}"
+            + "return false;}catch(x){return true;}}";
+
     private static final String BLOCKERS =
-        "for(var i=0;i<A.b.length;i++){if(document.querySelector(A.b[i]))return {e:'PAGE_CHANGED'};}";
+        SHOWS
+            + "for(var i=0;i<A.b.length;i++){var m=document.querySelectorAll(A.b[i]);"
+            + "for(var j=0;j<m.length;j++){if(shows(m[j]))return {e:'PAGE_CHANGED'};}}";
 
     private static String wrap(String argsJson, boolean checkDocument, String body) {
         return "(function(A){'use strict';try{"
@@ -78,7 +115,11 @@ public final class ScriptBuilder {
         return wrap(args, false, body);
     }
 
-    /** Sets the value of one text field through the native setter and fires input and change. */
+    /**
+     * Sets the value of one text field through the native setter and fires input, change and a
+     * keyup with no key (pages that enable their submit button on a key release, as PNB's User ID
+     * page does, see it as typed; no Enter or other key is sent, so nothing is submitted).
+     */
     public static String fill(String origin, String docToken, String selector, String value, List<String> blockers,
                               List<String> allowedOrigins) {
         String args = "{\"o\":" + Json.quote(origin) + ",\"d\":" + Json.quote(docToken) + ",\"s\":" + Json.quote(selector)
@@ -94,6 +135,7 @@ public final class ScriptBuilder {
                 + "var set=Object.getOwnPropertyDescriptor(p,'value').set;"
                 + "el.focus();set.call(el,A.v);A.v=null;"
                 + "el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));"
+                + "el.dispatchEvent(new KeyboardEvent('keyup',{bubbles:true}));"
                 + "return {ok:true};";
         return wrap(args, true, body);
     }

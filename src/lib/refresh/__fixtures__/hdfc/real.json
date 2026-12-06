@@ -1,0 +1,10 @@
+{
+  "_real": "REAL public pre-login page of HDFC, saved 2026-12-06 by a load-only probe (no login; nothing typed, clicked or submitted), with scripts, comments, handlers, frame sources, field values and session tokens (state, nonce, code_challenge, session_code, execution, tab_id) removed. Unlike expected.json, which is synthetic, this is what HDFC served for /retail-app/. Pages after the sign-in form have never been seen and are not here.",
+  "pages": [
+    {
+      "file": "real/login.html",
+      "url": "https://now.hdfc.bank.in/auth/realms/retail/protocol/openid-connect/auth?response_type=code&client_id=bb-web-client&redirect_uri=https%3A%2F%2Fnow.hdfc.bank.in%2Fretail-app%2Fselect-context&scope=openid&code_challenge_method=S256",
+      "title": "Sign in to HDFC Net Banking"
+    }
+  ]
+}

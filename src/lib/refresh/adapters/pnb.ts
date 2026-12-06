@@ -3,19 +3,25 @@
  *
  * Everything PNB-specific lives in this file: when PNB changes a page, the
  * fix belongs here and in __fixtures__/pnb. The flow follows
- * automation/recordings/PNB.py:
+ * automation/recordings/PNB.py, except that it starts on the User ID page:
  *
- *   landing page --"Retail Internet Banking" (opens a new tab)--> User ID page
+ *   User ID page (iretail.pnb.bank.in, opened directly)
  *   --> password page with the CAPTCHA in the form --> [OTP page] --> home,
  *   sometimes with an informational "OK" popup --> Manage Accounts menu
  *   --> Account Summary (savings, current and Term Deposit rows)
  *   --> one detail page per Term Deposit for its maturity date --> Back.
  *
- * The selectors come from PNB.py. Everything PNB.py does not show is a guess
- * that the fixtures share (they are SYNTHETIC, not saved PNB pages): the OTP
- * page, the mobile layout, error and info messages, the security prompt, page
- * URLs, the User ID "Continue" button, and the ids marked "guess" below. Each
- * guess is on the live-check list in the task's DECISIONS.md.
+ * The landing page (ibanking.pnb.bank.in) has no login of its own: its
+ * "Retail Internet Banking" link opens the login on iretail.pnb.bank.in, so the
+ * engine opens that login page directly (LOGIN_URL, the link's own address).
+ *
+ * The selectors come from PNB.py. The landing page and the User ID page (its
+ * User ID field and Continue button) were checked against the REAL public
+ * pages in __fixtures__/pnb/real (2026-12-06). Everything else PNB.py does not
+ * show is a guess that the synthetic fixtures share: the password, CAPTCHA and
+ * OTP pages, the mobile layout, error and info messages, the security prompt,
+ * logged-in URLs and the ids marked "guess" below. Each guess is on the
+ * live-check list in the task's DECISIONS.md.
  *
  * Rules kept here, not in the engine:
  * - Only the known informational popup is dismissed (its OK button). Any
@@ -31,22 +37,30 @@
  *   them to the host as arguments, never inside script source.
  */
 import type { Action, BankAdapter, CaptchaForm, CodeForm, FdDetail, FdRow, Goal, LoginForm, ParsedPage, Stage, UrlState } from '../adapter';
-import { isActionable } from '../dom';
+import { isActionable, isHiddenShell } from '../dom';
 import type { AccountKind, AccountRead, Classification, Layout, PageNotice, View } from '../types';
 
-const ORIGIN = 'https://ibanking.pnb.bank.in';
+/** The Retail login and, presumably, the logged-in pages (not seen yet). */
+const RETAIL_ORIGIN = 'https://iretail.pnb.bank.in';
+/** The landing page with the link; kept so a bank redirect back to it is recognized, not refused. */
+const LANDING_ORIGIN = 'https://ibanking.pnb.bank.in';
+const ORIGINS: readonly string[] = [RETAIL_ORIGIN, LANDING_ORIGIN];
+/** Exactly where the landing page's "Retail Internet Banking" link points (real page, 2026-12-06). */
+const LOGIN_URL =
+  `${RETAIL_ORIGIN}/corp/AuthenticationController?FORMSGROUP_ID__=AuthenticationFG&__START_TRAN_FLAG__=Y` +
+  '&__FG_BUTTONS__=LOAD&ACTION.LOAD=Y&AuthenticationFG.LOGIN_FLAG=1&BANK_ID=024';
 
-/** Path parts of the pages before and after login (guess: Finacle-style controllers). */
+/** Path parts of the pages before and after login (the User ID page's path is real; the rest a guess). */
 const PRE_LOGIN_PATHS = [/^\/$/, /^\/corp\/AuthenticationController/i];
 const POST_LOGIN_PATHS = [/^\/corp\/Finacle/i];
 
 /** Selectors. One place to change when PNB changes its markup. */
 const SEL = {
-  // Landing page: the link opens the login page in a new tab (8804cd7).
-  retailLink: 'a#retailLogin', // guess: PNB.py finds it by its text, "Retail Internet Banking"
+  // Landing page: any link to the Retail login (real page: two, one hidden in the phone layout).
+  retailLink: `a[href*="//iretail.pnb.bank.in/corp/AuthenticationController"]`,
   // Login pages (labels "User ID :*" and "Password:*" in PNB.py).
-  userId: '[id="AuthenticationFG.USER_PRINCIPAL"]', // guess
-  userIdSubmit: '[id="STU_VALIDATE_CREDENTIALS"]', // guess: PNB.py presses Enter
+  userId: '[id="AuthenticationFG.USER_PRINCIPAL"]', // real page
+  userIdSubmit: '[id="STU_VALIDATE_CREDENTIALS"]', // real page: an input "Continue", disabled until the page's onkeyup validate() in the User ID field enables it
   password: '[id="AuthenticationFG.ACCESS_CODE"]', // guess
   captchaInput: '[id="AuthenticationFG.ENTERED_CAPTCHA_CODE"]', // from PNB.py
   captchaImage: '[id="IMAGECAPTCHA"]', // guess
@@ -88,12 +102,13 @@ const SEL = {
 } as const;
 
 /**
- * Sent with every action; the host refuses to act while one matches, and it checks presence
- * only. They are a subset of what isSecurityPrompt finds: the password-change form, or the
+ * Sent with every action; the host refuses to act while one matches an element that is rendered
+ * (it or its content has a visible box; see the host contract). They are a subset of what isSecurityPrompt finds: the password-change form, or the
  * reset/change controls inside a dialog that its own markup does not hide (a control in a plain
  * form is left to isSecurityPrompt at the next read). A "Change Password" menu link, a page-wide
  * form around the menu, or a hidden template does not stop every click. A dialog hidden only by
- * an ancestor or by CSS still matches (live-check item).
+ * an ancestor or by CSS still matches the selector, but the phone host does not count it while it
+ * is not rendered.
  */
 const NOT_HIDDEN = [
   ':not([hidden])',
@@ -222,9 +237,9 @@ function isSecurityPrompt(doc: Document): boolean {
   return visibleDialogs(doc).some((d) => SECURITY_TEXT.test(text(d)));
 }
 
-/** Visible dialogs, outermost only (a dialog nested in another is one dialog). */
+/** Visible dialogs, outermost only (a dialog nested in another is one dialog); one whose whole content its markup hides is not one. */
 function visibleDialogs(doc: Document): Element[] {
-  const all = Array.from(doc.querySelectorAll(SEL.dialog)).filter((d) => isActionable(d));
+  const all = Array.from(doc.querySelectorAll(SEL.dialog)).filter((d) => isActionable(d) && !isHiddenShell(d));
   return all.filter((d) => !all.some((o) => o !== d && o.contains(d)));
 }
 
@@ -265,7 +280,7 @@ function noticeOf(doc: Document, view: View): PageNotice | undefined {
  * its own OK button; any other dialog stops the read and nothing on it is clicked.
  */
 function dialogStep(doc: Document): Action | Stage | null {
-  const all = Array.from(doc.querySelectorAll(SEL.dialog)).filter((d) => isActionable(d));
+  const all = Array.from(doc.querySelectorAll(SEL.dialog)).filter((d) => isActionable(d) && !isHiddenShell(d));
   if (all.length === 0) return null;
   const blocked: Stage = { type: 'blocked', reason: 'unknown_page' };
   // The OK button must be the only one on the page (the click goes by id), and every showing
@@ -293,8 +308,8 @@ function towardSummary(doc: Document): Action | Stage {
 export const pnbAdapter: BankAdapter = {
   bank: 'PNB',
   displayName: 'PNB',
-  origins: [ORIGIN],
-  loginUrl: `${ORIGIN}/`,
+  origins: ORIGINS,
+  loginUrl: LOGIN_URL,
   layouts: ['desktop', 'mobile'],
   // No separate CAPTCHA page (it is in the password form); one summary page serves balances and FDs.
   views: ['login', 'otp', 'home', 'accounts', 'fd_detail', 'security_prompt', 'unknown'],
@@ -321,7 +336,7 @@ export const pnbAdapter: BankAdapter = {
     } catch {
       return 'unknown';
     }
-    if (u.origin !== ORIGIN) return 'unknown';
+    if (!ORIGINS.includes(u.origin)) return 'unknown';
     if (POST_LOGIN_PATHS.some((p) => p.test(u.pathname))) return 'post_login';
     if (PRE_LOGIN_PATHS.some((p) => p.test(u.pathname))) return 'pre_login';
     return 'unknown';
@@ -337,12 +352,10 @@ export const pnbAdapter: BankAdapter = {
       case 'otp':
         return { type: 'needs_user', kind: 'otp' };
       case 'login': {
+        // The engine opens LOGIN_URL itself, so the landing page during a login means PNB sent the
+        // page back there: stop rather than guess which of its links (or tabs) to follow.
         const onLanding = !doc.querySelector(SEL.userId) && !doc.querySelector(SEL.password);
-        if (onLanding && goal.kind === 'login') {
-          return shown(doc, SEL.retailLink)
-            ? { type: 'click', selector: SEL.retailLink, label: 'Retail Internet Banking' }
-            : { type: 'blocked', reason: 'unknown_page' };
-        }
+        if (onLanding && goal.kind === 'login') return { type: 'blocked', reason: 'unknown_page' };
         return { type: 'needs_user', kind: 'login' };
       }
     }

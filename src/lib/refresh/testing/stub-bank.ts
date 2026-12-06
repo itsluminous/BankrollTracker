@@ -33,7 +33,7 @@ const PAGES = {
   [`${STUB}/app/home`]: page('<div id="home"><a id="acc">Accounts</a></div><button id="logout">Logout</button>'),
   [`${STUB}/app/accounts`]: page('<div id="accounts"><span id="bal">100.50</span></div><button id="logout">Logout</button>'),
   [`${STUB}/app/confirm`]: page('<div id="home"></div><div role="dialog"><p>Log out?</p><button id="logout-yes">Logout</button></div>'),
-  [`${STUB}/app/confirm-blocked`]: page('<div id="home"></div><div class="blocker"></div><div role="dialog"><button id="logout-yes">Logout</button></div>'),
+  [`${STUB}/app/confirm-blocked`]: page('<div id="home"></div><div class="blocker">Session alert</div><div role="dialog"><button id="logout-yes">Logout</button></div>'),
   [`${STUB}/app/bye`]: page('<p>You have logged out</p>'),
   [`${STUB}/app/reset`]: page('<div role="dialog"><h2>Reset your password</h2><button id="reset">Reset</button></div>'),
   // A radio whose click changes nothing in the serialized page (a live property), then Next.

@@ -17,7 +17,7 @@ export const HDFC = 'https://now.hdfc.bank.in';
 export const SEL = {
   username: 'input[aria-label="Enter Customer ID/User ID"]',
   password: 'input[aria-label="Enter Password"]',
-  login: 'button#kc-login',
+  login: 'input#kc-login',
   proceedHere: 'button[data-role="proceed-here"]',
   sms: 'input[type="radio"][id="otp-sms-1"]',
   getOtp: 'button[data-role="get-otp"]',

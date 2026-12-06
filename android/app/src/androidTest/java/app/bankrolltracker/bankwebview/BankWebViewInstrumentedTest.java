@@ -216,6 +216,51 @@ public class BankWebViewInstrumentedTest {
         assertEquals(Codes.PAGE_CHANGED, call(r -> c.fill("#user", SECRET, g, r)).code);
     }
 
+    /**
+     * A blocker stops an action only while it is rendered (ScriptBuilder.SHOWS): a match the page
+     * keeps without a visible box (HDFC's always-present empty session-alert wrapper) lets the
+     * action through; a prompt that shows, however it is drawn, still stops it.
+     */
+    @Test
+    public void blockersStopActionsOnlyWhileRendered() throws Exception {
+        open("blockers.html");
+        Map<String, Object> snap = waitFor("blockers.html");
+        for (String present : new String[] {"#empty-wrapper", "#class-hidden", "#vis-hidden", "#big-template", "#clearfix", "#clearfix-space", "#nothing-matches"}) {
+            WindowState.Guard g = guardOf(snap, Collections.singletonList(present));
+            assertNull(present + " is not rendered: the click goes through", call(r -> c.click("#go", g, r)).code);
+        }
+        for (String showing : new String[] {"#zero-wrapper", "#contents-wrapper", "#transparent", "#scaled", ".multi", "#vis-hidden-parent", "#text-zero", "#pseudo"}) {
+            WindowState.Guard g = guardOf(snap, Collections.singletonList(showing));
+            assertEquals(showing + " shows: the click is refused", Codes.PAGE_CHANGED, call(r -> c.click("#go", g, r)).code);
+            assertEquals(showing + " shows: nothing is typed", Codes.PAGE_CHANGED, call(r -> c.fill("#uid", SECRET, g, r)).code);
+        }
+        // The wrapper alone, as on HDFC's real sign-in page: typing goes on.
+        WindowState.Guard onlyEmpty = guardOf(snap, Collections.singletonList("#empty-wrapper"));
+        assertNull(call(r -> c.fill("#uid", "demo-user", onlyEmpty, r)).code);
+        // The reset prompt appears after the read: the very next fill and click are refused.
+        WindowState.Guard g = guardOf(snap, Collections.<String>emptyList());
+        assertNull(call(r -> c.click("#show-reset", g, r)).code);
+        WindowState.Guard reset = guardOf(snap, Collections.singletonList("#reset-modal"));
+        assertEquals(Codes.PAGE_CHANGED, call(r -> c.fill("#uid", SECRET, reset, r)).code);
+        assertEquals(Codes.PAGE_CHANGED, call(r -> c.click("#go", reset, r)).code);
+        screenshot("plugin-blockers-reset-shown");
+    }
+
+    /** A fill also releases a key, so a page that enables its button on keyup (PNB's User ID page) sees it typed. */
+    @Test
+    public void fillEnablesAButtonThatWaitsForAKeyRelease() throws Exception {
+        open("blockers.html");
+        Map<String, Object> snap = waitFor("blockers.html");
+        WindowState.Guard g = guardOf(snap, Collections.<String>emptyList());
+        assertEquals(Codes.NOT_ACTIONABLE, call(r -> c.click("#continue", g, r)).code);
+        assertNull(call(r -> c.fill("#uid", "demo-user", g, r)).code);
+        assertNull(call(r -> c.click("#continue", g, r)).code);
+        // The page navigates on an Enter key release; give it time to, then check it did not.
+        SystemClock.sleep(1500);
+        Map<String, Object> after = call(r -> c.snapshot(r)).data;
+        assertTrue("no Enter was sent: still the same page", String.valueOf(after.get("url")).endsWith("blockers.html"));
+    }
+
     @Test
     public void refusesOtherOriginsForLinksPostsAndNavigate() throws Exception {
         assertEquals(Codes.OUT_OF_SCOPE, call(r -> c.navigate("https://example.com/", null, r)).code);

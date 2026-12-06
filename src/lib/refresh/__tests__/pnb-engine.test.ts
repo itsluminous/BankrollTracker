@@ -30,7 +30,7 @@ const actions = (events: RefreshEvent[]) =>
 const ALL_DONE = ['login=done', 'balance:1234=done', 'fds:1234=done', 'balance:5678=done'];
 
 describe('PNB end to end: full refresh', () => {
-  it('desktop: new tab, User ID, password and CAPTCHA, OTP, popup, menu, summary and both FD detail pages', async () => {
+  it('desktop: User ID, then (test device) a new tab, password and CAPTCHA, OTP, popup, menu, summary and both FD detail pages', async () => {
     const r = pnbRig({ scenario: { newTabDelayMs: 1500 }, answers: [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }] });
     const summary = await r.run();
     expect(summary.status).toBe('done');
@@ -41,7 +41,6 @@ describe('PNB end to end: full refresh', () => {
     ]);
     expect(fills(r.host)).toEqual([SEL.userId, SEL.password, SEL.captcha, SEL.otp]);
     expect(r.host.clicks()).toEqual([
-      SEL.retailLink,
       SEL.userIdSubmit,
       SEL.loginSubmit,
       SEL.otpSubmit,
@@ -65,7 +64,6 @@ describe('PNB end to end: full refresh', () => {
     expect(r.sink.saves[0]).toMatchObject({ accountId: 'pnb-1-acc-1234', balance: 123456.78, fds: FDS });
     expect(r.sink.saves[1]).toMatchObject({ accountId: 'pnb-1-acc-5678', balance: -2500 });
     expect(r.host.clicks()).toEqual([
-      SEL.retailLink,
       SEL.userIdSubmit,
       SEL.loginSubmit,
       SEL.otpSubmit,
@@ -141,12 +139,12 @@ describe('PNB end to end: login modes', () => {
     const summary = await r.run();
     expect(stepCodes(summary)).toEqual(ALL_DONE);
     expect(fills(r.host)).toEqual([SEL.userId, SEL.password, SEL.otp]);
-    // The app clicks only the landing link during login; the login buttons are the person's.
+    // The app clicks nothing during login; the login buttons are the person's.
     const engineClicks = r.host.clicks();
     expect(engineClicks).not.toContain(SEL.userIdSubmit);
     expect(engineClicks).not.toContain(SEL.loginSubmit);
     expect(engineClicks).not.toContain(SEL.otpSubmit);
-    expect(engineClicks[0]).toBe(SEL.retailLink);
+    expect(engineClicks[0]).toBe(SEL.popupOk);
   });
 
   it('user_types: the person does the whole login on the bank page; the app fills and clicks nothing until logged in', async () => {
@@ -222,7 +220,7 @@ describe('PNB end to end: failures', () => {
   });
 
   it('a tab another site opens is left alone; the bank tab is followed', async () => {
-    const r = pnbRig({ answers: [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }] });
+    const r = pnbRig({ scenario: { newTabDelayMs: 0 }, answers: [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }] });
     void r.clock.sleep(1).then(() => r.host.pageOpensWindow('https://ads.example/offer'));
     const summary = await r.run();
     expect(stepCodes(summary)).toEqual(ALL_DONE);
@@ -239,7 +237,7 @@ describe('PNB end to end: failures', () => {
       'fds:1234=skipped(security_prompt)',
       'balance:5678=skipped(security_prompt)',
     ]);
-    expect(r.host.clicks()).toEqual([SEL.retailLink, SEL.userIdSubmit, SEL.loginSubmit]);
+    expect(r.host.clicks()).toEqual([SEL.userIdSubmit, SEL.loginSubmit]);
     expect(r.store.dump()).not.toMatch(/password|<html|<form/i);
   });
 
@@ -253,7 +251,7 @@ describe('PNB end to end: failures', () => {
       'balance:5678=failed(layout_changed)',
     ]);
     expect(r.host.clicks().some((s) => /UPDATE_/.test(s))).toBe(false);
-    expect(r.host.clicks()).toEqual([SEL.retailLink, SEL.userIdSubmit, SEL.loginSubmit]);
+    expect(r.host.clicks()).toEqual([SEL.userIdSubmit, SEL.loginSubmit]);
   });
 
   it('a summary page without its table is layout_changed, without wandering the menu', async () => {
@@ -291,10 +289,12 @@ describe('PNB end to end: review round 1 (code-review.md)', () => {
   it('R7: a login tab that opens on another site leaves PNB clicked once, then stops', async () => {
     const r = pnbRig({ scenario: { newTabUrl: 'https://phish.example/login' } });
     const summary = await r.run();
-    expect(summary.steps[0]).toMatchObject({ status: 'failed', errorCode: 'layout_changed' });
-    expect(r.host.clicks()).toEqual([SEL.retailLink]);
+    // The tab on the other site is never followed, so the User ID page stays and reads as refused.
+    expect(summary.steps[0]).toMatchObject({ status: 'failed', errorCode: 'login_rejected' });
+    expect(r.host.clicks()).toEqual([SEL.userIdSubmit]);
     expect(r.host.log.some((a) => a.op === 'snapshot' && a.url.startsWith('https://phish.example'))).toBe(false);
-    expect(fills(r.host)).toEqual([]);
+    // Only the User ID went in, on PNB's own page; nothing reached the other site.
+    expect(fills(r.host)).toEqual([SEL.userId]);
   });
 
   it('R3: a dialog on the summary page stops the reads; nothing under it or on it is clicked and nothing is saved', async () => {

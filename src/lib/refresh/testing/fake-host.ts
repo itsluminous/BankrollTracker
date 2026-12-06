@@ -6,7 +6,7 @@
 import type { Clock } from '../clock';
 import { abortError } from '../clock';
 import { PageChangedError, type ActGuard, type RefreshHost, type WaitCondition } from '../host';
-import { isActionable } from '../dom';
+import { isActionable, isRendered } from '../dom';
 import { isSecretRef, REDACTED, type SecretRef, type SecretResolver } from '../secrets';
 import type { CapturedImage, PageSnapshot, WindowInfo } from '../types';
 
@@ -23,7 +23,7 @@ export type Transition =
   | { openWindow: string; delayMs?: number }
   /** A single-page app changing in place: the window shows `morph`'s page, same URL and loadId. */
   | { morph: string }
-  | { decide: (fields: ReadonlyMap<string, string>) => { goto: string } | { openWindow: string } | { morph: string } | null };
+  | { decide: (fields: ReadonlyMap<string, string>) => { goto: string } | { openWindow: string; delayMs?: number } | { morph: string } | null };
 
 export interface FakeHostConfig {
   /** URL to page. */
@@ -298,7 +298,8 @@ export class FakeHost implements RefreshHost {
       origin = null;
     }
     const doc = new DOMParser().parseFromString(this.htmlOf(w), 'text/html');
-    const blocked = guard.blockers.some((b) => doc.querySelector(b) !== null);
+    // As the phone host does: a blocker counts only while rendered (here judged on markup alone).
+    const blocked = guard.blockers.some((b) => Array.from(doc.querySelectorAll(b)).some(isRendered));
     if (w.loadId !== guard.loadId || w.navSeq !== guard.navSeq || origin !== guard.origin || blocked) {
       this.log.push({ op: 'refused', url: w.url, selector: target });
       throw new PageChangedError();

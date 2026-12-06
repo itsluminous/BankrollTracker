@@ -207,7 +207,7 @@ describe('HDFC next: the login', () => {
 
   it('forms: Customer ID and password only on the login page; the OTP form on the OTP page', () => {
     const l = parsed('desktop/login.html');
-    expect(hdfcAdapter.loginForm(l.page, l.c)).toEqual({ username: 'input[aria-label="Enter Customer ID/User ID"]', password: 'input[aria-label="Enter Password"]', submit: 'button#kc-login' });
+    expect(hdfcAdapter.loginForm(l.page, l.c)).toEqual({ username: 'input[aria-label="Enter Customer ID/User ID"]', password: 'input[aria-label="Enter Password"]', submit: 'input#kc-login' });
     for (const file of ['desktop/proceed-here.html', 'desktop/otp-method.html', 'desktop/select-context.html', 'desktop/otp.html']) {
       const p = parsed(file);
       expect(hdfcAdapter.loginForm(p.page, p.c)).toBeNull();

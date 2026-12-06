@@ -1,0 +1,978 @@
+<!-- REAL public pre-login page, no login. Saved 2026-12-06 by a load-only probe (Android WebView user agent, 334x254 CSS px); nothing typed or submitted. Removed: scripts, comments, on* handlers, frame sources, form-field values and session tokens. -->
+<!DOCTYPE html>
+<html lang="En"><head id="Head1"><meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate"><meta http-equiv="Pragma" content="no-cache"><meta http-equiv="Expires" content="0">
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>
+Punjab National Bank- Internet Banking Login
+</title>
+<meta name="description" content="Login to Punjab National Bank Internet Banking and manage your accounts anytime, anywhere. Access secure online banking for fund transfers, bill payments, deposits, and more with PNB Net Banking.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<link rel="canonical" href="https://ibanking.pnb.bank.in/">
+<link rel="stylesheet" href="web/L001/css/style.css" type="text/css" media="screen">
+<link rel="stylesheet" href="web/L001/css/vertical_menu.css" type="text/css" media="screen">
+<link rel="stylesheet" href="web/L001/css/font-awesome.min.css" type="text/css" media="screen">
+
+
+<link rel="stylesheet" href="web/L001/css/tab-style.css" type="text/css" media="screen">
+
+
+
+
+
+
+<link rel="stylesheet" type="text/css" media="all" href="web/L001/css/webslidemenu.css">
+
+
+
+
+    
+ 
+
+	
+	<style>
+.app-name {
+  font-size: 16px;
+  font-weight: 600;
+  padding-bottom: 0;
+  margin-bottom: 0;
+  line-height: 0.5;
+}
+
+#chat {
+  box-sizing: border-box !important;
+
+  outline: none !important;
+  position: fixed;
+  width: 350px;
+  border-radius: 10px;
+  box-shadow: 0 1px 15px rgba(32, 33, 36, 0.28);
+  bottom: 90px;
+  right: 30px;
+  overflow: hidden;
+  z-index: 9999;
+  animation-name: showchat;
+  animation-duration: 1s;
+  transform: scale(1);
+ 
+}
+
+a.blantershow-chat {
+  padding:0px;
+  background: #fff;
+  color: #404040;
+  position: fixed;
+  display: flex;
+  font-weight: bold;
+  justify-content: space-between;
+  z-index: 9998;
+  bottom: 25px;
+  right: 30px;
+  font-size: 15px;
+  
+  border-radius: 30px;
+  box-shadow: 0 1px 15px rgba(32, 33, 36, 0.28);
+}
+a.blantershow-chat svg {
+  transform: scale(1.2);
+  margin: 0 10px 0 0;
+}
+
+.blantershow-chat img {
+    width: 70px;
+    height: auto;
+    cursor: pointer; 
+    border-bottom-left-radius: 20px;
+    border-top-right-radius: 20px;
+}
+.header-chat {
+   background: #a20a3a;
+  color: #fff;
+  padding: 20px;
+}
+.header-chat h3 {
+  margin: 0 0 10px;
+}
+.header-chat p {
+  font-size: 14px;
+  line-height: 1.7;
+  margin: 0;
+}
+.info-avatar {
+  position: relative;
+}
+.info-avatar img {
+ 
+  width: 210px;
+ 
+  margin: 0 10px 0 0;
+}
+
+
+.info-chat span {
+  display: block;
+}
+
+
+.start-chat .blanter-msg {
+  display: flex;
+}
+
+a.close-chat {
+  position: absolute;
+  top: 5px;
+  right: 15px;
+  color: #fff;
+  font-size: 30px;
+}
+
+.hide {
+  display: none;
+  animation-name: showhide;
+  animation-duration: 0.5s;
+  transform: scale(1);
+  opacity: 1;
+}
+.show {
+  display: block;
+  animation-name: showhide;
+  animation-duration: 0.5s;
+  transform: scale(1);
+  opacity: 1;
+}
+
+
+
+.chat-body {
+ /* padding: 20px 20px 20px 10px;*/
+  background-color: rgb(230, 221, 212);
+  position: relative;
+  &::before {
+    display: block;
+   /* position: absolute;*/
+    content: "";
+    left: 0px;
+    top: 0px;
+    height: 100%;
+    width: 100%;
+    z-index: 0;
+    opacity: 0.08;
+    /*background-image: url("https://beta.pnbindia.in/images/digital-ride-bg.png");*/
+
+  }
+}
+
+
+
+</style>
+<style>
+#footeriphonepihu,
+#footerandroidpihu{
+    z-index: 9999;
+    position: absolute;
+}
+
+ .tlk-chatbot-iframebot {
+ position: fixed;
+ right: 0;
+ bottom: 0;
+ max-width: 28%;
+ min-width: 400px;
+ height: 0;
+ border: none;
+ box-shadow: rgba(99, 99, 99, 0.2) 0px 2px 8px 0px;
+ }
+  .tlk-chatbot-iframebotand {
+ position: fixed;
+ right: 0;
+ bottom: 0;
+ max-width: 100%;
+ min-width: 100%;
+ height: 0;
+ border: none;
+ box-shadow: rgba(99, 99, 99, 0.2) 0px 2px 8px 0px;
+ }
+  .tlk-chatbot-iframebotios {
+ position: fixed;
+ right: 0;
+ bottom: 0;
+ max-width: 100%;
+ min-width: 100%;
+ height: 0;
+ border: none;
+ box-shadow: rgba(99, 99, 99, 0.2) 0px 2px 8px 0px;
+ }
+ .pihu-anime {
+ max-width: 150px;
+ cursor: pointer;
+ position: fixed;
+ bottom: 45px;
+ right: 20px;
+ }
+  .pihuios-anime {
+ max-width: 100px;
+ cursor: pointer;
+ position: fixed;
+ bottom: 15%;
+ right: 3%;
+ }
+  .pihuand-anime {
+ max-width: 100px;
+ cursor: pointer;
+ position: fixed;
+ bottom: 15%;
+ right: 3%;
+ }
+ .open-pnb-iframe-bot .tlk-chatbot-iframebot {
+ height: 50vh;
+ }
+  .open-pnb-iframe-bot .tlk-chatbot-iframebotand {
+ height: 75vh;
+ }
+ .open-pnb-iframe-bot .tlk-chatbot-iframebotios {
+ height: 75vh;
+ }
+ .open-pnb-iframe-bot .pihu-anime {
+ display: none;
+ }
+ .open-pnb-iframe-bot .pihuios-anime {
+ display: none;
+ }
+ .open-pnb-iframe-bot .pihuand-anime {
+ display: none;
+ }
+   @media screen and (max-width: 1023px) {
+ .tlk-chatbot-iframebotios {
+ max-width: 100%;
+ }}
+  @media screen and (max-width: 1023px) {
+ .tlk-chatbot-iframebot {
+ max-width: 100%;
+ }
+ }
+  @media screen and (max-width: 1023px) {
+ .tlk-chatbot-iframebotand {
+ max-width: 100%;
+ }}
+ @media only screen and (max-width: 992px) {
+.tlk-chatbot-iframebot {
+    min-width: 100vw;
+    width: 100vw;
+}
+}
+
+</style>
+
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+
+
+    <link rel="stylesheet" href="web/L001/css/animation.css">
+    
+    
+    
+        
+
+ 
+		
+
+
+
+    
+     
+
+ 
+
+
+
+
+
+    <style>
+#loader {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 1;
+  width: 150px;
+  height: 150px;
+  margin: -75px 0 0 -75px;
+  border: 16px solid #91203e;
+  border-radius: 50%;
+  border-top: 16px solid #f6b801;
+  width: 120px;
+  height: 120px;
+  -webkit-animation: spin 2s linear infinite;
+  animation: spin 2s linear infinite;
+}
+#loader-a{background:rgba(100, 100, 100, 0.9); position:fixed; top:0px; bottom:0px; left:0px; right:0px; z-index:9999;}
+@-webkit-keyframes spin {
+  0% { -webkit-transform: rotate(0deg); }
+  100% { -webkit-transform: rotate(360deg); }
+}
+
+@keyframes spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@media screen and (max-width:720px){
+        .clear marquee{
+                margin-top: 4.5rem;
+        }
+}
+
+.megamenu {
+	width:auto;top:63px;color:#000;z-index:99999;margin:0;text-align:left;padding:14px;font-size:15px;opacity:0;-o-transform-origin:0 0;-ms-transform-origin:0 0;-moz-transform-origin:0 0;-webkit-transform-origin:0 0
+}
+
+.link-columnsss {
+  display: flex;
+  justify-content: space-between;
+ 
+  max-width: 100%;        /* keep inside parent boundary */
+  box-sizing: border-box; /* include padding in width calculation */
+  gap: 20px;              /* spacing between columns */
+}
+
+.link-columnsss .col {
+  flex: 1;                /* each column takes equal width */
+  min-width: 220px;       /* prevents shrinking too much */
+  max-width: 50%;         /* ensures column stays inside */
+  display: flex;
+  flex-direction: column;
+}
+
+</style>
+
+
+</head>
+<body>
+
+
+
+
+
+
+<input type="hidden" name="HdnLangID" id="HdnLangID">
+
+    <div class="clear">
+    </div>
+
+
+    <div class="headercontainer">
+        <div class="midcontainer" style="position: relative;">
+             <div class="logo">
+                <a href="#" title="Punjab National Bank">
+                    <img src="web/L001/images/logo.jpg" alt="Punjab National Bank" longdesc="PNB"></a></div>
+
+            <div class="right-pannl-mob">Login
+                <strong class="fa fa-lock"></strong>
+            </div>
+            <div class="wsmenucontainer clearfix">
+                <div class="overlapblackbg">
+                </div>
+                <div class="wsmobileheader clearfix">
+                    <a id="wsnavtoggle" class="animated-arrow" style="margin-top:-37px"><span></span>
+                        <h5>
+                            Menu</h5>
+                    </a>
+                </div>
+                <div class="wrapper clearfix">
+                </div>
+
+                <nav class="wsmenu clearfix">
+        <ul id="ulmenu" class="mobile-wsmenu-list wsmenu-list">
+                <li><span class="wsmenu-click"><i class="wsmenu-arrow fa fa-angle-down"></i></span><a href="#" title=""><strong class="mob-icon fa fa-spinner"></strong>Payments<strong class="fa fa-angle-down"></strong></a><div class="megamenu clearfix"><div class="dd-inner"><div class="column2 singledropdown"><img src="web/L001/images/etax.png" alt="e-Payments" longdesc="PNB" class="menucolimg">
+                
+                
+             
+                <a href="web/L001/webpages/e-taxes-intermediate.html" title="Click here to view further options" target="_blank">PNB e-tax</a>
+                <a href="web/L001/webpages/e-taxes-vat-intermediate.html" title="Click here for VAT payment" target="_blank">VAT payment</a>
+                <a href="web/L001/webpages/fee-payment-intermediate.html" title="Click here for Fee payment" target="_blank">Fee Payment</a>
+                <a href="web/L001/webpages/other-payment-intermediate.html" title="Click here for other payment" target="_blank">Other payments</a>
+                <a href="https://gateway.pnbibanking.in/duplicatechallan/challans.aspx " title="Click here for eOBC/eUBI Duplicate Cyber Receipt" target="_blank">eOBC/eUBI Duplicate Cyber Receipt</a>
+                <a href="https://pnb.bank.in/Depository-Services.html" title="Click here for Share Trading" target="_blank">Share Trading</a>
+                <a href="web/L001/webpages/donations-intermediate.html" title="Click here for donations" target="_blank">Donations</a>
+                <a href="https://pnb.bank.in/Calculator_.aspx" title="Click here to calculate your EMI" target="_blank">EMI Calculator</a>
+                
+                <a href="web/L001/webpages/PMCares.html" style="white-space: nowrap"><strong class="mob-icon fa fa-spinner"></strong>PM CARES</a>
+                </div></div></div></li>
+
+                
+                <li><span class="wsmenu-click"><i class="wsmenu-arrow fa fa-angle-down"></i></span><a href="#" title=""><strong class="mob-icon fa fa-spinner"></strong>Agriculture Services<strong class="fa fa-angle-down"></strong></a><div class="megamenu clearfix"><div class="dd-inner"><div class="column2 singledropdown"><img src="web/L001/images/Agri_services.jpg" alt="Agriculture Services" longdesc="PNB" class="menucolimg">
+                <a href="https://mausam.imd.gov.in/imd_latest/contents/agromet/advisory/englishstate_current.php" title="Click here for Crop Advisory and Predictive Alerts" target="_blank">Crop Advisory</a>
+                <a href="https://agricoop.nic.in/weather-watch" title="Click here for Crop Weather Advisory" target="_blank">Crop Weather Advisory</a>
+                <a href="https://enam.gov.in/web/weather_forecast" title="Click here for Weather Updates" target="_blank">Weather Updates</a>
+                <a href="https://enam.gov.in/web/dashboard/trade-data" title="Click here for Mandi Prices" target="_blank">Mandi Prices</a>
+                <a href="https://enam.gov.in/web/Enam_ctrl/enam_registration" title="Click here Market Place Integration" target="_blank">Market Place Integration</a>
+                </div></div></div></li>
+                
+                
+                <li><span class="wsmenu-click"><i class="wsmenu-arrow fa fa-angle-down"></i></span><a href="#" title=""><strong class="mob-icon fa fa-spinner"></strong>NPS<strong class="fa fa-angle-down"></strong></a><div class="megamenu clearfix"><div class="dd-inner"><div class="column2 singledropdown"><img src="web/L001/images/etax.png" alt="e-Payments" longdesc="PNB" class="menucolimg">
+                <a href="https://mynps.nsdl.com/myNPS/NationalPensionSystem.html?appType=main&amp;authId=TGZVMUN3b2kyZzVyOXMwU2lFM2N5Zz09" title="Click here for NPS registration" target="_blank">Subscriber Registration </a>
+                <a href="https://mynps.nsdl.com/myNPS/InitialExistingUser.html?appType=main&amp;authId=TGZVMUN3b2kyZzVyOXMwU2lFM2N5Zz09" title="Click here for NPS contribution" target="_blank">Subsequent contribution </a>
+                </div></div></div></li>
+                
+
+                
+                <li class="mobile_insurance_sect"><span class="wsmenu-click"><i class="wsmenu-arrow fa fa-angle-down"></i></span><a href="#" title=""><strong class="mob-icon fa fa-spinner"></strong>Life Insurance<strong class="fa fa-angle-down"></strong></a><div class="megamenu clearfix" style="display: none;"><div class="dd-inner"><div class="column2 singledropdown"> <a href="https://pnb.bank.in/Home.aspx?lead=IBS#PnbClms" title="Buy Insurance" target="_blank">Buy Life Insurance</a><a href="https://www.pnbmetlife.com/wps/portal/metcustomer" title="Servicing Request" target="_blank">Servicing Request</a><a href="https://www.pnbmetlife.com/wps/portal/dm/payonline" title="Renewal Premium Payment" target="_blank">Renewal Premium Payment</a>
+                </div></div></div></li>
+                
+
+                <li><span class="wsmenu-click"><i class="wsmenu-arrow fa fa-angle-down"></i></span><a href="#" title=""><strong class="mob-icon fa fa-spinner"></strong>FAQs<strong class="fa fa-angle-down"></strong></a><div class="megamenu clearfix"><div class="dd-inner"><div class="column2 singledropdown"><img src="web/L001/images/faq.jpg" alt="" longdesc="PNB" class="menucolimg"> <a href="web/L001/webpages/retail-faqs-intermediate.html" title="Corporate Mission" target="_blank">Retail FAQs</a>
+                <a href="web/L001/webpages/corp-faqs-intermediate.html" title="" target="_blank">Corporate FAQS</a>
+                <a href="#">Amalgamation related FAQS</a>
+                </div></div></div></li>
+
+                
+
+				<li><span class="wsmenu-click"><i class="wsmenu-arrow fa fa-angle-down"></i></span>
+  <a href="#" title="">
+    <strong class="mob-icon fa fa-spinner"></strong>Online Services
+    <strong class="fa fa-angle-down"></strong>
+  </a>
+  <div class="megamenu clearfix">
+    <div class="dd-inner">
+      <div class="column22 singledropdown">
+        
+        <img src="web/L001/images/SM572996.jpg" alt="PNB" class="menucolimg"> 
+        
+        
+        <div class="link-columnsss">
+          <div class="col">
+            <a href="https://pnb.bank.in/housing-loan.aspx" title="" target="_blank">Home loan</a>
+<a href="https://digivishwakarma.pnb.bank.in/" title="" target="_blank">PM Vishwakarma</a>
+<a href="https://svanidhi.pnb.bank.in" title="" target="_blank">e PM SVANidhi</a>
+<a href="https://digi2wl.pnb.bank.in/" title="" target="_blank">Digi Saarthi</a>
+<a href="https://dsj.pnb.bank.in/" title="" target="_blank">Digi Shreshtha (Lakhpati Didi)</a>
+<a href="https://tractorexpress.pnb.bank.in/" title="" target="_blank">Tractor Xpress</a>
+<a href="https://digitalbanking.pnb.bank.in/LoanPortalLOS/" title="" target="_blank">Insta Loan MF</a>
+<a href="https://digieclgs.pnb.bank.in/eclgs/" title="" target="_blank">Digi ECLGS</a>
+<a href="https://egstxp.pnb.bank.in/pnb/gstexp/" title="" target="_blank">DIGI MSME PRIME</a>
+<a href="https://digirenewal.pnb.bank.in/" title="" target="_blank">Easy Renewal</a>                
+<a href="https://digihome.pnb.bank.in/pnb/hl/" title="" target="_blank">Digi Housing Loan</a>
+                <a href="https://digidairykcc.pnb.bank.in/" title="" target="_blank">Digi Dairy KCC</a> 
+		<a href="https://digigrihavatika.pnb.bank.in:6443/" title="" target="_blank">PNB GRIHA VATIKA</a>                
+		<a href="https://pnb.bank.in/vehicle.aspx" title="" target="_blank">Car loan</a>
+                <a href="https://consumer.experian.in/ecv-jet/affinityFlowController/affinityFlow?affinityId=369&amp;isDemo=true&amp;isSmartMatch=true" title="" target="_blank">Free Credit Report</a>
+                <a href="https://pnb.bank.in/SMEBanking.html" title="" target="_blank">MSME loan</a>
+				<a href="https://cbxp.pnb.bank.in/SavingsPortal" title="" target="_blank">Online Saving A/C Opening</a>
+				<a href="https://cbxp.pnb.bank.in/" title="" target="_blank">Online PPF A/C Opening</a>
+				<a href="https://weblens.pnb.bank.in/lendperfect/home" title="" target="_blank">SHG Loan Journey</a>
+                <a href="https://creditcard.pnb.bank.in/" title="" target="_blank">Credit Cards</a>
+<a href="https://digihltopup.pnb.bank.in/pnb/" title="" target="_blank">Digi HL Top up</a>
+<a href="https://digihomecrg.pnb.bank.in/pnb/" title="" target="_blank">Digi Home CRG</a>
+                <a href="https://pnb.bank.in/inoperactive-accounts.aspx" title="" target="_blank">Unclaimed Deposit Search </a>
+<a href="https://udgam.rbi.org.in/unclaimed-deposits/#/login" title="" target="_blank">RBI UDGAM </a>
+<a href="https://applications.pnb.bank.in/deafclaim/Login/" title="" target="_blank">DEA Fund Claim Portal</a>
+                <a href="https://www.unclaimedassetsportal.in/public/" title="" target="_blank">Claiming Unclaimed Assets</a>
+          </div>
+          <div class="col">
+                            <a href="https://mypnb.in/ExportCreditFlow" title="" target="_blank">Export Finance</a>
+                <a href="web/L001/webpages/mutual-fund-intermediate.html" title="Click here for Mutual Fund" target="_blank">Online Mutual Fund</a>
+                <a href="web/L001/webpages/digi-locker-intermediate.html" title="Click here for Digital Locker" target="_blank">Digi Locker</a>
+                <a href="https://pnbtfr.pnb.bank.in/omniapp/pages/login/loginapp.app" title="Click here for Trade Finance Portal" target="_blank">Trade Finance Portal</a>
+                <a href="https://instaloans.pnbindia.in/home#" title="InstaLoans" target="_blank">InstaLoans</a>
+                <a href="https://digikccreview.pnb.bank.in/Pages/Login/" title="" target="_blank">KCC DIGITAL RENEWAL/REVIEW &amp; DP ENHANCEMENT</a>
+                <a href="https://digitallending.pnb.bank.in/?KTR2" title="" target="_blank">Krishi Tatkal Rin</a>
+               <a href="https://digimsme.pnb.bank.in/pnb/pablntb/" title="" target="_blank">Digi MSME</a> 
+		<a href="https://onlinesb.pnbindia.in:444/static/pnblc/pwa/main.html#/lifeCertificate/accountDetails" title="" target="_blank">Life Certificate submission</a>
+                <a href="https://www.jansamarth.in/apply/pnb" title="" target="_blank">DIGITAL KCC</a>
+                <a href="https://digitalca.pnbindia.in/static/pnbca/pwa/main.html#/home" title="" target="_blank">Digital Current Account Opening Application with VKYC</a>
+                 <a href="https://pnb.bank.in/Customers-Feedback.aspx?cid=InternetBanking" title="" target="_blank">Submit Feedback</a>
+                <a href="https://weblens.pnb.in/lendperfect/home" title="" target="_blank">Inland LC Request</a>
+                <a href="https://weblens.pnb.in/lendperfect/home" title="" target="_blank">Inland BG Request</a>
+                <a href="https://weblens.pnb.in/lendperfect/home" title="" target="_blank">Solvency Certificate</a>
+                <a href="https://digigoldloan.pnb.bank.in/" title="" target="_blank">Digital Gold Loan</a>
+                <a href="https://digivl.pnb.bank.in/#/vehicle-home" title="" target="_blank">Digital Car Loan</a>
+                <a href="https://digiel.pnb.bank.in/#/education-home" title="" target="_blank">PNB Digital Education Loan - PM Vidyalakshmi</a>
+          	<a href="https://digiagriprimeplus.pnb.bank.in/pnb/gstexpagri/login" title="" target="_blank">Digi Agri Prime Plus</a>
+		<a href="https://cbxp.pnb.bank.in/kcc/" title="" target="_blank">Digi KCC</a>
+		<a href="https://digifarmstay.pnb.bank.in/" title="" target="_blank">Digi Farm Stay plus</a>
+	  	<a href="https://digikisanvaahan.pnb.bank.in/" title="" target="_blank">PNB Digi kisan Vaahan</a>
+		<a href="https://elamf.pnb.bank.in/" title="" target="_blank">e-LAMF</a>
+	</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</li>
+
+                <li><span class="wsmenu-click"><i class="wsmenu-arrow fa fa-angle-down"></i></span><a href="#" title=""><strong class="mob-icon fa fa-spinner"></strong>Downloads<strong class="fa fa-angle-down"></strong></a><div class="megamenu clearfix"><div class="dd-inner"><div class="column2 singledropdown"><img src="web/L001/images/download.jpg" alt="" longdesc="PNB" class="menucolimg">
+                <a href="#">Java Software</a>
+                <a href="#">Salary File Converter</a>
+                
+                <a href="web/L001/webpages/forms.html" title="" target="_blank">Forms</a>
+                
+                
+                                                <a href="https://applications.pnb.bank.in/PensionSahayak/" title="" target="_blank">Pension Sahayak</a>
+</div></div></div></li>
+                
+                <li><a href="web/L001/webpages/userguide.html" title="" target="_blank"><strong class="mob-icon fa fa-spinner"></strong>User Guides</a></li>
+                <li><a href="https://pnb.bank.in/suchna.html" title=""><strong class="mob-icon fa fa-spinner"></strong>Suchna</a> </li>
+                                <li><span class="wsmenu-click"><i class="wsmenu-arrow fa fa-angle-down"></i></span><a href="#" title=""><strong class="mob-icon fa fa-spinner"></strong>Help<strong class="fa fa-angle-down"></strong></a><div class="megamenu clearfix"><div class="dd-inner"><div class="column2 singledropdown"><img src="web/L001/images/help_menu.jpg" alt="Help" longdesc="PNB" class="menucolimg"> <a href="web/L001/webpages/login-tips.html" title="Login Tips" target="_blank">Login Tips</a>
+                <a href="#">RTGS/NEFT holidays</a>
+                <a href="web/L001/webpages/login-nri.html" title="" target="_blank">Internet banking for NRI</a>
+                <a href="https://seal.verisign.com/getseal?host_name=netbanking.netpnb.com&amp;size=S&amp;use_flash=NO&amp;use_transparent=NO&amp;lang=en" title="" target="_blank">SSL Certificates</a>
+                <a href="web/L001/webpages/ibs-shield.html" title="" target="_blank">PNB IBS Shield</a>
+                <a href="#" title="">Handling Inactive Users</a>
+                <a href="#" title="">Exchange houses-PNBSR</a>
+                <a href="#" title="">Digital Certificate Settings</a>
+                <a href="#" title="">PNB GSTIN(State/UT wise)</a>
+              
+                </div></div></div></li>
+                <li style="
+    text-align: left;
+    padding: 12px;
+    background-color: #f5b805;
+    font-weight: bold;
+    font-family: 'open_sansbold';
+    font-size: 0.9rem;
+display:none;
+">To report any cyber crime, please visit National Cyber Crime Reporting Portal <u>https://cybercrime.gov.in</u> or call helpline number 1930.</li>
+</ul>
+
+      </nav>
+
+            </div>
+        </div>
+    </div>
+
+    <div class="clear">
+        </div>
+
+    <div class="main sliderbanner">
+        <div class="banner">
+            <div id="main" role="main">
+                <div class="slider">
+                    <div class="flexslider">
+                       
+                    <div class="flex-viewport" style="overflow: hidden; position: relative;"><ul id="slides" class="slides" style="width: 3000%; transition-duration: 1.6s; transform: translate3d(-668px, 0px, 0px);"><li class="clone" aria-hidden="true" style="width: 334px; margin-right: 0px; float: left; display: block;"><img src="web/L001/images/TRAP_SCAM.jpg" alt="TRAP_SCAM.jpg" longdesc="TRAP_SCAM.jpg" draggable="false"></li>
+                        
+                                
+				
+                                       
+									    <li style="width: 334px; margin-right: 0px; float: left; display: block;" class="" data-thumb-alt=""><img src="web/L001/images/Change_In_Residential_Status.jpeg" alt="Change_In_Residential_Status.jpeg" longdesc="Change_In_Residential_Status.jpeg" draggable="false"></li>
+	                                	<li data-thumb-alt="" class="flex-active-slide" style="width: 334px; margin-right: 0px; float: left; display: block;"><img src="web/L001/images/NationalCyberSecurityAwarenessMonth.jpeg" alt="NationalCyberSecurityAwarenessMonth.jpeg" longdesc="NationalCyberSecurityAwarenessMonth.jpeg" draggable="false"></li>	
+						<li data-thumb-alt="" style="width: 334px; margin-right: 0px; float: left; display: block;"><img src="web/L001/images/vigilant.jpg" alt="vigilant.jpg" longdesc="vigilant.jpg" draggable="false"></li>	
+						<li data-thumb-alt="" style="width: 334px; margin-right: 0px; float: left; display: block;"><img src="web/L001/images/KYC_Fraud.jpg" alt="KYC_Fraud" longdesc="KYC_Fraud" draggable="false"></li>
+						<li data-thumb-alt="" style="width: 334px; margin-right: 0px; float: left; display: block;"><img src="web/L001/images/Mule_Account.jpg" alt="Mule_Account" longdesc="Mule_Account" draggable="false"></li>	
+						<li data-thumb-alt="" style="width: 334px; margin-right: 0px; float: left; display: block;"><img src="web/L001/images/Demat.jpg" alt="Demat" longdesc="Demat" draggable="false"></li>	
+						<li data-thumb-alt="" style="width: 334px; margin-right: 0px; float: left; display: block;"><img src="web/L001/images/Register_your_Complaint_through_IBS_adapt.jpg" alt="Register_your_Complaint_through_IBS_adapt" longdesc="Register_your_Complaint_through_IBS_adapt.jpg" draggable="false"></li>
+                                                <li data-thumb-alt="" style="width: 334px; margin-right: 0px; float: left; display: block;"><img src="web/L001/images/Cyber_Security_2.jpg" alt="Cyber_Security_2" longdesc="Cyber_Security_2" draggable="false"></li>
+                                                <li data-thumb-alt="" style="width: 334px; margin-right: 0px; float: left; display: block;"><img src="web/L001/images/ReKYC.jpg" alt="Digital-Arrest-IBS" longdesc="Digital-Arrest-IBS" draggable="false"></li> 
+                                                
+                                                
+                                
+                        
+                                
+                                
+                                                <li data-thumb-alt="" style="width: 334px; margin-right: 0px; float: left; display: block;"><img src="web/L001/images/PMJBY.jpg" alt="2" longdesc="PMJBY" draggable="false"></li>
+                                
+                                
+                                                <li data-thumb-alt="" style="width: 334px; margin-right: 0px; float: left; display: block;"><img src="web/L001/images/IBS_video_KYC.jpg" alt="2" longdesc="IBS video KYC" draggable="false"></li>
+                                
+                                                
+                                
+                                
+                                               
+                        
+						<li data-thumb-alt="" style="width: 334px; margin-right: 0px; float: left; display: block;"><img src="web/L001/images/STAY_ALERT.jpg" alt="STAY_ALERT.jpg" longdesc="STAY_ALERT.jpg" draggable="false"></li>
+						<li data-thumb-alt="" style="width: 334px; margin-right: 0px; float: left; display: block;"><img src="web/L001/images/TRAP_SCAM.jpg" alt="TRAP_SCAM.jpg" longdesc="TRAP_SCAM.jpg" draggable="false"></li>
+<li style="width: 334px; margin-right: 0px; float: left; display: block;" class="clone" aria-hidden="true"><img src="web/L001/images/Change_In_Residential_Status.jpeg" alt="Change_In_Residential_Status.jpeg" longdesc="Change_In_Residential_Status.jpeg" draggable="false"></li></ul></div><ol class="flex-control-nav flex-control-paging"><li><a href="#" class="">1</a></li><li><a href="#" class="flex-active">2</a></li><li><a href="#">3</a></li><li><a href="#">4</a></li><li><a href="#">5</a></li><li><a href="#">6</a></li><li><a href="#">7</a></li><li><a href="#">8</a></li><li><a href="#">9</a></li><li><a href="#">10</a></li><li><a href="#">11</a></li><li><a href="#">12</a></li><li><a href="#">13</a></li></ol><ul class="flex-direction-nav"><li class="flex-nav-prev"><a class="flex-prev fa fa-angle-left" href="#">Previous</a></li><li class="flex-nav-next"><a class="flex-next fa fa-angle-right" href="#">Next</a></li></ul></div>
+                </div>
+            </div>
+        </div>
+
+ <div class="clear">
+        <div>
+                <div class="ticker_section" style="position: absolute;top:0;background: white;font-weight: bold;padding: 0.1rem 0;word-spacing: 2px;width:100%;">
+                        <div style="width:80%;">
+
+<marquee style="margin-left:15%">"Important Notice about Lumma C2 Malware: Protect your banking details. Do not access internet banking on untrusted browsers. Stay vigilant against malware threats." |"Facility of registration of nominee in accounts is available through Internet Banking, Mobile Banking and Branch. Please register, if not yet registered."
+|"Dear Customer,Punjab National Bank has issued a revised/supplementary locker agreement incorporating the customer's rights. We request you to contact your locker holding branch and execute the revised/supplementary locker agreement." |  <a href="#">“Beware of SOVA Android Trojan- Precautions to be taken”</a> | "In line of RBI Guidelines, wef. 01.05.2025 revised service charges on usage of other Bank ATMs beyond free limit shall be Rs 23 + GST for Financial Transactions and Rs 11 + GST for Non-Financial transactions. " | "NRI customers kindly ensure to update the passport details with your branch to enjoy hassle free services" </marquee>
+
+
+
+
+
+
+                        </div>
+
+                        </div>
+        </div>
+ </div>
+
+
+        <div class="bannerrgtpanel index-inr" id="net-banking">
+
+            <div class="orgbx">
+
+                                <div class="smallBox">
+                <h3 class="net-banking">
+
+                    <a href="
+https://iretail.pnb.bank.in/corp/AuthenticationController?FORMSGROUP_ID__=AuthenticationFG&amp;__START_TRAN_FLAG__=Y&amp;__FG_BUTTONS__=LOAD&amp;ACTION.LOAD=Y&amp;AuthenticationFG.LOGIN_FLAG=1&amp;BANK_ID=024" title="Internet Banking" target="_blank" rel="noopener noreferrer">Retail Internet Banking </a>
+                    <strong class="fa fa-angle-right" aria-hidden="true"></strong>
+                </h3>
+
+                                </div>
+            </div>
+
+                        <div class="orgbx">
+             <div class="smallBox">
+                         <h3 class="net-banking">
+
+                    <a href="https://icorp.pnb.bank.in/corp/AuthenticationController?FORMSGROUP_ID__=AuthenticationFG&amp;__START_TRAN_FLAG__=Y&amp;__FG_BUTTONS__=LOAD&amp;ACTION.LOAD=Y&amp;AuthenticationFG.LOGIN_FLAG=1&amp;BANK_ID=024" title="Internet Banking" target="_blank" rel="noopener noreferrer">Corporate Internet Banking </a>
+                    <strong class="fa fa-angle-right" aria-hidden="true"></strong>
+                </h3> </div>
+            </div>
+
+            <div class="clear height20 mobclearnone height20-mob-res">
+            </div>
+            <div class="greenPin">
+                <a class="greenPinLink" href="
+                https://iretail.pnb.bank.in/corp/AuthenticationController?FORMSGROUP_ID__=AuthenticationFG&amp;__START_TRAN_FLAG__=Y&amp;__FG_BUTTONS__=LOAD&amp;ACTION.LOAD=Y&amp;AuthenticationFG.LOGIN_FLAG=1&amp;BANK_ID=024" title="Internet Banking">Manage Debit Card</a></div>
+<div id="BannerRight" class="new-side-menu"><ul>
+        <ul>
+
+                <li class="side-navigation">
+                        <a class="verticle-menu" href="#" title=""><span class="icon2"></span>Download PNB ONE</a>
+                                <ul class="sub-menu rproductmenu1">
+
+                                                <li class="android-user">
+
+                                                        <a href="https://play.google.com/store/apps/details?id=com.Version1&amp;hl=en_IN" target="_blank"><img src="web/L001/images/Android.jpg" alt="PNB ONE"></a>
+                                                </li>
+                                                <li class="android-user">
+
+                                                        <a href="https://apps.apple.com/in/app/pnb-one/id1434797444" target="_blank"><img src="web/L001/images/ios.png" alt="PNB ONE"></a>
+                                                </li>
+
+                                </ul>
+                </li>
+
+                </ul>
+
+                                        <ul>
+
+                <li class="side-navigation">
+                        <a class="verticle-menu" href="#" title=""><span class="icon2"></span>Download PNB One BIZ</a>
+                                <ul class="sub-menu rproductmenu1">
+
+                                                <li class="android-user">
+
+                                                        <a href="https://play.google.com/store/apps/details?id=com.pnbcorp.fn&amp;hl=en_IN" target="_blank"><img src="web/L001/images/Android.jpg" alt="PNB ONE BIZ"></a>
+                                                </li>
+                                                <li class="android-user">
+
+                                                        <a href="https://apps.apple.com/in/app/pnb-one-biz/id6467549426" target="_blank"><img src="web/L001/images/ios.png" alt="PNB ONE BIZ"></a>
+                                                </li>
+
+                                </ul>
+                </li>
+
+                </ul>
+
+        
+                <ul>
+                <li class="side-navigation">
+                        <a class="verticle-menu" href="https://epayment.pnb.bank.in/Form16" title="Form 16"><span class="icon2"></span>Get Your Form 16A</a>
+
+                </li>
+                </ul>
+                <ul>
+                <li class="side-navigation">
+                        <a class="verticle-menu" href="#" title=""><span class="icon2"></span>Contact Us</a>
+                                <ul class="sub-menu rproductmenu">
+
+                                                <li class="apply-bank-box-call">
+                                                        <a href="web/L001/webpages/customer-help.html" target="_blank" title=""></a>
+                                                </li>
+                                                <li class="apply-bank-box-mail">
+                                                <a href="web/L001/webpages/customer-help.html" title="" target="_blank"></a>
+                                                </li>
+
+                                        </ul>
+                </li>
+                
+                <li class="side-navigation">
+                        <a class="verticle-menu" href="#" title=""><span class="icon2"></span>Life Insurance</a>
+                                <ul class="sub-menu rproductmenu">
+                                        <li class="apply-bank-box-buy-insurance">
+                                                        <a href="https://pnb.bank.in/Home.aspx?lead=IBS#PnbClms" target="_blank" title="Buy Life Insurance">Buy Life Insurance</a>
+                                                </li>
+                                        <li class="apply-bank-box-service-request">
+                                                        <a href="https://www.pnbmetlife.com/wps/portal/metcustomer" target="_blank" title="Servicing Request">Servicing Request</a>
+                                                </li>
+                                        <li class="apply-bank-box-renewal">
+                                                        <a href="https://www.pnbmetlife.com/wps/portal/dm/payonline1" target="_blank" title="Renewal Premium Payment">Renewal Premium Payment</a>
+                                                </li>
+                                </ul>
+                </li>
+                
+
+                
+                <li class="side-navigation">
+                        <a class="verticle-menu" href="#" title=""><span class="icon2"></span>UPI Fraudster Alert</a>
+                                <ul class="sub-menu" style="margin-top: -16rem;height: auto;max-width: 210%;">
+
+                                                <li class="upi_alert">
+                                                        <img class="upi_fraud_img" src="web/L001/images/UPI_Fraud_alert.jpg" alt="UPI Fraud Alert">
+                                                </li>
+                                        </ul>
+                </li>
+
+                <li class="side-navigation ">
+                <a class="verticle-menu" href="#"><span class="icon9"></span>Cyber Security Tips / Alerts</a>
+                <ul class="sub-menu cybertipstext" style="margin-top:102px;">
+                        <span style="font-weight:bold;color:#8c1f3c;">To report any cyber crime, please visit National Cyber Crime Reporting Portal <u>https://cybercrime.gov.in</u> or call helpline number 1930.</span>
+                        <li style="background:none;">
+                                <h4>
+                                        Please be aware of the following</h4>
+                        </li>
+                        <br>
+                        <li>
+                                Phishing is a deception technique where fraudster uses fraudulent emails to capture your personal sensitive information like passwords, CVV, Date of Birth, Debit Card/ Credit Card Number, address, expiry date, PIN etc.
+
+</li>
+
+<li>
+                                Vishing (also known as Voice Phishing) is a deception technique where the fraudster uses a phone call to lure you into giving your personal confidential banking information.
+
+</li>
+<li>
+Smishing is a deception technique where the fraudster uses Short Message Service (SMS) to send false message to lure you to call a phone number or visit a website for giving your personal confidential banking information.</li>
+<li>
+Please don?t give any of your personal confidential credentials like PAN, Date of Birth, Account Number, Debit or Credit Card Number &amp; its Expiry Date, Father/Mother?s Name, User ID, Password, PIN, CVV, OTP etc.upon receiving the Phishing, Vishing or Smishing. Our Bank never asks such information from customers.</li>
+
+                                <br>
+                        <li style="background:none;">
+                                <a class="read-more" href="web/L001/webpages/advisory.html" style="margin-top:0px;" target="_blank">Read More </a></li>
+                </ul>
+        </li>
+
+        <li class="side-navigation">
+                        <a class="verticle-menu" href="#" title=""><span class="icon2"></span>Locate Us</a>
+                                <ul class="sub-menu rproductmenu">
+
+                                                <li class="apply-bank-box-branch">
+                                                        <a href="https://locate.pnb.bank.in/" target="_blank" title=""></a>
+                                                </li>
+                                                <li class="apply-bank-box-atm">
+                                                <a href="https://locate.pnb.bank.in/" title="" target="_blank"></a>
+                                                </li>
+
+                                        </ul>
+                </li>
+
+
+
+                
+
+                <li class="side-navigation">
+                        <a class="verticle-menu" href="#" title=""><span class="icon2"></span>Apply Online</a>
+                                <ul class="sub-menu rproductmenu">
+                                        <li class="apply-bank-box-buy-insurance">
+                                                        <a href="https://weblens.pnb.bank.in/lendperfect/home" target="_blank" title="Apply Online-Loans">Apply Online-Loans</a>
+                                                </li>
+                                        <li class="apply-bank-box-service-request">
+                                                        <a href="https://apply.creditcard.pnb.bank.in/" target="_blank" title="Apply Credit Card - Online">Apply Credit Card - Online</a>
+                                                </li>
+                                        <li class="apply-bank-box-renewal">
+                                                        <a href="https://pnb.bank.in/#PnbClms" target="_blank" title="Apply Other Bank Products">Apply Other Bank Products</a>
+                                                </li>
+                                </ul>
+                </li>
+
+
+                                
+
+
+
+                
+
+
+
+
+         <div class="clear height20 mobclearnone height20-mob-res">
+            </div>
+
+
+</ul>
+
+
+<ul id="ulbannerbottom" class="servicesboxcontainer">
+          <div class="serviceboxcontent boxbg1">
+
+          <div class="custom-container vertical">
+          <h3 style="padding-bottom: 0px !important;">What's New</h3>
+          <div class="clear" style="height:2px;"></div>
+          <div class="news_container" id="whatsnewScroll">
+          <div class="news" style="top:150px;">
+          <div class="whatnewslisting">
+          <ul>
+          <li style="margin-top:150px">
+          </li><li><p style="color:maroon; font-weight: bold"><strong class="fa fa-angle-right"> </strong><a href="https://www.113.vovici.net/se/13B2588B0FB16CB5"> Customer Satisfaction Survey </a> </p></li>
+    
+          <li><p style="color:maroon; font-weight: bold"><strong class="fa fa-angle-right"> </strong>PIHU (PNB?s Instant Help for yoU) - responds to customer queries (FAQs) related to Retail Internet Banking, Mobile Banking and Debit Card.
+          </p></li><li><p style="color:maroon; font-weight: bold"><strong class="fa fa-angle-right"> </strong>Now you may apply for Sovereign Gold Bond through Retail IBS by using the navigation: Other Services-&gt; Sovereign Gold Bond -&gt; Purchase SGB. </p></li>
+          <li><p style="color:maroon; font-weight: bold"><strong class="fa fa-angle-right"> </strong>Now you may link your GSTIN through IBS by using the navigation: Other Services-&gt; Register for Govt. Initiatives-&gt; GSTIN Registration. </p></li>
+          <li><p style="color:maroon; font-weight: bold"><strong class="fa fa-angle-right"> </strong>Get your PAN linked with your account through IBS by using the navigation: Other Services-&gt; Register for Govt. Initiatives-&gt; PAN Registration </p></li>
+          
+          <li><p style="color:maroon; font-weight: bold"><strong class="fa fa-angle-right"> </strong>To Prevent Fraudulent Payment of Cheques in your Accounts, Please Avail PNB Suraksha Scheme  </p></li>
+          
+          <li style="overflow: hidden; float: none; width: 227px; "><p style="color:maroon; font-weight: bold"><strong class="fa fa-angle-right"> </strong>Link Demat Account With Your IBS User ID and Get Details Of Holding in the Demat account in the Statement of Transaction</p></li>
+          <li><p style="color:maroon; font-weight: bold"><strong class="fa fa-angle-right"> </strong>Please Download latest version of PNB UPI from Play Store to Enjoy Enhanced Features. </p></li></ul>
+          </div></div></div></div></div>
+
+        </ul>
+
+</ul></div>
+
+     </div>
+	 
+<div style="position: fixed; bottom:0;right:0; transform:translateX(100px);transform:translateY(-40px)" class="footerpihu; ">
+                                        
+                                        <iframe class="tlk-chatbot-iframebot" id="pnbChatIframe" allow="microphone;cookies *; interest-cohort *;" width="100%" title="talkk
+webchatbot"></iframe>
+<img src="images/pihuAnime.svg" alt="pihu anime" class="pihu-anime">
+
+</div>
+
+
+
+      
+
+        
+
+
+    </div>
+
+
+            <div class="mobile-footer">
+                <ul>
+
+                    <li><a title="Mobile Banking" target="_blank" href="web/L001/webpages/advisory.html"><img src="web/L001/images/sec.jpeg" style="width:30px; height:30px;margin-top:3%"><span>Security Tips</span></a></li>
+                    <li><a title="Downloads" target="_blank" href="https://www.pnbindia.in/LocateUS.aspx?parmtype=ATM"><strong class="fa fa-search">
+                    </strong><span>Locate Us</span></a></li>
+                    <li><a target="_blank" href="web/L001/webpages/customer-help.html">
+                        <strong title="" class="fa fa-phone"></strong><span>Contact Us
+                        </span></a></li>
+
+                </ul>
+
+                                <ul>
+                                        
+        <div class="serviceboxcontent upi_mob_alert">
+                <img class="upi_fraud_img" src="web/L001/images/UPI_Fraud_alert.jpg" alt="UPI Fraud Alert" width="100%">
+          </div>
+          <div class="serviceboxcontent boxbg1" style="margin-top:5%">
+          <div class="custom-container vertical">
+          <h3 style="padding-bottom: 0px !important; color:black">What's New</h3>
+          <div class="clear" style="height:3px;"></div>
+
+          <ul>
+         <br>
+          <p style="color:maroon; font-size:12px"><span><a href="https://www.113.vovici.net/se/13B2588B0FB16CB5"> Customer Satisfaction Survey </a> </span></p> <br>
+          <p style="color:maroon; font-size:12px"><span>Facility to Update E-mail ID has been introduced in Retail Internet Banking as a One Time Option. Please login in Retail IBS to Update E-mail ID.</span></p> <br>
+          <p style="color:maroon; font-size:12px"><span>To Prevent Fraudulent Payment of Cheques in your Accounts, Please Avail PNB Suraksha Scheme</span></p> <br>
+          <p style="color:maroon; font-size:12px"><span>Please login to Retail IBS to Merge Your Internet Banking and Mobile Banking Beneficiaries to Transfer Funds to Common Beneficiaries.</span></p> <br>
+          <p style="color:maroon; font-size:12px"><span>Now you may apply for Sovereign Gold Bond through Retail IBS by using the navigation: Other Services-&gt; Sovereign Gold Bond -&gt; Purchase SGB. </span></p> <br>
+          </ul>
+          </div></div>
+
+        </ul>
+  
+       
+
+            </div>
+			
+			<div id="chat" class="hide">
+				<div class="header-chat">
+					<div class="head-home">
+						<div class="info-avatar"><img src="image/logo_pnb.png"></div>
+					  
+					</div>
+				   
+				</div>
+
+
+
+    
+				<div class="start-chat">
+					<div class="chat-body">
+						<iframe style="border:none; width:100%; height:400px;">
+						</iframe>
+					</div>
+					
+				</div>
+				<a class="close-chat" href="javascript:void">×</a>
+			</div>
+		<a class="blantershow-chat" href="#" title="Chat with Live Agent">
+		   <img src="image/ChatbotAgent.jpeg" alt="Chat with Live Agent3" allow="microphone; camera">
+		</a>
+
+
+    <div class="main-footer-container">
+
+
+            <div class="footertopimg">
+                <div class="midcontainer">
+                    <div class="footertop">
+                        <span>Important Links: </span><a href="web/L001/webpages/tnc.html" target="_blank" title="Play Store">
+                            Terms &amp; Conditions</a> | <a href="web/L001/webpages/hyperlink.html" target="_blank" title="Forms">Hyperlink Policy</a>
+                        | <a href="https://netbanking.pnbibanking.in/bayimgs/pnbibs/helpfile/PNB%20India_Privacy%20Policy_Final.doc" target="_blank" title="PNB India">Privacy Policy</a> | <a href="web/L001/webpages/disclaimer.html" target="_blank" title="Retail">Disclaimer</a> | <a href="web/L001/webpages/advisory.html" target="_blank" title="Corporate IBS">Security Information</a> | <a href="web/L001/webpages/customer-help.html" target="_blank" title="Apple Store">Contact Us</a>
+                    </div>
+                    <div class="footertoprgt">
+                        <a href="#">©Punjab National Bank 2016</a>
+                    </div>
+                </div>
+            </div>
+
+    </div>
+
+
+
+        <a href="#" class="scrollup" style="display: none;" title="Scroll to top">Scroll</a>
+        
+
+
+
+        
+        <div class="clear">
+        </div>
+    
+
+
+
+
+        
+
+
+ <div id="header-custom-element" style="padding: 0; text-align: initial">
+    </div>
+
+    <div id="top-text" style="padding: 0;  text-align: initial">
+    </div>
+
+    
+    
+
+  
+
+
+
+
+
+
+
+
+</body></html>

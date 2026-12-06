@@ -94,7 +94,7 @@ describe('Refresh dialog with the PNB adapter', () => {
 
     // PNB's own flow ran on the fake host: new tab, two-page login, OTP, popup, menu, summary, FD pages.
     const clicks = deps.hosts[0].clicks();
-    expect(clicks.slice(0, 2)).toEqual([SEL.retailLink, SEL.userIdSubmit]);
+    expect(clicks.slice(0, 2)).toEqual([SEL.userIdSubmit, SEL.loginSubmit]);
     expect(clicks.filter((c) => c === SEL.loginSubmit)).toHaveLength(2);
     expect(clicks.slice(-6)).toEqual([SEL.manageAccounts, SEL.summaryItem, SEL.fdLink(1), SEL.back, SEL.fdLink(3), SEL.back]);
   });

@@ -12,7 +12,7 @@ import { MemoryResultSink } from '../../prompter';
 import { MemoryRefreshStore } from '../../storage';
 import { fixedSecrets } from '../../testing/fake-host';
 import { blockNetwork } from '../../testing/network-guard';
-import { PNB, pnbHost, pnbLogin, SEL, type PnbScenario } from '../../testing/pnb-scenario';
+import { PNB, PNB_LANDING, pnbHost, pnbLogin, SEL, type PnbScenario } from '../../testing/pnb-scenario';
 import { stepCodes } from '../../testing/rig';
 import { ScriptedPrompter, SENTINEL, settle, type Answer } from '../../testing/scenario';
 import type { LoginTarget } from '../../types';
@@ -60,14 +60,13 @@ describe('PNB over the Capacitor host', () => {
       ],
       ['pnb-1-acc-5678', -2500, undefined],
     ]);
-    // The native scope is exactly PNB's origin, and the new tab was focused over the bridge.
-    expect(r.plugin.scope).toEqual([PNB]);
+    // The native scope is exactly PNB's two origins, and the new tab was focused over the bridge.
+    expect(r.plugin.scope).toEqual([PNB, PNB_LANDING]);
     expect(r.plugin.calls.filter((c) => c.method === 'focusWindow')).toHaveLength(1);
     // Every click crossed the bridge with a guard; both FD detail pages were opened and left.
     const clicks = r.plugin.calls.filter((c) => c.method === 'click').map((c) => JSON.parse(c.json));
     expect(clicks.every((a) => a?.guard?.origin === PNB)).toBe(true);
     expect(clicks.map((a) => a.selector)).toEqual([
-      SEL.retailLink,
       SEL.userIdSubmit,
       SEL.loginSubmit,
       SEL.otpSubmit,
@@ -134,9 +133,10 @@ describe('PNB new tab that never loads', () => {
     const start = r.clock.now();
     const summary = await r.run();
     expect(stepCodes(summary)[0]).toBe('login=failed(unexpected_origin)');
-    // Default newTabBlankMs is 60 s, the engine's own about:blank tolerance (four settle waits).
-    // After it, later idle waits on that tab return at once instead of each running 15 s again.
-    expect(r.clock.now() - start).toBeLessThanOrEqual(61_000);
+    // The tab opens from Continue, whose 30 s submit-response wait comes first. Then the default
+    // newTabBlankMs, 60 s, the engine's own about:blank tolerance (four settle waits); after it,
+    // later idle waits on that tab return at once instead of each running 15 s again.
+    expect(r.clock.now() - start).toBeLessThanOrEqual(30_000 + 61_000);
   });
 
   it('a slow but legitimate tab (blank for 50 s) still logs in', async () => {
