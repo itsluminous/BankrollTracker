@@ -78,6 +78,8 @@ export interface PnbScenario {
    * phone's late request registration (FakeHostConfig.navigateLatencyMs).
    */
   singleUseLinks?: boolean;
+  /** Opening an FD row lands on PNB's session-expired page. */
+  fdGoes?: 'expired';
   navigateLatencyMs?: number;
   /** Every menu also has a "Change Password" link (as Finacle menus often do). */
   changePasswordLink?: boolean;
@@ -148,7 +150,7 @@ export function pnbHost(clock: FakeClock, sc: PnbScenario = {}, loginIds: string
   on(U.home, layout === 'desktop' ? SEL.manageAccounts : SEL.mobileMenu, { goto: U.homeMenu });
   on(U.homeMenu, SEL.summaryItem, { goto: U.summary });
   for (const i of fdRows) {
-    on(U.summary, SEL.fdLink(i), { goto: url(APP, `${p}-fd-${i}`) });
+    on(U.summary, SEL.fdLink(i), { goto: sc.fdGoes === 'expired' ? PNB_EXPIRED : url(APP, `${p}-fd-${i}`) });
     on(url(APP, `${p}-fd-${i}`), SEL.back, { goto: U.summary });
   }
 

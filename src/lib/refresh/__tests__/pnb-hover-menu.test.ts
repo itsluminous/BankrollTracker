@@ -105,7 +105,7 @@ describe('PNB real menu: the Account Summary panel shows only on :hover', () => 
     expect(JSON.stringify(r.events)).not.toContain('bwayparam');
   });
 
-  it('a bank that answers the link with the same dashboard again: the link is never opened twice in a step', async () => {
+  it('a bank that answers the link with the same dashboard again: the link is never opened twice in the login', async () => {
     const r = rig({ summaryLinkGoes: 'home' });
     const summary = await r.run();
     expect(stepCodes(summary).slice(1)).toEqual([
@@ -113,7 +113,7 @@ describe('PNB real menu: the Account Summary panel shows only on :hover', () => 
       'fds:1234=failed(layout_changed)',
       'balance:5678=failed(layout_changed)',
     ]);
-    expect(navigations(r.host).filter((u) => u === PNB_SUMMARY_LINK)).toHaveLength(3);
+    expect(navigations(r.host).filter((u) => u === PNB_SUMMARY_LINK)).toHaveLength(1);
   });
 });
 
@@ -137,6 +137,12 @@ describe('PNB v0.1.4 phone report: "Your Session has expired" after Open Account
     ]);
     expect(navigations(r.host).filter((u) => u === PNB_SUMMARY_LINK)).toHaveLength(1);
     expect(navigations(r.host)).toHaveLength(2); // the login page, then the one summary link
+  });
+
+  it('the session-expired page after opening an FD row ends the FD step as session_lost', async () => {
+    const r = rig({ fdGoes: 'expired' });
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual(['login=done', 'balance:1234=done', 'fds:1234=failed(session_lost)', 'balance:5678=skipped(login_failed)']);
   });
 
   it('the session-expired page is session_lost only during a read and only without a menu', () => {

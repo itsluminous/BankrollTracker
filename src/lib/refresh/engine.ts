@@ -174,6 +174,8 @@ interface RunState {
   emit: (e: RefreshEvent) => void;
   signal: AbortSignal;
   knownWindows: Set<string>;
+  /** `${bankLoginId} ${url}` of every navigation the engine asked for, so no URL is loaded twice in a login's session. */
+  navigated: Set<string>;
   accounts: Map<string, AccountProgress>;
   /** Set when a bank showed its security prompt: nothing else runs, the page stays as it is. */
   halted: boolean;
@@ -310,6 +312,7 @@ export class RefreshEngine {
       emit,
       signal,
       knownWindows: new Set(),
+      navigated: new Set(),
       accounts: new Map(),
       halted: false,
       history,
@@ -765,7 +768,6 @@ export class RefreshEngine {
     // Navigations the adapter asked for in this search for the goal's page (one per balance step,
     // one per FD row in an FD step); recoverUrl's one is counted apart, by `recovered`.
     let navigates = 0;
-    const navigated = new Set<string>();
     for (let round = 0; round < this.opts.maxRoundsPerStep; round++) {
       // Let a navigation in flight (the user pressed Enter on the page) finish before judging the page.
       await this.settle(ctx);
@@ -811,9 +813,11 @@ export class RefreshEngine {
         case 'navigate':
           // A bank that keeps answering an adapter's navigation with a page that asks for it again
           // is stopped after a few loads, not maxRoundsPerStep rounds. The same URL is never loaded
-          // twice: a bank whose links are single-use (PNB) ends the session on the second request.
-          if (++navigates > MAX_NAVIGATES_PER_STEP || navigated.has(next.url)) fail('layout_changed');
-          navigated.add(next.url);
+          // twice in a login's session: a bank whose links are single-use (PNB) ends the session on
+          // the second request. A navigation the host refused still counts (fails closed: a refusal
+          // after the page script ran cannot prove nothing was requested).
+          if (++navigates > MAX_NAVIGATES_PER_STEP) fail('layout_changed');
+          this.claimUrl(ctx, next.url);
           await this.perform(ctx, next, r.state);
           continue;
         case 'waitFor':
@@ -829,6 +833,8 @@ export class RefreshEngine {
           // An unrecognized page during a read: go back to a known logged-in page once, then retry.
           const back = goal.kind !== 'login' && !recovered ? ctx.adapter.recoverUrl(c.layout) : null;
           if (!back) fail('layout_changed');
+          // recoverUrl is a fixed address the adapter names (a bank home), not a link from a page, so it
+          // is not claimed: each step may recover once.
           recovered = true;
           await this.perform(ctx, { type: 'navigate', url: back as string, label: `${ctx.adapter.displayName} home` }, r.state);
           continue;
@@ -1429,6 +1435,13 @@ export class RefreshEngine {
     }
   }
 
+  /** Records that the engine will load `url` in this login's session; a second time fails the step. */
+  private claimUrl(ctx: StepCtx, url: string): void {
+    const key = `${ctx.login.id} ${url}`;
+    if (ctx.run.navigated.has(key)) fail('layout_changed');
+    ctx.run.navigated.add(key);
+  }
+
   /**
    * Waits, on the host's window state alone (no script), until the focused window has left the
    * document `at` (a new request or a new document). False after submitResponseMs without that.
@@ -1553,12 +1566,13 @@ export class RefreshEngine {
       if (d.c.view === 'security_prompt') fail('security_prompt');
       if (d.c.notice === 'locked') fail('locked');
       if (d.c.view === 'login') fail('session_lost');
-      if (d.c.view !== 'fd_detail') fail('layout_changed');
-      // A dialog or prompt on the detail page stops the read before anything is taken from it.
+      // A dialog or prompt on the detail page stops the read before anything is taken from it; on
+      // any other page only the bank saying the session ended changes the code.
       const verdict = ctx.adapter.next(goal, d.page, d.c);
+      if (d.c.view !== 'fd_detail') fail(verdict.type === 'blocked' && verdict.reason === 'session_lost' ? 'session_lost' : 'layout_changed');
       if (verdict.type === 'blocked') {
         const reasons = { security_prompt: 'security_prompt', locked: 'locked', session_lost: 'session_lost', unknown_page: 'layout_changed' } as const;
-        fail(reasons[verdict.reason] ?? 'layout_changed');
+        fail(reasons[verdict.reason]);
       }
       const detail = reader.read(d.page);
       if (detail.principal !== undefined && !sameAmount(detail.principal, row.principal)) fail('layout_changed');

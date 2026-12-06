@@ -182,10 +182,11 @@ public final class ScriptBuilder {
     /**
      * A guarded navigation started BY THE PAGE, as a person's tap on a link starts it: same origin
      * and document, no blocker showing, then location.assign of the URL (data, never script source).
-     * Unlike WebView.loadUrl, the request then carries the page's Referer and same-origin fetch
-     * metadata, and the browser treats it as the page's own navigation (PNB's server ends the
-     * session for a menu link opened from outside the page). The caller has checked the URL is in
-     * scope; the page re-checks it is on an allowed origin before leaving.
+     * Unlike WebView.loadUrl (no Referer, Sec-Fetch-Site none, as a URL typed in the address bar),
+     * the request then carries the page's Referer and same-origin fetch metadata, as a tap's does:
+     * PNB ended the session when its Account Summary link was loaded with loadUrl (v0.1.4; whether
+     * for the missing Referer or a repeated request is not known, see the engine's single-load
+     * rule). The caller has checked the URL is in scope; the page re-checks it before leaving.
      */
     public static String navigate(String origin, String docToken, String url, List<String> blockers, List<String> allowedOrigins) {
         String args = "{\"o\":" + Json.quote(origin) + ",\"d\":" + Json.quote(docToken) + ",\"u\":" + Json.quote(url)

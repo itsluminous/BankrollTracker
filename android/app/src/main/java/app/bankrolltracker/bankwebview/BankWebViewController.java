@@ -259,7 +259,8 @@ public final class BankWebViewController {
         String token = target.state.docToken(guard.loadId);
         if (token == null) {
             if (guard.blockers.isEmpty()) {
-                // A document the engine never read (user_types) and nothing to look for: no script at all.
+                // A guard built without a read (only native tests do this; the engine always reads
+                // first) and nothing to look for: no script at all.
                 target.view.loadUrl(url);
                 r.ok(null);
                 return;
@@ -269,7 +270,7 @@ public final class BankWebViewController {
             return;
         }
         // On a page the engine read, the page itself starts the navigation (ScriptBuilder.navigate),
-        // as a tap on a link would: a bank may refuse a link loaded from outside its page.
+        // as a tap on a link would, with the page's Referer; PNB refused its link loaded with loadUrl.
         run(target, ScriptBuilder.navigate(guard.origin, token, url, guard.blockers, scope.origins()), new Result() {
             @Override
             public void ok(Map<String, Object> data) {

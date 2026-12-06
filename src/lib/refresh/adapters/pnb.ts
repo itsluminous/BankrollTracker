@@ -32,8 +32,10 @@
  *   item is in the page but never drawn: the host refuses to click it. The
  *   engine follows the item's own link instead, started from the page as a tap
  *   starts it (the host's guarded navigate), and clicks it only when it has no
- *   usable link. PNB's links are single-use: each is opened at most once, and a
- *   "Your Session has expired" page ends the read as session_lost.
+ *   usable link. PNB's links are single-use (a second request of one, or of any
+ *   link of a page already left, ends the session): the engine loads a URL at most
+ *   once per login and never acts again on a page a navigation left, and a "Your
+ *   Session has expired" page ends the read as session_lost.
  * - FD rows name no linked account (fdsUnlinked): the engine gives them to the
  *   one account marked as having FDs and refuses to guess between two.
  * - Amounts keep paise. "Dr." is a negative balance.

@@ -126,7 +126,7 @@ describe('RefreshEngine: full refresh', () => {
     expect(r.host.log.filter((a) => a.op === 'navigate' && a.url.startsWith(`${D}/app/home?n=`))).toHaveLength(9);
   });
 
-  it('never loads the same URL twice in one search (single-use bank links)', async () => {
+  it('never loads the same URL twice in a login (single-use bank links)', async () => {
     const stuck = {
       ...exampleAdapter,
       next: (goal: Parameters<typeof exampleAdapter.next>[0], page: Parameters<typeof exampleAdapter.next>[1], c: Parameters<typeof exampleAdapter.next>[2]) =>
@@ -135,7 +135,7 @@ describe('RefreshEngine: full refresh', () => {
     const r = rig({ scenario: { captcha: false, otp: false }, adapter: stuck });
     const summary = await r.run();
     expect(stepCodes(summary).slice(1).every((c) => c.endsWith('failed(layout_changed)'))).toBe(true);
-    expect(r.host.log.filter((a) => a.op === 'navigate' && a.url === `${D}/app/home`)).toHaveLength(3);
+    expect(r.host.log.filter((a) => a.op === 'navigate' && a.url === `${D}/app/home`)).toHaveLength(1);
   });
 
   it('the round cap still applies below the navigation cap', async () => {
