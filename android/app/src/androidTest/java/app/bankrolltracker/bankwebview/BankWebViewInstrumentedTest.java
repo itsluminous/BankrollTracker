@@ -482,6 +482,41 @@ public class BankWebViewInstrumentedTest {
         waitFor("otp.html");
     }
 
+    private TouchGateLayout gateLayout() throws Exception {
+        TouchGateLayout[] out = new TouchGateLayout[1];
+        onMain(() -> {
+            android.view.ViewGroup content = activity.findViewById(android.R.id.content);
+            for (int i = 0; i < content.getChildCount(); i++) {
+                if (content.getChildAt(i) instanceof TouchGateLayout) out[0] = (TouchGateLayout) content.getChildAt(i);
+            }
+        });
+        assertNotNull(out[0]);
+        return out[0];
+    }
+
+    /**
+     * Accessibility services cannot act on the bank page while the login is typed: the page is
+     * hidden from them and the WebView refuses their actions; a new session starts unlocked.
+     */
+    @Test
+    public void theLoginLockKeepsAccessibilityActionsOutAndANewSessionStartsUnlocked() throws Exception {
+        open("login.html");
+        waitFor("login.html");
+        TouchGateLayout layout = gateLayout();
+        assertTrue(onMainGet(() -> c.isLoginLocked()));
+        assertTrue(onMainGet(() -> layout.getImportantForAccessibility() == android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS));
+        assertTrue(onMainGet(() -> {
+            android.webkit.WebView w = (android.webkit.WebView) layout.getChildAt(0);
+            boolean viewRefused = !w.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null);
+            android.view.accessibility.AccessibilityNodeProvider p = w.getAccessibilityNodeProvider();
+            boolean nodesRefused = p == null || !p.performAction(android.view.View.NO_ID, android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null);
+            return viewRefused && nodesRefused;
+        }));
+        assertNull(call(r -> c.setScope(Collections.singletonList(ORIGIN), r)).code);
+        assertFalse("a new login session starts unlocked", onMainGet(() -> c.isLoginLocked()));
+        assertTrue(onMainGet(() -> layout.getImportantForAccessibility() == android.view.View.IMPORTANT_FOR_ACCESSIBILITY_AUTO));
+    }
+
     /** Whether the field holds at least n characters, waiting up to timeoutMs (the native check reads no value). */
     private boolean holds(String selector, int n, long timeoutMs) throws Exception {
         Res r = call(x -> c.waitFilled(selector, n, timeoutMs, x));

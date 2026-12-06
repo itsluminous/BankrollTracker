@@ -120,7 +120,7 @@ export function RunScreen(props: RunScreenProps) {
               <X className="h-4 w-4" aria-hidden />
             </Button>
           </div>
-          <Progress value={100} className="h-1.5" aria-label={t('refresh.progress', p)} />
+          <Progress value={pct} className="h-1.5" aria-label={t('refresh.progress', p)} />
         </header>
         {vaultLine}
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">

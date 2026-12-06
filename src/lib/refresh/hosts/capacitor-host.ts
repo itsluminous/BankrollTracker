@@ -37,7 +37,7 @@
  */
 import type { BankAdapter } from '../adapter';
 import { abortError, isAbortError, systemClock, type Clock } from '../clock';
-import { NotOnScreenError, PageChangedError, TargetRefusedError, type ActGuard, type RefreshHost, type WaitCondition } from '../host';
+import { NotOnScreenError, PageChangedError, PageLockError, TargetRefusedError, type ActGuard, type RefreshHost, type WaitCondition } from '../host';
 import { isSecretRef, type SecretRef, type SecretResolver } from '../secrets';
 import type { CapturedImage, PageSnapshot, WindowInfo } from '../types';
 import type { BankViewBounds, BankWebViewPlugin, NativeGuard, ViewInfo } from './bank-webview-plugin';
@@ -108,11 +108,13 @@ function codeOf(e: unknown): string {
  */
 function mapError(e: unknown): Error {
   if (isAbortError(e)) return e as Error;
-  if (e instanceof PageChangedError || e instanceof OutOfScopeError || e instanceof BankWebViewError || e instanceof TargetRefusedError) return e;
+  if (e instanceof PageChangedError || e instanceof OutOfScopeError || e instanceof BankWebViewError || e instanceof TargetRefusedError || e instanceof PageLockError) return e;
   const code = codeOf(e);
   if (code === 'PAGE_CHANGED') return new PageChangedError();
   if (code === 'OUT_OF_SCOPE') return new OutOfScopeError();
   if (code === 'NOT_FOUND' || code === 'NOT_ACTIONABLE') return new TargetRefusedError(code);
+  // Native refuses a fill or a marked submit before acting unless the login lock is held.
+  if (code === 'NOT_LOCKED') return new PageLockError();
   return new BankWebViewError(code);
 }
 
@@ -259,8 +261,14 @@ export class CapacitorRefreshHost implements BankRefreshHost {
     check(signal);
     if (!this.inScope(guard.origin)) throw new OutOfScopeError();
     // The page is closed to the person before the value is resolved or typed, and stays closed
-    // until this fill is over (or, inside the engine's lock, until the submit was answered).
-    await this.setPageLock(true);
+    // until this fill is over (or, inside the engine's lock, until the submit was answered). A lock
+    // native refuses means nothing is resolved or typed.
+    try {
+      await this.setPageLock(true);
+    } catch (e) {
+      if (isAbortError(e)) throw e;
+      throw new PageLockError();
+    }
     try {
       await this.whenOnScreen(async () => {
         let plain: string | null = isSecretRef(value) ? await this.secrets.resolve(value, signal) : value;
@@ -312,9 +320,11 @@ export class CapacitorRefreshHost implements BankRefreshHost {
       // Opening a bank: the adapter that declares this origin decides the scope.
       const adapter = origin ? this.adapters.find((a) => a.origins.includes(origin)) : undefined;
       if (!adapter) throw new OutOfScopeError();
-      // The previous login's session is over from here on, even if the new one is refused.
+      // The previous login's session is over from here on, even if the new one is refused. Native
+      // starts the new session unlocked, so no hold carries over.
       this.scope = null;
       this.blankSince.clear();
+      this.lockDepth = 0;
       await this.call(() => this.plugin.setScope({ origins: [...adapter.origins] }), signal);
       this.scope = [...adapter.origins];
       try {

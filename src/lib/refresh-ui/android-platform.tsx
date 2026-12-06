@@ -76,7 +76,7 @@ export class PlacedBankHost implements BankRefreshHost {
   setInteractive(interactive: boolean): Promise<void> {
     return this.ended ? Promise.resolve() : this.inner.setInteractive(interactive);
   }
-  /** The engine's login lock goes straight through, also after the session ended (native refuses or ignores it then). */
+  /** The engine's login lock goes straight through, also after the session ended: native drops it with the session (close, or the next setScope). */
   setPageLock(locked: boolean): Promise<void> {
     return this.inner.setPageLock(locked);
   }

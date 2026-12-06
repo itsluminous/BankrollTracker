@@ -9,7 +9,7 @@ import { exampleAdapter } from '../../adapters/example';
 import { pnbAdapter } from '../../adapters/pnb';
 import { FakeClock } from '../../clock';
 import { RefreshEngine } from '../../engine';
-import type { ActGuard } from '../../host';
+import { PageLockError, type ActGuard } from '../../host';
 import { MemoryResultSink } from '../../prompter';
 import { secretRef, type SecretResolver } from '../../secrets';
 import { MemoryRefreshStore } from '../../storage';
@@ -18,7 +18,7 @@ import { blockNetwork } from '../../testing/network-guard';
 import { pnbHost, pnbLogin, SEL } from '../../testing/pnb-scenario';
 import { stepCodes } from '../../testing/rig';
 import { exampleHost, ScriptedPrompter, SENTINEL, settle } from '../../testing/scenario';
-import { BankWebViewError, CapacitorRefreshHost } from '..';
+import { CapacitorRefreshHost } from '..';
 import { FakeBankWebViewPlugin } from '../testing/fake-plugin';
 
 blockNetwork();
@@ -126,7 +126,7 @@ describe('CapacitorRefreshHost.setPageLock and fill', () => {
     const g = await guardFor(host);
     plugin.calls.length = 0;
     plugin.failNext.setLoginLock = 'CLOSED';
-    await expect(host.fill('#pass', secretRef('login-1', 'password'), g)).rejects.toEqual(new BankWebViewError('CLOSED'));
+    await expect(host.fill('#pass', secretRef('login-1', 'password'), g)).rejects.toBeInstanceOf(PageLockError);
     expect(resolved).toEqual([]);
     expect(plugin.calls.map((c) => c.method)).toEqual(['setLoginLock']);
     // No hold was left behind: the next take asks native again.
@@ -144,7 +144,7 @@ describe('CapacitorRefreshHost.setPageLock and fill', () => {
       plugin.loginLocked = false;
       return real(o);
     };
-    await expect(host.fill('#pass', secretRef('login-1', 'password'), g)).rejects.toEqual(new BankWebViewError('NOT_LOCKED'));
+    await expect(host.fill('#pass', secretRef('login-1', 'password'), g)).rejects.toBeInstanceOf(PageLockError);
     expect(plugin.calls.filter((c) => c.method === 'fill')).toHaveLength(1);
     expect(plugin.acts).toEqual([]);
   });
@@ -155,8 +155,19 @@ describe('CapacitorRefreshHost.setPageLock and fill', () => {
     const g = await guardFor(host);
     await host.setPageLock(true);
     plugin.loginLocked = false; // lost natively
-    await expect(host.click('#login-btn', g)).rejects.toEqual(new BankWebViewError('NOT_LOCKED'));
+    await expect(host.click('#login-btn', g)).rejects.toBeInstanceOf(PageLockError);
     expect(plugin.acts).toEqual([]);
+  });
+
+  it('a new login session drops any hold left over: the next take asks native again', async () => {
+    const { host, plugin } = exampleSetup();
+    await host.navigate(`${D}/login`, null);
+    await host.setPageLock(true);
+    await host.navigate(`${D}/login`, null);
+    plugin.calls.length = 0;
+    await host.setPageLock(true);
+    expect(methods(plugin)).toEqual(['lock:true']);
+    expect(plugin.loginLocked).toBe(true);
   });
 
   it('close ends every hold: a release after it asks nothing, and the next take asks native again', async () => {

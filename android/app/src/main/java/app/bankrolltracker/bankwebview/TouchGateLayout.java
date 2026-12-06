@@ -15,8 +15,10 @@ import android.widget.FrameLayout;
  * the default; the Refresh screen lets touches through while it shares the
  * page with the person, except while the app types a login (the controller
  * passes the combined state, see PageGate). Automation types and taps through
- * injected script, which this does not affect. Accessibility actions are left alone, so a screen reader can still
- * read the page.
+ * injected script, which this does not affect. Accessibility actions are left alone while
+ * watch-only, so a screen reader can still read the page; while a login is typed the page is
+ * hidden from accessibility services too (see setGate), and LockedAccessibility refuses their
+ * actions on it, so no service can tap or type into it then.
  */
 final class TouchGateLayout extends FrameLayout {
 
@@ -38,6 +40,21 @@ final class TouchGateLayout extends FrameLayout {
                 f.clearFocus();
             }
         }
+    }
+
+    /**
+     * {@code open}: touches, keys, drags and focus reach the bank page. {@code loginLocked}: the app
+     * is typing a login, so the page is also hidden from accessibility services for that moment.
+     */
+    void setGate(boolean open, boolean loginLocked) {
+        setInteractive(open);
+        setImportantForAccessibility(loginLocked ? IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+    }
+
+    /** A drag (text dropped from another app in split screen) is not taken while closed. */
+    @Override
+    public boolean dispatchDragEvent(android.view.DragEvent event) {
+        return interactive && super.dispatchDragEvent(event);
     }
 
     boolean isInteractive() {

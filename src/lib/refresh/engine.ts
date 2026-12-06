@@ -2,7 +2,7 @@ import type { Action, BankAdapter, FdDetailReader, FdRow, Goal, LoginForm, Parse
 import { abortError, isAbortError, systemClock, type Clock } from './clock';
 import type { NeedsUserKind, RefreshEvent, RefreshEventListener, RunSummary, StepView, AccountResult } from './events';
 import { isActionable, isTargetActionable } from './dom';
-import { NotOnScreenError, PageChangedError, TargetRefusedError, type ActGuard, type RefreshHost } from './host';
+import { NotOnScreenError, PageChangedError, PageLockError, TargetRefusedError, type ActGuard, type RefreshHost } from './host';
 import { capAfterSecurityPrompt, effectiveLoginMode, COOL_OFF_MS } from './policy';
 import {
   attemptLimitOf,
@@ -1357,7 +1357,7 @@ export class RefreshEngine {
       // password reached the page, so the count is taken back. Any other failure keeps it: a lost
       // bridge or an abort while the host typed, and PageChangedError too, since native also
       // reports a script result lost to a navigation that way, which can come after the typing.
-      if (opts.countPassword && (e instanceof SecretUnavailableError || e instanceof NotOnScreenError || e instanceof TargetRefusedError)) {
+      if (opts.countPassword && (e instanceof SecretUnavailableError || e instanceof NotOnScreenError || e instanceof TargetRefusedError || e instanceof PageLockError)) {
         await this.uncountPasswordSubmit(ctx, wasCounted);
       }
       if (!(e instanceof PageChangedError)) throw e;

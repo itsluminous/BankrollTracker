@@ -60,6 +60,18 @@ export class TargetRefusedError extends Error {
   }
 }
 
+/**
+ * The host refused a fill (or a login submit) because the page lock was not held, or could not
+ * be taken, at the moment of acting: nothing was typed or tapped, and a SecretRef was not typed.
+ * The engine takes back a password submit it counted for that fill.
+ */
+export class PageLockError extends Error {
+  constructor() {
+    super('The bank page was not locked for the login');
+    this.name = 'PageLockError';
+  }
+}
+
 export type WaitCondition =
   /** No navigation in flight in the focused window. */
   | { kind: 'idle' }

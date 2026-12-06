@@ -115,6 +115,8 @@ export class FakeBankWebViewPlugin implements BankWebViewPlugin {
     this.rec('setScope', o);
     this.scope = [...o.origins];
     this.sessions++;
+    // Like native: a new session starts unlocked.
+    this.loginLocked = false;
   }
 
   async navigate(o: { url: string; guard?: NativeGuard }): Promise<void> {

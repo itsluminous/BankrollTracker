@@ -206,6 +206,10 @@ public final class BankWebViewController {
         endSessionWork();
         closeAllWindows();
         scope = OriginPolicy.NONE;
+        // A new session starts unlocked: a lock left by the last login (its release lost) must not
+        // keep the next page closed to the person.
+        gate.setLoginLock(false);
+        applyGate();
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             endSession();
             r.fail(Codes.ISOLATION_UNAVAILABLE);
@@ -690,7 +694,7 @@ public final class BankWebViewController {
     }
 
     private void applyGate() {
-        if (container != null) container.setInteractive(gate.touchesReachPage());
+        if (container != null) container.setGate(gate.touchesReachPage(), gate.loginLocked());
     }
 
     /** Custom bounds in CSS px of the app WebView; null restores the default. */
@@ -738,7 +742,7 @@ public final class BankWebViewController {
     private void ensureContainer() {
         if (container != null) return;
         container = new TouchGateLayout(activity);
-        container.setInteractive(gate.touchesReachPage());
+        container.setGate(gate.touchesReachPage(), gate.loginLocked());
         container.setBackgroundColor(Color.WHITE);
         container.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
         container.setElevation(8 * activity.getResources().getDisplayMetrics().density);
@@ -999,7 +1003,8 @@ public final class BankWebViewController {
             WebView.setWebContentsDebuggingEnabled(false);
             debuggingLocked = true;
         }
-        WebView view = new WebView(activity);
+        // Accessibility actions on the page are refused while the login lock is held.
+        WebView view = LockedAccessibility.webView(activity, gate::loginLocked);
         // The session's own profile, set before anything else touches this WebView.
         final CookieManager cookies;
         try {
