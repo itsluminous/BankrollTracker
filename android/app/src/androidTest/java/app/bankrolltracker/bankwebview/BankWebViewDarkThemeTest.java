@@ -1,5 +1,6 @@
 package app.bankrolltracker.bankwebview;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -35,18 +36,19 @@ import java.util.concurrent.TimeUnit;
 import app.bankrolltracker.MainActivity;
 
 /**
- * The bank page while its first document has not drawn yet, with the phone in dark mode. PNB's
- * login page draws nothing until a slow script of the bank's arrives (30 s to over 90 s), and a
- * WebView with nothing drawn shows the dark theme's black, so the person watched a solid black
- * page. It must show white, as a browser does, until the bank's page draws. LOCAL pages only
- * (https://appassets.androidplatform.net); the slow load is a local request held back.
+ * The bank page while it loads, with the phone in dark mode. Until the bank's first document
+ * arrives, a WebView shows the dark theme's black (PNB's login page took 10 s on the emulator and
+ * far longer on the phone), so the person watched a solid black page. It must show white, as a
+ * browser does, and native must report the window as loading the whole time (the engine waits for
+ * that), also while a slow script of the bank's holds the page back. LOCAL pages only
+ * (https://appassets.androidplatform.net); the slow parts are local requests held back.
  */
 @RunWith(AndroidJUnit4.class)
 public class BankWebViewDarkThemeTest {
 
     private static final String ORIGIN = "https://appassets.androidplatform.net";
     private static final String BASE = ORIGIN + "/assets/bankwebview/";
-    /** How long the test's "slow" page is held back, as PNB's slow script holds its page. */
+    /** How long the test's slow script is held back, as PNB's dganalytics.js holds its login page. */
     private static final long SLOW_MS = 8000;
 
     private ActivityScenario<MainActivity> scenario;
@@ -114,7 +116,7 @@ public class BankWebViewDarkThemeTest {
             .build();
         onMain(() -> {
             c = new BankWebViewController(activity, ((BridgeActivity) activity).getBridge().getWebView(), null, req -> {
-                if (req.isForMainFrame() && "slow".equals(req.getUrl().getQueryParameter("load"))) SystemClock.sleep(SLOW_MS);
+                if ("slow".equals(req.getUrl().getQueryParameter("load"))) SystemClock.sleep(SLOW_MS);
                 return loader.shouldInterceptRequest(req.getUrl());
             });
             c.setVisible(true);
@@ -161,18 +163,35 @@ public class BankWebViewDarkThemeTest {
         return share;
     }
 
+    /** Before the bank's document arrives (its server is slow to answer) the window must be white, not the dark theme's black. */
     @Test
-    public void aBankPageStillLoadingIsWhiteNotBlackInDarkMode() throws Exception {
+    public void aBankPageNotYetArrivedIsWhiteNotBlackInDarkMode() throws Exception {
         assertNull(call(r -> c.navigate(BASE + "home.html?load=slow", null, r)).code);
         SystemClock.sleep(2500);
-        // Still loading: the request is held back for SLOW_MS.
         assertTrue("the page is still loading", call(r -> c.waitIdle(100, r)).data.get("ok").equals(Boolean.FALSE));
-        double pending = blackShare("dark-mode-page-loading");
-        assertTrue("a bank page still loading is not drawn black in dark mode (black share " + pending + ")", pending < 0.05);
+        double pending = blackShare("dark-mode-page-not-arrived");
+        assertTrue("a bank page not yet arrived is not drawn black in dark mode (black share " + pending + ")", pending < 0.05);
         // Once the page is there it draws as before.
         assertTrue(call(r -> c.waitIdle(20_000, r)).data.get("ok").equals(Boolean.TRUE));
         SystemClock.sleep(800);
         double loaded = blackShare("dark-mode-page-loaded");
         assertTrue("the loaded page draws (black share " + loaded + ")", loaded < 0.05);
+    }
+
+    /**
+     * As PNB's login page: the document arrives at once and a script at the top of its body holds
+     * everything after it back. Native must report the window as loading meanwhile (the engine
+     * waits for that), and the page is white, not black.
+     */
+    @Test
+    public void aBankPageHeldBackByItsScriptStaysLoadingAndWhite() throws Exception {
+        assertNull(call(r -> c.navigate(BASE + "slow-script.html", null, r)).code);
+        SystemClock.sleep(2500);
+        assertTrue("the page is still loading", call(r -> c.waitIdle(100, r)).data.get("ok").equals(Boolean.FALSE));
+        assertEquals("a snapshot of the loading page is refused", Codes.PAGE_CHANGED, call(r -> c.snapshot(r)).code);
+        double pending = blackShare("dark-mode-page-held-by-script");
+        assertTrue("not black while held back (black share " + pending + ")", pending < 0.05);
+        assertTrue(call(r -> c.waitIdle(20_000, r)).data.get("ok").equals(Boolean.TRUE));
+        assertNull(call(r -> c.snapshot(r)).code);
     }
 }

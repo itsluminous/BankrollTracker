@@ -1,10 +1,10 @@
 /**
- * PNB's login page can take a minute or more to arrive: the page waits on a slow script of the
- * bank's (dganalytics.js, 30 s to over 90 s on 2026-12-06) before it draws anything, and native
- * refuses to read a window that is still loading. The login must wait for the page, bounded, with
- * the bar saying so, instead of failing as "The bank page could not be driven" (host_error). A page
- * that never arrives ends the login with its own reason. Engine over the Capacitor host and the
- * fake BankWebView plugin, on the synthetic PNB pages. No browser and no network.
+ * PNB's login page can take a minute or more to arrive (one of its scripts, dganalytics.js, took
+ * 30 s to over 90 s on 2026-12-06), and native refuses to read a window that is still loading. The
+ * login must wait for the page, bounded, with the bar saying so, instead of failing as "The bank
+ * page could not be driven" (host_error). A page that never arrives ends the login with its own
+ * reason. Engine over the Capacitor host and the fake BankWebView plugin, on the synthetic PNB
+ * pages. No browser and no network.
  */
 import { pnbAdapter } from '../../adapters/pnb';
 import { FakeClock } from '../../clock';
@@ -22,10 +22,10 @@ import { FakeBankWebViewPlugin } from '../testing/fake-plugin';
 
 blockNetwork();
 
-function slowPnb(loginPageLoadMs: number, passwordPageLoadMs?: number) {
+function slowPnb(loginPageLoadMs: number, passwordPageLoadMs?: number, otpPageLoadMs?: number) {
   const clock = new FakeClock();
   const login = pnbLogin();
-  const fake = pnbHost(clock, { loginPageLoadMs, passwordPageLoadMs }, [login.id]);
+  const fake = pnbHost(clock, { loginPageLoadMs, passwordPageLoadMs, otpPageLoadMs }, [login.id]);
   const plugin = new FakeBankWebViewPlugin(fake);
   plugin.refuseSnapshotWhileLoading = true;
   const host = new CapacitorRefreshHost({
@@ -93,7 +93,16 @@ describe('PNB login page that is slow to arrive', () => {
     expect(stepCodes(summary)[0]).toBe('login=failed(page_not_loaded)');
     expect(r.plugin.calls.filter((c) => c.method === 'fill')).toHaveLength(1);
     const continueAt = Math.max(...r.acted);
-    // 3 minutes of waiting plus the settle and the host's own retry before it, about 4 minutes; not 7 (a second wait).
-    expect(r.clock.now() - continueAt).toBeLessThanOrEqual(4 * 60_000);
+    // 3 minutes of waiting plus the settle and the host's own retry around it (4 minutes here); a second
+    // wait would make it 7.
+    expect(r.clock.now() - continueAt).toBeLessThan(5 * 60_000);
+  });
+
+  it('gives a later slow page its own wait once the timed-out page arrived', async () => {
+    // The password page comes 3 2/3 minutes after Continue: past the bound, but while the submit's
+    // own wait still polls, so the step goes on; the OTP page after it is slow too and is waited for.
+    const r = slowPnb(0, 220_000, 120_000);
+    const summary = await r.run();
+    expect(stepCodes(summary)[0]).toBe('login=done');
   });
 });

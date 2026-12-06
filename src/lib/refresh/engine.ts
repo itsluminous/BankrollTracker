@@ -67,7 +67,7 @@ export interface EngineOptions {
   submitResponseMs: number;
   /**
    * How long a page still loading (the host refuses to read it) may take before the step fails as
-   * page_not_loaded. PNB's login page waits on a slow script of the bank's for 30 s to over 90 s.
+   * page_not_loaded. PNB's login page can take a minute or more (one of its scripts took 30 s to over 90 s).
    */
   pageLoadMs: number;
 }
@@ -146,8 +146,8 @@ interface StepCtx {
   loginDeadline: number | null;
   /**
    * Set once a page of this step stayed loading for pageLoadMs (snapshotLoaded failed it): a later
-   * read of a page still loading fails at once, so a caller that takes the failure for "the page
-   * moved on" and reads again does not start the wait over.
+   * read of that page still loading fails at once, so a caller that takes the failure for "the page
+   * moved on" and reads again does not start the wait over. Cleared by the next successful read.
    */
   pageLoadTimedOut: boolean;
   otp: CodeState;
@@ -1676,7 +1676,7 @@ export class RefreshEngine {
   /**
    * Snapshots the focused window once its page is there. The host refuses to read a window that is
    * still loading (PageChangedError, after its own short wait); a bank page that is slow to arrive
-   * (PNB's login page waits on a slow script of the bank's before it draws anything) is waited for,
+   * (PNB's login page can take a minute or more) is waited for,
    * bounded by pageLoadMs, with the bar saying so, instead of failing the step as host_error. A page
    * that never arrives fails the step as page_not_loaded. Nothing is typed or tapped meanwhile.
    */
@@ -1685,7 +1685,10 @@ export class RefreshEngine {
     let since: number | null = null;
     for (;;) {
       try {
-        return await this.host.snapshot(signal);
+        const snap = await this.host.snapshot(signal);
+        // The page came after all: a later slow page of this step gets its own wait.
+        ctx.pageLoadTimedOut = false;
+        return snap;
       } catch (e) {
         if (!(e instanceof PageChangedError) || signal.aborted) throw e;
       }

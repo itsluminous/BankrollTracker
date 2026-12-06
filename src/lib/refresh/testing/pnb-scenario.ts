@@ -86,12 +86,14 @@ export interface PnbScenario {
   /** The password page's Log In always lands on PNB's "login is locked" page. */
   lockOnSubmit?: boolean;
   /**
-   * How long PNB's login page takes to arrive (its page waits on a slow script of the bank's,
-   * dganalytics.js, seen taking 30 s to over 90 s on 2026-12-06). Default: at once.
+   * How long PNB's login page takes to arrive (it can take a minute or more: one of its scripts,
+   * dganalytics.js, took 30 s to over 90 s on 2026-12-06). Default: at once.
    */
   loginPageLoadMs?: number;
   /** How long the password page takes to arrive after the User ID page's Continue (desktop). Default: at once. */
   passwordPageLoadMs?: number;
+  /** How long the OTP page takes to arrive after the password page's Log In. Default: at once. */
+  otpPageLoadMs?: number;
   /** The resolver the host fills with (a production vault resolver); default: fixed test values. */
   secrets?: SecretResolver;
   /** What the vault returns. */
@@ -184,8 +186,12 @@ export function pnbHost(clock: FakeClock, sc: PnbScenario = {}, loginIds: string
     navigateLatencyMs: sc.navigateLatencyMs,
     singleUse: sc.singleUseLinks ? { urls: [PNB_SUMMARY_LINK], expired: PNB_EXPIRED } : undefined,
     slowLoadsMs:
-      sc.loginPageLoadMs || sc.passwordPageLoadMs
-        ? { ...(sc.loginPageLoadMs ? { [pnbAdapter.loginUrl]: sc.loginPageLoadMs } : {}), ...(sc.passwordPageLoadMs ? { [U.password]: sc.passwordPageLoadMs } : {}) }
+      sc.loginPageLoadMs || sc.passwordPageLoadMs || sc.otpPageLoadMs
+        ? {
+            ...(sc.loginPageLoadMs ? { [pnbAdapter.loginUrl]: sc.loginPageLoadMs } : {}),
+            ...(sc.passwordPageLoadMs ? { [U.password]: sc.passwordPageLoadMs } : {}),
+            ...(sc.otpPageLoadMs ? { [U.otp]: sc.otpPageLoadMs } : {}),
+          }
         : undefined,
     secrets: sc.secrets ?? fixedSecrets(secrets),
     clock,

@@ -1026,8 +1026,8 @@ public final class BankWebViewController {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         // White under the page, as a browser shows it. Until the bank's first document draws (PNB's
-        // login page waits up to a minute and more for a slow script of the bank's), a WebView shows
-        // the app theme's background, which is black when the phone is in dark mode.
+        // login page can take a minute or more), a WebView shows the app theme's background, which
+        // is black when the phone is in dark mode.
         view.setBackgroundColor(Color.WHITE);
         // User agent left at the WebView default.
         cookies.setAcceptCookie(true);
