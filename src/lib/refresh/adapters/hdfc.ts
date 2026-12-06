@@ -76,6 +76,13 @@ const SEL = {
   // the copy in #bb-modal counts). Step 1: "Get an OTP using:" radios (input[name=channels],
   // channel-SMS, channel-BOTH, ...) and Get OTP. Step 2: the OTP field and Submit.
   mfaModal: '#bb-modal',
+  // Real page: HDFC's loader (loaderController in global.min.js sets style display flex, then
+  // none). While its server answers Login or Get OTP it empties and hides #bb-modal and shows
+  // this, so the page shows the filled sign-in form again until the answer is drawn.
+  loader: '#loader-overlay',
+  loaderDone: '#loader-overlay:not([style*="flex"])',
+  // HDFC answered Get OTP: its step was hidden for the request, its loader shows, or the OTP entry is there.
+  mfaAnswered: '#bb-modal[hidden], #loader-overlay[style*="flex"], #bb-modal #otpValue',
   mfaGetOtp: '#bb-modal #mfa-get-otp-btn',
   mfaRadio: '#bb-modal input[type="radio"]',
   mfaOtpInput: '#bb-modal #otpValue',
@@ -165,6 +172,8 @@ const SMS_INDEX = 1;
  * each; its 25-round cap keeps a list that never loads under the 5-minute window (about 4 min).
  */
 const LIST_WAIT_MS = 10_000;
+/** One wait for HDFC's loader to go; the engine reads again after each (its round cap bounds the total). */
+const LOADER_WAIT_MS = 10_000;
 /**
  * HDFC's password step opens with a 0.35 s animation (opacity and height, global.min.css); typing
  * waits a little longer than that. HDFC.py waited 500 ms between the two fields too.
@@ -292,7 +301,16 @@ const checked = (el: Element) => el.hasAttribute('checked') || el.getAttribute('
  * again, and reading them as one made every accepted password look refused).
  */
 function hasCredentialField(doc: Document): boolean {
-  return (!!doc.querySelector(SEL.username) || !!doc.querySelector(SEL.password)) && mfaStep(doc) === null;
+  return (!!doc.querySelector(SEL.username) || !!doc.querySelector(SEL.password)) && mfaStep(doc) === null && !hdfcBusy(doc);
+}
+
+/**
+ * HDFC's loader is showing: its server is answering a submit (Login, Get OTP, Submit). The sign-in
+ * form under it is neither a form to fill nor the bank's answer, so the app waits for the answer.
+ */
+function hdfcBusy(doc: Document): boolean {
+  const el = doc.querySelector(SEL.loader);
+  return !!el && /display:\s*flex/i.test(el.getAttribute('style') ?? '');
 }
 
 /** Get OTP: the real page's copy in #bb-modal, or the synthetic pages' button. */
@@ -563,8 +581,17 @@ export const hdfcAdapter: BankAdapter = {
         // The in-between sign-in taps are the app's in autofill and auto; in user_types (or with
         // no mode given) they are the person's.
         if (goal.kind === 'login' && (goal.mode === 'autofill' || goal.mode === 'auto')) {
+          // HDFC is answering a submit (its loader over the sign-in form): wait for the answer,
+          // bounded, and read again; never fill, tap or judge the form under it.
+          if (hdfcBusy(doc)) return { type: 'waitFor', condition: { kind: 'selector', selector: SEL.loaderDone }, timeoutMs: LOADER_WAIT_MS, label: 'HDFC' };
           const tap = signInTap(doc, goal.tapped ?? []);
           if (tap) return tap;
+          // Get OTP was tapped and HDFC has not answered yet (its handler encrypts the request
+          // before it hides the step and shows its loader): wait for the answer, bounded, instead
+          // of handing the page to the person.
+          if (mfaStep(doc) === 'channel' && (goal.tapped ?? []).includes(SEL.mfaGetOtp)) {
+            return { type: 'waitFor', condition: { kind: 'selector', selector: SEL.mfaAnswered }, timeoutMs: LOADER_WAIT_MS, label: 'HDFC' };
+          }
         }
         return { type: 'needs_user', kind: 'login' };
       }
@@ -597,7 +624,8 @@ export const hdfcAdapter: BankAdapter = {
   loginForm(page: ParsedPage, c: Classification): LoginForm | null {
     const doc = page.doc;
     // HDFC's OTP step over the form: the fields under it were filled and submitted already.
-    if (c.view !== 'login' || mfaStep(doc) !== null) return null;
+    // HDFC busy answering a submit: the form under its loader is not one to fill or judge.
+    if (c.view !== 'login' || mfaStep(doc) !== null || hdfcBusy(doc)) return null;
     const form: LoginForm = { submit: SEL.loginButton };
     if (doc.querySelector(SEL.username)) form.username = SEL.username;
     if (doc.querySelector(SEL.password)) form.password = SEL.password;

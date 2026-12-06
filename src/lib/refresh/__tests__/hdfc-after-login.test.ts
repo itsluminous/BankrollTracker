@@ -267,6 +267,119 @@ describe("HDFC's real page after Login: the OTP step it draws over the sign-in f
   });
 });
 
+/**
+ * The real sequence after Get OTP (hdfc_otp_sequence_probe.py: HDFC's own handlers, the app's
+ * native click and snapshot scripts, the server answer stubbed): HDFC empties and hides #bb-modal
+ * and shows its loader while its server sends the OTP, so for that round trip the page shows the
+ * filled sign-in form again; then the OTP entry opens in #bb-modal.
+ */
+const LOADING = fs.readFileSync(path.join(DIR, 'real', 'after-get-otp-loading.html'), 'utf8');
+const ENTRY = fs.readFileSync(path.join(DIR, 'real', 'after-get-otp-entry.html'), 'utf8');
+const SERVER_MS = 1500;
+
+describe("HDFC's real sequence: its loader over the sign-in form while its server answers", () => {
+  /**
+   * Login and Get OTP each show HDFC's loader over the (emptied, hidden) modal for SERVER_MS, then
+   * the next step: the channel choice after Login, the OTP entry after Get OTP. `afterOtp` is what
+   * the OTP Submit leads to (by default the loader, then the dashboard).
+   */
+  function sequenceRig(mode: LoginMode, answers: Answer[], o: { lagMs?: number } = {}) {
+    const t = target(mode, `hdfc-seq-${mode}`);
+    const r = adapterRig({
+      adapter: hdfcAdapter,
+      host: (c) => {
+        // HDFC's script: the loader at once (or after lagMs: its handler first encrypts the request,
+        // so the old step still shows for a moment after the tap), the answer after SERVER_MS.
+        const answer = (to: string): Transition => ({
+          decide: () => {
+            if (o.lagMs) void c.sleep(o.lagMs).then(() => h.pageMorph(at('loading')));
+            void c.sleep(SERVER_MS + (o.lagMs ?? 0)).then(() => (to === 'dashboard' ? h.userNavigate(DASHBOARD) : h.pageMorph(at(to))));
+            return o.lagMs ? null : { morph: at('loading') };
+          },
+        });
+        const h = host(c, t.id, true, {
+          pages: { loading: LOADING, entry: ENTRY, channel: CHANNEL },
+          login: answer('channel'),
+          getOtp: answer('entry'),
+          otpSubmit: answer('dashboard'),
+        });
+        return h;
+      },
+      logins: [t],
+      answers,
+      options: OPTIONS,
+    });
+    const asked: number[] = [];
+    const start = r.clock.now();
+    const request = r.prompter.request.bind(r.prompter);
+    r.prompter.request = (req, signal) => {
+      asked.push(r.clock.now() - start);
+      return request(req, signal);
+    };
+    return { r, t, asked, start };
+  }
+
+  it('the loader page is not a form to fill; the entry is the OTP view', () => {
+    expect(LOADING).toContain('<div id="bb-modal" aria-modal="true" hidden="">');
+    const busy = hdfcAdapter.classify(parsed(LOADING));
+    expect(busy.view).toBe('login');
+    expect(busy.notice).toBeUndefined();
+    expect(hdfcAdapter.loginForm(parsed(LOADING), busy)).toBeNull();
+    expect(hdfcAdapter.classify(parsed(ENTRY))).toMatchObject({ view: 'otp', passwordAccepted: true });
+  });
+
+  it('auto: waits out each loader, asks for the OTP as soon as the entry shows, fills it, taps Submit once, logs in', async () => {
+    const { r, t, asked } = sequenceRig('auto', [{ value: CODE, afterMs: 500 }]);
+    const summary = await r.run();
+    expect(stepCodes(summary)[0]).toBe('login=done');
+    expect(fills(r.host)).toEqual([SEL_USER, SEL_PASS, SEL_OTP]);
+    expect(r.host.clicks()).toEqual([SEL_LOGIN, SEL_BOTH, SEL_GET_OTP, SEL_OTP_SUBMIT]);
+    expect(r.host.fieldValue(SEL_OTP)).toBe(CODE);
+    expect(asked).toHaveLength(1);
+    // Login and Get OTP each take SERVER_MS at HDFC; the prompt follows the entry within about a second.
+    expect(asked[0]).toBeLessThan(2 * SERVER_MS + 2_500);
+    expect(await refusedSubmits(r, t.id)).toBe(0);
+  });
+
+  it('auto, the step still showing for a moment after each tap: the same, and the person is never asked to log in on the page', async () => {
+    const { r, asked } = sequenceRig('auto', [{ value: CODE, afterMs: 500 }], { lagMs: 400 });
+    const summary = await r.run();
+    expect(stepCodes(summary)[0]).toBe('login=done');
+    expect(r.host.clicks()).toEqual([SEL_LOGIN, SEL_BOTH, SEL_GET_OTP, SEL_OTP_SUBMIT]);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toBeLessThan(2 * (SERVER_MS + 400) + 2_500);
+    const loginAsks = r.events.filter((e) => e.type === 'needs_user' && (e as { kind: string }).kind === 'login');
+    expect(loginAsks).toEqual([]);
+  });
+
+  it('auto: an OTP kupraki types on the page and submits there is handled: the app waits out the loader and is logged in', async () => {
+    const { r, asked } = sequenceRig('auto', [
+      {
+        afterMs: 3_000,
+        onPage: () => {
+          r.host.userType(SEL_OTP, CODE);
+          r.host.userClick(SEL_OTP_SUBMIT);
+        },
+      },
+    ]);
+    const summary = await r.run();
+    expect(asked).toHaveLength(1);
+    expect(stepCodes(summary)[0]).toBe('login=done');
+    expect(fills(r.host)).toEqual([SEL_USER, SEL_PASS]);
+    expect(r.host.clicks()).toEqual([SEL_LOGIN, SEL_BOTH, SEL_GET_OTP]);
+  });
+
+  it('autofill: the person taps Login; the app waits out the loaders, taps the OTP steps, fills the OTP; Submit is the person\'s', async () => {
+    const { r } = sequenceRig('autofill', [{ value: CODE, afterMs: 500 }]);
+    void r.clock.sleep(10_000).then(() => r.host.userClick(SEL_LOGIN));
+    void r.clock.sleep(30_000).then(() => r.host.userClick(SEL_OTP_SUBMIT));
+    const summary = await r.run();
+    expect(stepCodes(summary)[0]).toBe('login=done');
+    expect(fills(r.host)).toEqual([SEL_USER, SEL_PASS, SEL_OTP]);
+    expect(r.host.clicks()).toEqual([SEL_BOTH, SEL_GET_OTP]);
+  });
+});
+
 describe("HDFC's messages: only one that is showing, and each on its own", () => {
   const page = (body: string) => parsed(`<html><body>${LOGIN.slice(LOGIN.indexOf('<form'), LOGIN.indexOf('</form>') + 7)}${body}</body></html>`);
   it('a refusal in one showing alert is bad_credentials', () => {

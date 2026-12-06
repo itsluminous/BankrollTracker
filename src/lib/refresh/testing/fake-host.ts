@@ -276,6 +276,15 @@ export class FakeHost implements RefreshHost {
     return true;
   }
 
+  /**
+   * The bank page's own script changing the document in place (an XHR answer drawn into it): the
+   * focused window shows `pageKey`'s page, same URL and loadId. Not the person, so the login lock
+   * does not stop it.
+   */
+  pageMorph(pageKey: string): void {
+    this.apply(this.focused(), { morph: pageKey });
+  }
+
   /** The bank drawing markup into the current page without a reload (same loadId). */
   pageOverlay(html: string): void {
     this.focused().overlay += html;
