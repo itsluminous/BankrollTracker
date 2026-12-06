@@ -62,6 +62,16 @@ export interface LoginForm {
   submit: string;
   /** Some banks put the CAPTCHA inside the login form. */
   captcha?: { input: string; image: string };
+  /**
+   * A sign-in that draws the password only once its first step is done, on the same page (HDFC:
+   * its page opens the password step when the Customer ID field gets focus, which the fill gives
+   * it). `shown` matches on a snapshot only while the password step is open; `settleMs` lets the
+   * page's opening animation end. The engine fills the fields before the password, waits
+   * (bounded) for `shown`, waits `settleMs`, and only then counts and types the password, and
+   * only if `shown` still matches on the page it types into. If the step never opens, the login
+   * step ends as layout_changed with no password typed or counted and no submit tapped.
+   */
+  passwordStep?: { shown: string; settleMs: number };
 }
 
 export interface CodeForm {

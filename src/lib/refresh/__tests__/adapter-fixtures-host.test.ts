@@ -3,7 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { FakeClock } from '../clock';
 import { secretRef } from '../secrets';
-import { PageChangedError } from '../host';
+import { PageChangedError, TargetRefusedError } from '../host';
 import type { PageSnapshot } from '../types';
 import { exampleAdapter, parseAmount, parseDate } from '../adapters/example';
 import {
@@ -129,7 +129,7 @@ describe('FakeHost', () => {
     expect(log).not.toContain(SENTINEL.password);
     expect(log).not.toContain(SENTINEL.username);
     expect(log).not.toContain('typed-by-test');
-    await expect(host.fill('#missing', secretRef('login-1', 'password'), g)).rejects.toThrow('element not found');
+    await expect(host.fill('#missing', secretRef('login-1', 'password'), g)).rejects.toBeInstanceOf(TargetRefusedError);
     const err = await host.fill('#user', secretRef('nobody', 'password'), g).catch((e: Error) => e);
     expect(String((err as Error).message)).not.toContain(SENTINEL.password);
   });

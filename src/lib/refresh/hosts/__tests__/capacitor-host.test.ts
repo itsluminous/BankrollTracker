@@ -3,7 +3,7 @@ import * as path from 'path';
 import { exampleAdapter } from '../../adapters/example';
 import { FakeClock } from '../../clock';
 import { RefreshEngine } from '../../engine';
-import { NotOnScreenError, PageChangedError, type ActGuard } from '../../host';
+import { NotOnScreenError, PageChangedError, TargetRefusedError, type ActGuard } from '../../host';
 import { MemoryResultSink } from '../../prompter';
 import { secretRef, type SecretResolver } from '../../secrets';
 import { MemoryRefreshStore } from '../../storage';
@@ -169,8 +169,29 @@ describe('CapacitorRefreshHost: credentials', () => {
     const g = await guardFor(host);
     plugin.failNext.fill = 'NOT_ACTIONABLE';
     const e = await host.fill('#x', SENTINEL.password, g).catch((x) => x);
-    expect(e).toBeInstanceOf(BankWebViewError);
+    expect(e).toBeInstanceOf(TargetRefusedError);
     expect(String(e.message) + String(e.stack)).not.toContain(SENTINEL.password);
+  });
+
+  it('a native refusal of the target itself (NOT_FOUND, NOT_ACTIONABLE) on fill, click or capture is a TargetRefusedError with its code', async () => {
+    const { host, plugin } = setup();
+    await host.navigate(`${D}/login`, null);
+    const g = await guardFor(host);
+    for (const code of ['NOT_FOUND', 'NOT_ACTIONABLE'] as const) {
+      plugin.failNext.fill = code;
+      await expect(host.fill('#x', 'v', g)).rejects.toEqual(expect.objectContaining({ name: 'TargetRefusedError', code }));
+      plugin.failNext.click = code;
+      const c = await host.click('#login-btn', g).catch((x) => x);
+      expect(c).toBeInstanceOf(TargetRefusedError);
+      expect(c.code).toBe(code);
+      plugin.failNext.captureRect = code;
+      await expect(host.captureRect('#c')).rejects.toBeInstanceOf(TargetRefusedError);
+    }
+    // Other native failures stay host failures.
+    plugin.failNext.fill = 'SCRIPT_ERROR';
+    await expect(host.fill('#x', 'v', g)).rejects.toBeInstanceOf(BankWebViewError);
+    plugin.failNext.fill = 'BAD_SELECTOR';
+    await expect(host.fill('#x', 'v', g)).rejects.toBeInstanceOf(BankWebViewError);
   });
 });
 

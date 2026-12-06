@@ -18,7 +18,7 @@ import type { BankAdapter, Goal, ParsedPage } from '../adapter';
 import { adapterRig, fills } from '../testing/adapter-rig';
 import { PageChangedError, type ActGuard } from '../host';
 import type { SecretRef } from '../secrets';
-import { FakeHost, fixedSecrets, type FakePage } from '../testing/fake-host';
+import { FakeHost, fixedSecrets, type FakePage, type Transition } from '../testing/fake-host';
 import { blockNetwork } from '../testing/network-guard';
 import { stepCodes } from '../testing/rig';
 import type { LoginMode, LoginTarget } from '../types';
@@ -76,9 +76,18 @@ function host(
   Host: typeof FakeHost = FakeHost,
 ): FakeHost {
   const map: Record<string, FakePage> = {};
-  for (const p of pages) map[p.url] = { html: p.html, title: p.title };
+  const onFill: Record<string, Record<string, Transition>> = {};
+  for (const p of pages) {
+    map[p.url] = { html: p.html, title: p.title };
+    // HDFC's page script opens the password step when the Customer ID field gets focus (the fill
+    // gives it focus): every .login-step-2 loses slide-collapsed. See hdfc-step2.test.ts.
+    if (adapter === hdfcAdapter && p.html.includes('id="password-slide-wrapper"')) {
+      map[`${p.url}#step-2-open`] = { html: p.html.replace(/class="login-step-2([^"]*?) slide-collapsed"/g, 'class="login-step-2$1"'), title: p.title };
+      onFill[p.url] = { 'input[aria-label="Enter Customer ID/User ID"]': { morph: `${p.url}#step-2-open` } };
+    }
+  }
   const redirects: Record<string, string> = adapter.loginUrl === startPage.url ? {} : { [adapter.loginUrl]: startPage.url };
-  return new Host({ pages: map, redirects, clock, secrets: fixedSecrets({ [loginId]: { username: 'SENTINEL-USER', password: 'SENTINEL-PASS' } }) });
+  return new Host({ pages: map, fills: onFill, redirects, clock, secrets: fixedSecrets({ [loginId]: { username: 'SENTINEL-USER', password: 'SENTINEL-PASS' } }) });
 }
 
 function target(bank: 'PNB' | 'HDFC', mode: LoginMode): LoginTarget {

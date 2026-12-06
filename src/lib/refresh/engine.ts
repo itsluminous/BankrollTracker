@@ -1,8 +1,8 @@
-import type { Action, BankAdapter, FdDetailReader, FdRow, Goal, ParsedPage } from './adapter';
+import type { Action, BankAdapter, FdDetailReader, FdRow, Goal, LoginForm, ParsedPage } from './adapter';
 import { abortError, isAbortError, systemClock, type Clock } from './clock';
 import type { NeedsUserKind, RefreshEvent, RefreshEventListener, RunSummary, StepView, AccountResult } from './events';
-import { isActionable } from './dom';
-import { NotOnScreenError, PageChangedError, type ActGuard, type RefreshHost } from './host';
+import { isActionable, isTargetActionable } from './dom';
+import { NotOnScreenError, PageChangedError, TargetRefusedError, type ActGuard, type RefreshHost } from './host';
 import { capAfterSecurityPrompt, effectiveLoginMode, COOL_OFF_MS } from './policy';
 import {
   attemptLimitOf,
@@ -503,7 +503,7 @@ export class RefreshEngine {
         // The same click on the same page did nothing: never click it again.
         if (last && last.selector === action.selector && SAME(last.state, r.state)) return;
         const el = r.page.doc.querySelector(action.selector);
-        if (!el || !isActionable(el)) return;
+        if (!el || !isTargetActionable(el)) return;
         last = { selector: action.selector, state: r.state };
         await this.perform(ctx, action, r.state);
       } catch (e) {
@@ -636,6 +636,9 @@ export class RefreshEngine {
       else if (e instanceof StepFailure) code = e.code;
       // The resolver refused before any value reached the page (vault locked, or a row that does not decrypt).
       else if (e instanceof SecretUnavailableError) code = e.code;
+      // The host refused the control itself before acting (missing, or not drawn on the real
+      // layout): the page is not the one the adapter expects.
+      else if (e instanceof TargetRefusedError) code = 'layout_changed';
       else code = 'host_error';
       // Invariant kept here, not only by the fail sites: session_open means no password went in,
       // and attempts.ts does not count it, so a step that filled one is recorded as layout_changed,
@@ -917,21 +920,10 @@ export class RefreshEngine {
     ]);
     if (form.captcha && captchaValue !== null) fields.push([form.captcha.input, captchaValue, 'Fill CAPTCHA', 'captcha']);
     for (const [selector, value, label, key] of fields) {
-      // Counted before the password is typed: once it is in the page any tap or Enter submits it.
-      const wasCounted = ctx.passwordCounted;
-      if (key === 'password') await this.countPasswordSubmit(ctx);
-      let ok: boolean;
-      try {
-        ok = await this.fillOnSamePage(ctx, state, selector, value, label);
-      } catch (e) {
-        // The vault could not give the password (locked, or the row unreadable), or the bank page was
-        // never on screen to type it: the host refuses before typing anything, so no password reached
-        // the page and the count is taken back.
-        if (key === 'password' && (e instanceof SecretUnavailableError || e instanceof NotOnScreenError)) {
-          await this.uncountPasswordSubmit(ctx, wasCounted);
-        }
-        throw e;
-      }
+      // A password the page draws only after the first step of its sign-in: wait for that step.
+      if (key === 'password' && form.passwordStep) await this.awaitPasswordStep(ctx, form.passwordStep);
+      const opts = key === 'password' ? { countPassword: true, shown: form.passwordStep?.shown } : {};
+      const ok = await this.fillOnSamePage(ctx, state, selector, value, label, opts);
       if (!ok) return; // the page changed under us; the next round looks at it again
     }
     // Marked only once every field of this page is in, as before: a page that changed mid-fill is filled again.
@@ -943,6 +935,20 @@ export class RefreshEngine {
     await this.submitOnce(ctx, state, form.submit, 'Submit login', () => {
       ctx.loginSubmits += 1;
     });
+  }
+
+  /**
+   * A sign-in whose password shows only after its first step (LoginForm.passwordStep): waits,
+   * bounded, until the step shows on the page, then for its opening animation. A step that never
+   * opens ends the login step as layout_changed before the password is counted or typed.
+   */
+  private async awaitPasswordStep(ctx: StepCtx, step: NonNullable<LoginForm['passwordStep']>): Promise<void> {
+    if (typeof step.shown !== 'string' || step.shown === '') fail('layout_changed');
+    this.act(ctx, 'Wait for the password field');
+    const open = await this.host.waitFor({ kind: 'selector', selector: step.shown }, Math.min(PASSWORD_STEP_WAIT_MS, this.opts.userWaitMs), ctx.run.signal);
+    if (!open) fail('layout_changed');
+    const settle = typeof step.settleMs === 'number' && Number.isFinite(step.settleMs) ? Math.min(Math.max(0, step.settleMs), MAX_PASSWORD_STEP_SETTLE_MS) : 0;
+    if (settle > 0) await this.clock.sleep(settle, ctx.run.signal);
   }
 
   /** CAPTCHA tries per window: the engine's cap, lowered by the adapter when its bank needs fewer. */
@@ -1174,17 +1180,43 @@ export class RefreshEngine {
    * notice, and passes a guard so the host refuses if the page changes before
    * it types (a redirect cannot receive a credential). Returns false, without
    * typing, when the page changed (the accidental-Enter case).
+   *
+   * `countPassword`: the field is the password of a bank with an attempt-lock limit. The submit
+   * is counted after the page passed every check here and before the host is asked, and taken
+   * back when the host refused before typing. `shown`: the password step's selector
+   * (LoginForm.passwordStep), which must match on the page it types into.
    */
-  private async fillOnSamePage(ctx: StepCtx, expect: PageState, selector: string, value: string | SecretRef, label: string): Promise<boolean> {
+  private async fillOnSamePage(
+    ctx: StepCtx,
+    expect: PageState,
+    selector: string,
+    value: string | SecretRef,
+    label: string,
+    opts: { countPassword?: boolean; shown?: string } = {},
+  ): Promise<boolean> {
     await this.settle(ctx);
     const now = await this.read(ctx);
     if (!SAME(now.state, expect)) return false;
     const el = now.page.doc.querySelector(selector);
-    if (!el || !isActionable(el)) fail('layout_changed');
+    if (!el || !isTargetActionable(el)) fail('layout_changed');
+    if (opts.shown !== undefined && !now.page.doc.querySelector(opts.shown)) fail('layout_changed');
+    // Counted before the password is typed: once it is in the page any tap or Enter submits it.
+    const wasCounted = ctx.passwordCounted;
+    if (opts.countPassword) await this.countPasswordSubmit(ctx);
     this.act(ctx, label);
     try {
       await this.host.fill(selector, value, this.guard(ctx, now.state), ctx.run.signal);
     } catch (e) {
+      // Refused before anything was typed: the vault could not give the password (locked, or the
+      // row unreadable), the bank page was not on screen, the field is missing or not drawn, or the
+      // page changed or a blocker showed. No password reached the page, so the count is taken back.
+      // Any other failure (a lost bridge, an abort while the host typed) keeps it.
+      if (
+        opts.countPassword &&
+        (e instanceof SecretUnavailableError || e instanceof NotOnScreenError || e instanceof TargetRefusedError || e instanceof PageChangedError)
+      ) {
+        await this.uncountPasswordSubmit(ctx, wasCounted);
+      }
       if (!(e instanceof PageChangedError)) throw e;
       // The host refused on a page that did not change: a blocker showed. Stop rather than
       // resolve and offer the secret again and again. Presence is enough here, on purpose: the
@@ -1208,7 +1240,7 @@ export class RefreshEngine {
     const now = await this.read(ctx);
     if (!SAME(now.state, expect)) return; // The user already submitted on the page
     const btn = now.page.doc.querySelector(submit);
-    if (!btn || !isActionable(btn)) fail('layout_changed');
+    if (!btn || !isTargetActionable(btn)) fail('layout_changed');
     this.act(ctx, label);
     beforeClick?.();
     try {
@@ -1337,7 +1369,7 @@ export class RefreshEngine {
       const open = reader.open(at.page, row.ref);
       if (!open || open.type !== 'click') return fail('layout_changed');
       const el = at.page.doc.querySelector(open.selector);
-      if (!el || !isActionable(el)) fail('layout_changed');
+      if (!el || !isTargetActionable(el)) fail('layout_changed');
       await this.perform(ctx, open, at.state);
       let d = await this.read(ctx);
       if (SAME(d.state, at.state)) {
@@ -1653,6 +1685,10 @@ const LAST4 = /^\d{4}$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 /** Logout is a bank's Logout button and its confirmation. */
 const MAX_LOGOUT_CLICKS = 2;
+/** How long the engine waits for a sign-in's password step to open (LoginForm.passwordStep). */
+const PASSWORD_STEP_WAIT_MS = 10_000;
+/** The most an adapter's passwordStep.settleMs is honoured. */
+const MAX_PASSWORD_STEP_SETTLE_MS = 3_000;
 /** In autofill, a login page with nothing to fill gets at least this long, even late in the login window. */
 const LOGIN_STEP_GRACE_MS = 60_000;
 /** One control on one document: enough for popups the page shows one after another in place. */

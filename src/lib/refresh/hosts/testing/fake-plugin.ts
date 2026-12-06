@@ -5,7 +5,7 @@
  * crossed the bridge (and what did not). Page behaviour comes from the
  * engine's FakeHost, so engine runs work end to end.
  */
-import { PageChangedError, type ActGuard } from '../../host';
+import { PageChangedError, TargetRefusedError, type ActGuard } from '../../host';
 import type { FakeHost } from '../../testing/fake-host';
 import type { BankViewBounds, BankWebViewPlugin, NativeGuard, NativeSnapshot, NativeWindow, ViewInfo } from '../bank-webview-plugin';
 
@@ -68,6 +68,7 @@ export class FakeBankWebViewPlugin implements BankWebViewPlugin {
     } catch (e) {
       if (e instanceof NativeError) throw e;
       if (e instanceof PageChangedError) throw new NativeError('PAGE_CHANGED');
+      if (e instanceof TargetRefusedError) throw new NativeError(e.code);
       // Like the native side: only a code crosses back, never the message.
       throw new NativeError('SCRIPT_ERROR');
     }

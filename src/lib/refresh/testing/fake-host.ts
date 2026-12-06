@@ -5,8 +5,8 @@
  */
 import type { Clock } from '../clock';
 import { abortError } from '../clock';
-import { PageChangedError, type ActGuard, type RefreshHost, type WaitCondition } from '../host';
-import { isActionable, isRendered } from '../dom';
+import { PageChangedError, TargetRefusedError, type ActGuard, type RefreshHost, type WaitCondition } from '../host';
+import { isRendered, isTargetActionable } from '../dom';
 import { isSecretRef, REDACTED, type SecretRef, type SecretResolver } from '../secrets';
 import type { CapturedImage, PageSnapshot, WindowInfo } from '../types';
 
@@ -30,6 +30,12 @@ export interface FakeHostConfig {
   pages: Record<string, FakePage>;
   /** URL to (selector to transition). Clicks with no rule change nothing. */
   clicks?: Record<string, Record<string, Transition>>;
+  /**
+   * URL to (selector to transition) run right after a fill of that field: the page's own script
+   * reacting to the field being focused and typed into (HDFC opens its password step from the
+   * Customer ID field's focus). Fills with no rule change nothing.
+   */
+  fills?: Record<string, Record<string, Transition>>;
   /** URL to final URL, for server redirects on navigate. */
   redirects?: Record<string, string>;
   secrets: SecretResolver;
@@ -112,6 +118,9 @@ export class FakeHost implements RefreshHost {
     w.fields.set(selector, plain);
     this.typed.set(`${w.id}|${selector}`, plain);
     this.log.push({ op: 'fill', url: w.url, selector, value: isSecretRef(value) ? REDACTED : '[value]' });
+    const rule = this.cfg.fills?.[w.url]?.[selector];
+    const outcome = rule ? ('decide' in rule ? rule.decide(w.fields) : rule) : null;
+    if (outcome) this.apply(w, outcome);
   }
 
   async click(selector: string, guard: ActGuard, signal?: AbortSignal): Promise<void> {
@@ -333,11 +342,11 @@ export class FakeHost implements RefreshHost {
     return new DOMParser().parseFromString(this.htmlOf(w), 'text/html').querySelector(selector) !== null;
   }
 
-  /** Like a real host: the target must exist and be showing and enabled. */
+  /** Like a real host: the target must exist and be showing and enabled, or it is refused before acting. */
   private requireElement(w: FakeWindow, selector: string): void {
     const el = this.cfg.pages[w.content ?? w.url] ? new DOMParser().parseFromString(this.htmlOf(w), 'text/html').querySelector(selector) : null;
-    if (!el) throw new Error('element not found');
-    if (!isActionable(el)) throw new Error('element not actionable');
+    if (!el) throw new TargetRefusedError('NOT_FOUND');
+    if (!isTargetActionable(el)) throw new TargetRefusedError('NOT_ACTIONABLE');
   }
 }
 

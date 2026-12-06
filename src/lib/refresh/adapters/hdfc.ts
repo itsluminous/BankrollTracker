@@ -55,6 +55,9 @@ const SEL = {
   username: 'input[aria-label="Enter Customer ID/User ID"]',
   password: 'input[aria-label="Enter Password"]',
   loginButton: 'input#kc-login', // real page (an input type=submit, value Login); the engine clicks it in auto only
+  // Real page: the password sits in a step the page draws at opacity 0 until the Customer ID field
+  // gets focus (global.min.js removes slide-collapsed from every .login-step-2 then, and on submit).
+  passwordSlide: '#password-slide-wrapper',
   error: '[data-role="error"], [role="alert"]', // guess
   info: '[data-role="info"], [role="status"]', // guess
   // Sign-in steps the app taps in autofill and auto (names from HDFC.py, attributes guessed).
@@ -139,6 +142,11 @@ const SMS_INDEX = 1;
  * each; its 25-round cap keeps a list that never loads under the 5-minute window (about 4 min).
  */
 const LIST_WAIT_MS = 10_000;
+/**
+ * HDFC's password step opens with a 0.35 s animation (opacity and height, global.min.css); typing
+ * waits a little longer than that. HDFC.py waited 500 ms between the two fields too.
+ */
+const PASSWORD_STEP_SETTLE_MS = 500;
 
 function text(el: Element | null | undefined): string {
   return (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
@@ -513,6 +521,12 @@ export const hdfcAdapter: BankAdapter = {
     const form: LoginForm = { submit: SEL.loginButton };
     if (doc.querySelector(SEL.username)) form.username = SEL.username;
     if (doc.querySelector(SEL.password)) form.password = SEL.password;
+    // The real page's two-step sign-in: the password is typed only once its step is open. The
+    // engine's Customer ID fill gives the field the focus that opens it (no Login tap: that stays
+    // the person's in autofill, and is the engine's one tap in auto, after the password).
+    if (form.password && doc.querySelector(`${SEL.passwordSlide} ${SEL.password}`)) {
+      form.passwordStep = { shown: `${SEL.passwordSlide}:not(.slide-collapsed) ${SEL.password}`, settleMs: PASSWORD_STEP_SETTLE_MS };
+    }
     return form.username || form.password ? form : null;
   },
 

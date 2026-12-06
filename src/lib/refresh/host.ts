@@ -14,7 +14,7 @@ import type { SecretRef } from './secrets';
  * host, and for a fill it must come after the SecretRef is resolved, right
  * before typing, so a redirect at any point before the keystrokes cannot
  * receive a credential. Fill and click must also refuse a target that is not
- * visible and enabled (computed style, not just markup).
+ * visible and enabled (computed style, not just markup), with TargetRefusedError.
  */
 export interface ActGuard {
   origin: string;
@@ -43,6 +43,20 @@ export class NotOnScreenError extends Error {
   constructor(aborted = false) {
     super(aborted ? 'Aborted' : 'The bank page was not on screen');
     this.name = aborted ? 'AbortError' : 'NotOnScreenError';
+  }
+}
+
+/**
+ * The host refused the target itself before acting: it is not on the page (NOT_FOUND), or the real
+ * layout does not draw it or it is disabled (NOT_ACTIONABLE: computed display, visibility or
+ * opacity, no box). Nothing was typed, clicked or captured, and for a fill a SecretRef was not
+ * typed. The engine records the step as layout_changed (the page is not what the adapter
+ * expected) and takes back a password submit it counted for that fill.
+ */
+export class TargetRefusedError extends Error {
+  constructor(readonly code: 'NOT_FOUND' | 'NOT_ACTIONABLE') {
+    super(`The bank page has no such control showing (${code})`);
+    this.name = 'TargetRefusedError';
   }
 }
 

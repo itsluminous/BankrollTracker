@@ -23,10 +23,12 @@
  *   once the page is on screen. A refusal in the moment between the check
  *   and the call waits again. If the wait ends (visibleWaitMs) or the run is
  *   aborted during it, NotOnScreenError: nothing was sent.
+ * - Missing or undrawn target: native refuses fill, click and captureRect with
+ *   NOT_FOUND or NOT_ACTIONABLE before acting; the host reports TargetRefusedError.
  */
 import type { BankAdapter } from '../adapter';
 import { abortError, isAbortError, systemClock, type Clock } from '../clock';
-import { NotOnScreenError, PageChangedError, type ActGuard, type RefreshHost, type WaitCondition } from '../host';
+import { NotOnScreenError, PageChangedError, TargetRefusedError, type ActGuard, type RefreshHost, type WaitCondition } from '../host';
 import { isSecretRef, type SecretRef, type SecretResolver } from '../secrets';
 import type { CapturedImage, PageSnapshot, WindowInfo } from '../types';
 import type { BankViewBounds, BankWebViewPlugin, NativeGuard, ViewInfo } from './bank-webview-plugin';
@@ -88,13 +90,18 @@ function codeOf(e: unknown): string {
   return typeof c === 'string' && /^[A-Z_]{2,40}$/.test(c) ? c : 'UNKNOWN';
 }
 
-/** A native rejection as an engine error. The native message is never reused. */
+/**
+ * A native rejection as an engine error. The native message is never reused. NOT_FOUND and
+ * NOT_ACTIONABLE come only from the fill, click and capture scripts, which return them before
+ * touching the page: the target is missing or the real layout does not draw it (TargetRefusedError).
+ */
 function mapError(e: unknown): Error {
   if (isAbortError(e)) return e as Error;
-  if (e instanceof PageChangedError || e instanceof OutOfScopeError || e instanceof BankWebViewError) return e;
+  if (e instanceof PageChangedError || e instanceof OutOfScopeError || e instanceof BankWebViewError || e instanceof TargetRefusedError) return e;
   const code = codeOf(e);
   if (code === 'PAGE_CHANGED') return new PageChangedError();
   if (code === 'OUT_OF_SCOPE') return new OutOfScopeError();
+  if (code === 'NOT_FOUND' || code === 'NOT_ACTIONABLE') return new TargetRefusedError(code);
   return new BankWebViewError(code);
 }
 

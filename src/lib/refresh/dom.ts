@@ -15,6 +15,28 @@ export function isActionable(el: Element): boolean {
   return true;
 }
 
+/**
+ * A control the engine may fill or click: isActionable, and not undrawn by its own or an
+ * ancestor's style, as the phone host judges it (ScriptBuilder ACTIONABLE): display none,
+ * visibility hidden or collapse, or opacity 0. On a parsed snapshot (no CSS, no window) only
+ * inline styles can say so; on a live document computed style is read too. The host still
+ * decides on the real layout. Only for targets: adapters keep isActionable for what a page
+ * shows, so a prompt that is fading in (opacity 0 at its start) still counts as showing.
+ */
+export function isTargetActionable(el: Element): boolean {
+  if (!isActionable(el)) return false;
+  const view = el.ownerDocument?.defaultView ?? null;
+  for (let n: Element | null = el; n; n = n.parentElement) {
+    const style = (n.getAttribute('style') ?? '').replace(/\s+/g, '').toLowerCase();
+    if (style.includes('visibility:collapse') || /(^|;)opacity:(?=[\d.])0*\.?0*%?(;|$|!)/.test(style)) return false;
+    if (view && typeof view.getComputedStyle === 'function') {
+      const s = view.getComputedStyle(n);
+      if (s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse' || parseFloat(s.opacity) === 0) return false;
+    }
+  }
+  return true;
+}
+
 /** Elements that draw a box of their own even when empty. */
 const SELF_DRAWN = new Set(['img', 'input', 'button', 'select', 'textarea', 'svg', 'canvas', 'iframe', 'video', 'object', 'embed', 'progress', 'meter', 'hr']);
 
