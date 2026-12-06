@@ -43,9 +43,10 @@ describe('bankLogoKey', () => {
     }
   });
 
-  it('does not use the internal key as a name', () => {
-    // "central" is a key, not a name anyone writes.
+  it('matches names and aliases, not internal keys', () => {
+    // "central" and "bom" are keys only; nobody writes them as a bank name.
     expect(bankLogoKey('central')).toBeNull();
+    expect(bankLogoKey('bom')).toBeNull();
   });
 
   it('gives the file under the site root, or null', () => {
@@ -71,7 +72,8 @@ describe('the committed logo pack', () => {
       expect(svg).not.toMatch(/<script|<foreignObject|<image|<iframe|<!DOCTYPE|<!ENTITY|@import|javascript:/i);
       expect(svg).not.toMatch(/\son[a-z]+\s*=/i);
       // The only URL allowed is the SVG namespace; references are same-file #ids.
-      expect(svg.replace('xmlns="http://www.w3.org/2000/svg"', '')).not.toMatch(/https?:|\/\//);
+      const withoutNamespaces = svg.replace(/xmlns(?::[a-z]+)?="http:\/\/www\.w3\.org\/[^"]*"/g, '');
+      expect(withoutNamespaces).not.toMatch(/https?:|\/\//);
       for (const m of svg.matchAll(/(?:href="|url\()([^")]*)/g)) expect(m[1]).toMatch(/^#[A-Za-z0-9_-]+$/);
       expect(Buffer.byteLength(svg)).toBeLessThanOrEqual(80 * 1024);
     }

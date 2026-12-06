@@ -8,8 +8,11 @@ import { OthersLogo } from './logos/OthersLogo';
 const SIZES = {
   /** Account and login cards. */
   md: 'h-10 w-10 p-1.5',
-  /** Inline, next to a bank name in a picker. */
-  sm: 'h-5 w-5 p-0.5',
+  /**
+   * Inline, next to a bank name in a picker. The padding keeps a square logo's
+   * corners inside the round disc (14px square, 20px circle).
+   */
+  sm: 'h-5 w-5 p-[3px]',
 } as const;
 
 /**
