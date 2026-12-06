@@ -230,6 +230,7 @@
       "vault_locked": "The vault was locked, so the saved login was not filled.",
       "credentials_unreadable": "The saved login could not be decrypted, so nothing was filled. Edit or re-add it in Settings.",
       "host_error": "The bank page could not be driven.",
+      "page_not_loaded": "The bank's page did not finish loading within 3 minutes (its site was slow).",
       "no_adapter": "This app version cannot read this bank yet.",
       "user_skipped": "Skipped.",
       "cancelled": "Stopped before it ran.",

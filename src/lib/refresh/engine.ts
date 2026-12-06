@@ -27,6 +27,7 @@ import type {
   LoginMode,
   LoginTarget,
   PageNotice,
+  PageSnapshot,
   RunMode,
   RunStatus,
   StepStatus,
@@ -64,6 +65,11 @@ export interface EngineOptions {
   storeAttempts: number;
   /** After the engine submits, how long a bank that checks by XHR gets to change the page. */
   submitResponseMs: number;
+  /**
+   * How long a page still loading (the host refuses to read it) may take before the step fails as
+   * page_not_loaded. PNB's login page waits on a slow script of the bank's for 30 s to over 90 s.
+   */
+  pageLoadMs: number;
 }
 
 export const DEFAULT_ENGINE_OPTIONS: EngineOptions = {
@@ -76,6 +82,7 @@ export const DEFAULT_ENGINE_OPTIONS: EngineOptions = {
   coolOffMs: COOL_OFF_MS,
   storeAttempts: 3,
   submitResponseMs: 30_000,
+  pageLoadMs: 180_000,
 };
 
 export interface RunInput {
@@ -1644,7 +1651,7 @@ export class RefreshEngine {
    */
   private async read(ctx: StepCtx, signal: AbortSignal = ctx.run.signal, follow = true): Promise<Read> {
     if (follow) await this.followNewWindows(ctx, signal);
-    let snap = await this.host.snapshot(signal);
+    let snap = await this.snapshotLoaded(ctx, signal);
     for (let i = 0; i < 3 && snap.url === 'about:blank'; i++) {
       await this.host.waitFor({ kind: 'idle' }, this.opts.settleMs, signal);
       snap = await this.host.snapshot(signal);
@@ -1657,6 +1664,32 @@ export class RefreshEngine {
       c,
       state: { loadId: snap.loadId, navSeq: snap.navSeq, view: c.view, notice: c.notice, origin: originOf(snap.url) as string, shape: shapeOf(page.doc) },
     };
+  }
+
+  /**
+   * Snapshots the focused window once its page is there. The host refuses to read a window that is
+   * still loading (PageChangedError, after its own short wait); a bank page that is slow to arrive
+   * (PNB's login page waits on a slow script of the bank's before it draws anything) is waited for,
+   * bounded by pageLoadMs, with the bar saying so, instead of failing the step as host_error. A page
+   * that never arrives fails the step as page_not_loaded. Nothing is typed or tapped meanwhile.
+   */
+  private async snapshotLoaded(ctx: StepCtx, signal: AbortSignal): Promise<PageSnapshot> {
+    const end = this.clock.now() + this.opts.pageLoadMs;
+    let told = false;
+    for (;;) {
+      try {
+        return await this.host.snapshot(signal);
+      } catch (e) {
+        if (!(e instanceof PageChangedError) || signal.aborted) throw e;
+      }
+      const left = end - this.clock.now();
+      if (left <= 0) fail('page_not_loaded');
+      if (!told) {
+        this.act(ctx, `Wait for ${ctx.adapter.displayName}'s page to load`);
+        told = true;
+      }
+      await this.host.waitFor({ kind: 'idle' }, Math.min(left, this.opts.settleMs), signal);
+    }
   }
 
   /**
