@@ -84,6 +84,9 @@ describe('Settings list', () => {
     expect(pnb.textContent).toContain('3456');
     expect(pnb.textContent).toContain('settings.usernameLocked');
     expect(document.body.textContent).not.toContain('0310');
+    // Each card carries its bank's bundled logo.
+    expect(within(pnb).getByRole('img', { name: 'PNB' })).toHaveAttribute('src', '/bank-logos/pnb.svg');
+    expect(within(screen.getByTestId(`login-card-${HDFC_ID}`)).getByRole('img', { name: 'HDFC' })).toHaveAttribute('src', '/bank-logos/hdfc.svg');
 
     await act(async () => vaultApi.unlock(PASS, true));
     await waitFor(() => expect(pnb.textContent).toContain('settings.usernameMasked'));

@@ -11,12 +11,6 @@ jest.mock('@/hooks/use-toast', () => ({
   }),
 }));
 
-// Mock the BankLogo component
-jest.mock('@/components/bank-logo', () => ({
-  BankLogo: ({ bankName }: { bankName: string }) => (
-    <div data-testid={`bank-logo-${bankName}`}>{bankName}</div>
-  ),
-}));
 
 describe('DailyView', () => {
   const onEdit = jest.fn();
@@ -50,6 +44,12 @@ describe('DailyView', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+  });
+
+  it('shows each account\'s bank logo next to its name', () => {
+    render(<DailyView record={mockRecord} onEdit={onEdit} />);
+    expect(screen.getByRole('img', { name: 'HDFC' })).toHaveAttribute('src', '/bank-logos/hdfc.svg');
+    expect(screen.getByRole('img', { name: 'SBI' })).toHaveAttribute('src', '/bank-logos/sbi.svg');
   });
 
   it('renders the total combined balance', () => {

@@ -117,3 +117,12 @@ describe('AccountEditDialog saving', () => {
     expect(screen.getByTestId('save-error')).toBeInTheDocument();
   });
 });
+
+describe('AccountEditDialog bank picker', () => {
+  it('shows the selected bank with its logo', () => {
+    renderDialog();
+    const trigger = screen.getByRole('combobox');
+    expect(trigger).toHaveTextContent('PNB');
+    expect(trigger.querySelector('img')).toHaveAttribute('src', '/bank-logos/pnb.svg');
+  });
+});

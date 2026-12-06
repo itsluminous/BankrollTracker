@@ -41,6 +41,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "./ui/tooltip"
+import { BankNameWithLogo } from "@/components/bank-logo"
 import { DatePicker } from "./ui/date-picker"
 import { useTranslation } from "react-i18next"
 import { balancesById, keepStoredNegativeOnly, rupeeAmount } from "./amount-schema"
@@ -201,11 +202,11 @@ export function AccountEditDialog({ account, selectedDate, open, onOpenChange, o
                         </SelectTrigger>
                       </FormControl>
                       <SelectContent>
-                        <SelectItem value="HDFC">HDFC</SelectItem>
-                        <SelectItem value="SBI">SBI</SelectItem>
-                        <SelectItem value="PNB">PNB</SelectItem>
-                        <SelectItem value="ICICI">ICICI</SelectItem>
-                        <SelectItem value="Others">Others</SelectItem>
+                        <SelectItem value="HDFC"><BankNameWithLogo bankName="HDFC" /></SelectItem>
+                        <SelectItem value="SBI"><BankNameWithLogo bankName="SBI" /></SelectItem>
+                        <SelectItem value="PNB"><BankNameWithLogo bankName="PNB" /></SelectItem>
+                        <SelectItem value="ICICI"><BankNameWithLogo bankName="ICICI" /></SelectItem>
+                        <SelectItem value="Others"><BankNameWithLogo bankName="Others" /></SelectItem>
                       </SelectContent>
                     </Select>
                     <FormMessage />

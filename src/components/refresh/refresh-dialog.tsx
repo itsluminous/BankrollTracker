@@ -182,6 +182,7 @@ export function RefreshDialog({ open, onOpenChange, controller, platform, clock,
             smsAutofill={platform?.smsAutofill}
             onAnswer={controller.answer}
             onSkip={(id) => void controller.skip(id)}
+            bankOf={(id) => controller.logins.find((l) => l.id === id)?.bank}
           />
         )}
 

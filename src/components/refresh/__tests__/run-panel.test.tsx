@@ -96,4 +96,26 @@ describe('RunPanel', () => {
     expect(screen.getByTestId('step-s-x')).toHaveTextContent('Step for ••••1234');
     expect(screen.getByTestId('step-s-x')).not.toHaveTextContent('FDs');
   });
+
+  it('puts the login\'s bank logo before its label when the bank is known', () => {
+    const s = step({});
+    render(
+      <RunPanel
+        view={viewOf(started([s]))}
+        clock={new FakeClock()}
+        BankPage={TestBankPage}
+        onAnswer={() => true}
+        onSkip={() => undefined}
+        bankOf={(id) => (id === LOGIN ? 'PNB' : undefined)}
+      />,
+    );
+    const row = screen.getByTestId(`row-${LOGIN}`);
+    expect(row.querySelector('img')).toHaveAttribute('src', '/bank-logos/pnb.svg');
+    expect(row.querySelector('img')).toHaveAttribute('alt', 'PNB');
+  });
+
+  it('shows no logo when it is not told the bank', () => {
+    show(viewOf(started([step({})])));
+    expect(screen.getByTestId(`row-${LOGIN}`).querySelector('[data-testid="bank-logo"]')).toBeNull();
+  });
 });

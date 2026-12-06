@@ -14,6 +14,7 @@ import { Progress } from '@/components/ui/progress';
 import { CodePrompt, Countdown } from './code-prompt';
 import { stepText } from './step-text';
 import { LoginBlockNotice } from './login-block-notice';
+import { BankLogo } from '@/components/bank-logo';
 import type { BlockView } from '@/hooks/use-refresh-controller';
 
 const ROW_BADGE: Record<RowStatus, string> = {
@@ -51,15 +52,21 @@ export interface RunPanelProps {
   smsAutofill?: SmsAutofill;
   onAnswer: (stepId: string, value: string) => boolean;
   onSkip: (stepId: string) => void;
+  /** The bank of a login (its Settings bank id, for example "PNB"), for the row's logo. */
+  bankOf?: (bankLoginId: string) => string | undefined;
 }
 
-function LoginRowCard({ row, view, clock, smsAutofill, onAnswer, onSkip }: { row: LoginRow } & Omit<RunPanelProps, 'BankPage'>) {
+function LoginRowCard({ row, view, clock, smsAutofill, onAnswer, onSkip, bankOf }: { row: LoginRow } & Omit<RunPanelProps, 'BankPage'>) {
   const { t } = useTranslation();
   const prompt = view.prompt && view.prompt.bankLoginId === row.bankLoginId ? view.prompt : null;
+  const bank = bankOf?.(row.bankLoginId);
   return (
     <li className="space-y-2 rounded-md border bg-card p-3" data-testid={`row-${row.bankLoginId}`}>
       <div className="flex items-center justify-between gap-2">
-        <span className="font-medium">{row.label}</span>
+        <span className="flex min-w-0 items-center gap-2">
+          {bank !== undefined && <BankLogo bankName={bank} size="sm" />}
+          <span className="font-medium">{row.label}</span>
+        </span>
         <Badge className={cn('whitespace-nowrap', ROW_BADGE[row.status])} data-testid="row-badge" data-status={row.status}>{t(`refresh.status.${row.status}`)}</Badge>
       </div>
       <ul className="space-y-1 text-sm">

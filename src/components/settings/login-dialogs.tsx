@@ -21,6 +21,7 @@ import { Separator } from '@/components/ui/separator';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { SUPPORTED_BANKS } from '@/lib/settings/banks';
+import { BankNameWithLogo } from '@/components/bank-logo';
 import { toSettingsError, type SettingsErrorCode } from '@/lib/settings/errors';
 import { ErrorNote, SecretField } from '@/components/vault/vault-dialogs';
 import type { LoginDraft } from './use-bank-logins';
@@ -146,7 +147,7 @@ export function LoginDialog({ open, onOpenChange, initial, usernameUnknown, onSu
                       <SelectContent>
                         {SUPPORTED_BANKS.map((b) => (
                           <SelectItem key={b} value={b}>
-                            {b}
+                            <BankNameWithLogo bankName={b} />
                           </SelectItem>
                         ))}
                       </SelectContent>
