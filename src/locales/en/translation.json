@@ -325,7 +325,7 @@
       "enterHint": "Enter does not submit. Tap Submit when the code is complete.",
       "onPage_otp": "The OTP goes on the bank page. Type or check it there, then tap the bank's own button.",
       "onPage_captcha": "The CAPTCHA goes on the bank page. Type or check it there, then tap the bank's own button.",
-      "onPageAppFinishes_captcha": "Type the CAPTCHA on the bank page. The app then types your password and taps Log In for you. Do not tap Log In yourself."
+      "onPageAppFinishes_captcha": "Type the CAPTCHA on the bank page. The app then types your password and taps Log In for you. Do not tap Log In or Refresh: each counts as a login try."
     },
     "security": {
       "title": "{{bank}} showed a security prompt",

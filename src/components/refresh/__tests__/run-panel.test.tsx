@@ -76,7 +76,7 @@ describe('RunPanel', () => {
       clock,
     );
     const p = screen.getByTestId('on-page-prompt');
-    expect(p).toHaveTextContent('Type the CAPTCHA on the bank page. The app then types your password and taps Log In for you. Do not tap Log In yourself.');
+    expect(p).toHaveTextContent('Type the CAPTCHA on the bank page. The app then types your password and taps Log In for you. Do not tap Log In or Refresh: each counts as a login try.');
     expect(p).not.toHaveTextContent("tap the bank's own button");
     expect(screen.getByTestId('bank-page')).toHaveAttribute('data-interactive', 'true');
     expect(screen.queryByLabelText('CAPTCHA')).toBeNull();

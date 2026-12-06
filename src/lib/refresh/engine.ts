@@ -1141,7 +1141,8 @@ export class RefreshEngine {
         this.cleared(ctx, 'timeout');
         fail('captcha_timeout');
       }
-      let filled: boolean;
+      // null: the wait could not run, so the field was not observed either way.
+      let filled: boolean | null;
       try {
         filled = await this.host.waitFor({ kind: 'filled', selector: onPage.input, minLength: onPage.length }, Math.min(this.opts.pollMs, left), ctx.run.signal);
       } catch (e) {
@@ -1150,7 +1151,7 @@ export class RefreshEngine {
           throw e;
         }
         // A wait that could not run (the field selector refused, the window closed): look at the page.
-        filled = false;
+        filled = null;
         if (e instanceof TargetRefusedError) {
           this.cleared(ctx, 'cancelled');
           fail('layout_changed');
@@ -1171,7 +1172,9 @@ export class RefreshEngine {
           state.attempts += 1;
           return null;
         }
-        continue; // transient host error: keep waiting
+        // Transient host error: pause, then keep waiting.
+        await this.clock.sleep(Math.min(this.opts.pollMs, Math.max(0, deadline - this.clock.now())), ctx.run.signal);
+        continue;
       }
       if (!SAME(now.state, r.state)) {
         this.cleared(ctx, 'page_moved_on');
@@ -1179,13 +1182,13 @@ export class RefreshEngine {
         state.attempts += 1; // The person submitted on the bank page
         return null;
       }
-      if (!filled) seenNotFull = true;
-      else if (seenNotFull) {
+      if (filled === false) seenNotFull = true;
+      else if (filled === true && seenNotFull) {
         this.cleared(ctx, 'answered');
         await this.setStatus(ctx.run, ctx.step, { status: 'running' });
         state.attempts += 1;
         return { value: null, state: now.state };
-      } else {
+      } else if (filled === true) {
         // Full, but not yet seen empty: the wait answers at once, so pause before looking again.
         await this.clock.sleep(Math.min(this.opts.pollMs, Math.max(0, deadline - this.clock.now())), ctx.run.signal);
       }

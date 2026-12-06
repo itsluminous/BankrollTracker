@@ -266,6 +266,9 @@ public class BankWebViewInstrumentedTest {
         assertFalse("the value never leaves the page", String.valueOf(full.data).contains("ABC123"));
         assertEquals(Collections.singleton("ok"), full.data.keySet());
         assertEquals(Boolean.FALSE, call(r -> c.waitFilled("#nope", 1, 600, r)).data.get("ok"));
+        // A password field always answers false, however much it holds.
+        assertNull(call(r -> c.fill("#pwd", SECRET, g, r)).code);
+        assertEquals(Boolean.FALSE, call(r -> c.waitFilled("#pwd", 1, 600, r)).data.get("ok"));
         assertEquals(Codes.BAD_SELECTOR, call(r -> c.waitFilled("##", 1, 600, r)).code);
         // Nothing moved: the same document is still showing, so the guard still works.
         assertNull(call(r -> c.click("#submit", g, r)).code);

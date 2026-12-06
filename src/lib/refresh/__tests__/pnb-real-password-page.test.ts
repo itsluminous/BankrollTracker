@@ -176,7 +176,8 @@ describe('PNB real password + CAPTCHA page through the engine (auto)', () => {
     expect(r.fills()).toEqual([SEL_USER, SEL_PASSWORD, SEL_CAPTCHA]);
     expect(r.clicks().slice(0, 1)).toEqual([SEL_CONTINUE]);
     expect(r.clicks().filter((s) => s !== SEL_CONTINUE)).toHaveLength(1);
-    expect(stepCodes(summary)[0]).not.toBe('login=failed(host_error)');
+    // The fake bank has no page after Log In, so the same page back reads as the password refused.
+    expect(stepCodes(summary)[0]).toBe('login=failed(login_rejected)');
   });
 
   describe.each([
@@ -201,7 +202,8 @@ describe('PNB real password + CAPTCHA page through the engine (auto)', () => {
       // The app never types the CAPTCHA itself: the person did.
       expect(r.fills()).toEqual([SEL_USER, SEL_PASSWORD]);
       expect(r.clicks().filter((s) => s !== SEL_CONTINUE)).toHaveLength(1);
-      expect(stepCodes(summary)[0]).not.toBe('login=failed(host_error)');
+      // The fake bank has no page after Log In, so the same page back reads as the password refused.
+    expect(stepCodes(summary)[0]).toBe('login=failed(login_rejected)');
     });
 
     it('if the person never types it, the login times out with no password typed and no submit counted', async () => {
@@ -273,7 +275,7 @@ describe('PNB real password + CAPTCHA page through the engine (auto)', () => {
     await r.run();
     expect(r.fills()).toEqual([SEL_USER]);
     expect(r.events.some((e) => e.type === 'needs_user_cleared' && e.outcome === 'page_moved_on')).toBe(true);
-    expect(await r.refusedSubmits()).toBeGreaterThanOrEqual(1);
+    expect(await r.refusedSubmits()).toBe(1);
   });
 
   it('in "I type the login" nothing is typed, no CAPTCHA picture is copied and nothing is tapped', async () => {
