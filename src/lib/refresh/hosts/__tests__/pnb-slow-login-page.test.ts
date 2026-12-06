@@ -95,12 +95,13 @@ describe('PNB login page that is slow to arrive', () => {
     const continueAt = Math.max(...r.acted);
     // 3 minutes of waiting plus the settle and the host's own retry around it (4 minutes here); a second
     // wait would make it 7.
-    expect(r.clock.now() - continueAt).toBeLessThan(5 * 60_000);
+    expect(r.clock.now() - continueAt).toBeLessThanOrEqual(4 * 60_000 + 15_000);
   });
 
   it('gives a later slow page its own wait once the timed-out page arrived', async () => {
-    // The password page comes 3 2/3 minutes after Continue: past the bound, but while the submit's
-    // own wait still polls, so the step goes on; the OTP page after it is slow too and is waited for.
+    // The password page comes 3 2/3 minutes after Continue: just past the 3-minute wait, which fails
+    // that read; the submit's wait takes the failure as "moved on", and the next read (after a
+    // settle) finds the page. The OTP page after it is slow too and must get a wait of its own.
     const r = slowPnb(0, 220_000, 120_000);
     const summary = await r.run();
     expect(stepCodes(summary)[0]).toBe('login=done');

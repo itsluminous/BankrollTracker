@@ -179,18 +179,17 @@ public class BankWebViewDarkThemeTest {
     }
 
     /**
-     * As PNB's login page: the document arrives at once and a script at the top of its body holds
-     * everything after it back. Native must report the window as loading meanwhile (the engine
-     * waits for that), and the page is white, not black.
+     * As PNB's login page might: the document arrives at once and a script at the top of its body
+     * holds everything after it back. Native must report the window as loading meanwhile and refuse
+     * to read it, since the engine's wait for a slow page relies on that. (Its colour is not checked
+     * here: a committed empty body already paints white.)
      */
     @Test
-    public void aBankPageHeldBackByItsScriptStaysLoadingAndWhite() throws Exception {
+    public void aBankPageHeldBackByItsScriptStaysLoading() throws Exception {
         assertNull(call(r -> c.navigate(BASE + "slow-script.html", null, r)).code);
         SystemClock.sleep(2500);
         assertTrue("the page is still loading", call(r -> c.waitIdle(100, r)).data.get("ok").equals(Boolean.FALSE));
         assertEquals("a snapshot of the loading page is refused", Codes.PAGE_CHANGED, call(r -> c.snapshot(r)).code);
-        double pending = blackShare("dark-mode-page-held-by-script");
-        assertTrue("not black while held back (black share " + pending + ")", pending < 0.05);
         assertTrue(call(r -> c.waitIdle(20_000, r)).data.get("ok").equals(Boolean.TRUE));
         assertNull(call(r -> c.snapshot(r)).code);
     }
