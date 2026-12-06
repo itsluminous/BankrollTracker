@@ -58,6 +58,8 @@ public class BankWebViewInstrumentedTest {
     private final List<String> events = Collections.synchronizedList(new ArrayList<>());
     /** Hosts of every main-frame request the controller let through to the network layer. */
     private final List<String> passedOn = Collections.synchronizedList(new ArrayList<>());
+    /** Path, query and Referer ("-" when none) of every main-frame request the controller let through. */
+    private final List<String> mainFrame = Collections.synchronizedList(new ArrayList<>());
 
     private interface Op {
         void run(BankWebViewController.Result r);
@@ -117,7 +119,14 @@ public class BankWebViewInstrumentedTest {
         onMain(() -> {
             c = new BankWebViewController(activity, ((BridgeActivity) activity).getBridge().getWebView(),
                 (name, id) -> events.add(name + ":" + id), req -> {
-                    if (req.isForMainFrame()) passedOn.add(req.getUrl().getHost());
+                    if (req.isForMainFrame()) {
+                        passedOn.add(req.getUrl().getHost());
+                        String ref = null;
+                        for (Map.Entry<String, String> h : req.getRequestHeaders().entrySet()) {
+                            if ("referer".equalsIgnoreCase(h.getKey())) ref = h.getValue();
+                        }
+                        mainFrame.add(req.getUrl().getPath() + "?" + req.getUrl().getQuery() + " " + (ref == null ? "-" : ref));
+                    }
                     return loader.shouldInterceptRequest(req.getUrl());
                 });
             c.setVisible(true);
@@ -667,6 +676,85 @@ public class BankWebViewInstrumentedTest {
         assertFalse(onMainGet(() -> c.onScreen()));
         assertEquals(Codes.NOT_VISIBLE, call(r -> c.fill("#user", SECRET, g, r)).code);
         onMain(() -> c.setBounds(null));
+    }
+
+    /** The requests for `page` (path ending, with `query`) seen so far, as "path?query referer". */
+    private List<String> requestsFor(String page, String query) {
+        List<String> out = new ArrayList<>();
+        synchronized (mainFrame) {
+            for (String m : mainFrame) if (m.startsWith("/assets/bankwebview/" + page + "?" + query + " ")) out.add(m);
+        }
+        return out;
+    }
+
+    @Test
+    public void aGuardedNavigateStartsFromThePageLikeATapOnALink() throws Exception {
+        // PNB ended the session when its Account Summary link was opened with loadUrl (v0.1.4): a
+        // navigation started from outside the page. The page must start it, so the request carries
+        // the page's Referer, as a person's tap on the link does.
+        open("home.html");
+        Map<String, Object> snap = waitFor("home.html");
+        assertNull(call(r -> c.navigate(BASE + "child.html?n=ref", guardOf(snap, Collections.singletonList("#banner")), r)).code);
+        waitFor("child.html");
+        List<String> reqs = requestsFor("child.html", "n=ref");
+        assertEquals(reqs.toString(), 1, reqs.size());
+        assertTrue("the request carries the page's Referer: " + reqs, reqs.get(0).endsWith(" " + BASE + "home.html")
+            || reqs.get(0).endsWith(" " + ORIGIN + "/"));
+        // Still refused on a page that changed since the read, and out of scope stays out of scope.
+        assertEquals(Codes.PAGE_CHANGED, call(r -> c.navigate(BASE + "home.html", guardOf(snap, Collections.<String>emptyList()), r)).code);
+        Map<String, Object> child = waitFor("child.html");
+        assertEquals(Codes.OUT_OF_SCOPE, call(r -> c.navigate("https://example.com/x", guardOf(child, Collections.<String>emptyList()), r)).code);
+    }
+
+    @Test
+    public void aGuardedNavigateCanReturnBeforeTheRequestIsSeen() throws Exception {
+        // Measures the window the engine must not act in: right after navigate returns, does
+        // waitIdle say idle while the snapshot still shows the page the navigation left? Reported,
+        // not asserted (timing varies by device); the engine waits for the window to leave the page.
+        int stale = 0;
+        int runs = 15;
+        for (int i = 0; i < runs; i++) {
+            open("home.html");
+            Map<String, Object> snap = waitFor("home.html");
+            final int n = i;
+            Res nav = new Res();
+            Res idle = new Res();
+            Res after = new Res();
+            activity.runOnUiThread(() -> c.navigate(BASE + "child.html?race=" + n, guardOf(snap, Collections.singletonList("#banner")), new BankWebViewController.Result() {
+                @Override
+                public void ok(Map<String, Object> d) {
+                    nav.ok(d);
+                    // As the engine does next: wait for idle, then read.
+                    c.waitIdle(0, new BankWebViewController.Result() {
+                        @Override
+                        public void ok(Map<String, Object> d2) {
+                            idle.ok(d2);
+                            c.snapshot(after);
+                        }
+
+                        @Override
+                        public void fail(String code) {
+                            idle.fail(code);
+                            after.fail(code);
+                        }
+                    });
+                }
+
+                @Override
+                public void fail(String code) {
+                    nav.fail(code);
+                    idle.fail(code);
+                    after.fail(code);
+                }
+            }));
+            assertTrue(after.done.await(30, TimeUnit.SECONDS));
+            assertNull(nav.code);
+            boolean idleSaid = idle.data != null && Boolean.TRUE.equals(idle.data.get("ok"));
+            boolean oldPage = after.data != null && String.valueOf(after.data.get("url")).endsWith("home.html");
+            if (idleSaid && oldPage && snap.get("loadId").equals(after.data.get("loadId"))) stale++;
+            waitFor("child.html");
+        }
+        android.util.Log.i("BankWebViewRace", "stale reads right after navigate: " + stale + " of " + runs);
     }
 
     @Test

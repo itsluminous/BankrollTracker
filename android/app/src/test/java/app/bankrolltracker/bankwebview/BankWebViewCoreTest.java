@@ -116,6 +116,7 @@ public class BankWebViewCoreTest {
             ScriptBuilder.fill("https://bank.example", "123.4", sel, val, blockers, ORIGINS),
             ScriptBuilder.click("https://bank.example", "123.4", sel, blockers, ORIGINS),
             ScriptBuilder.blockers("https://bank.example", "123.4", blockers),
+            ScriptBuilder.navigate("https://bank.example", "123.4", "https://bank.example/next');x('", blockers, ORIGINS),
             ScriptBuilder.hasSelector("https://bank.example", sel),
             ScriptBuilder.rect("https://bank.example", "123.4", sel),
             ScriptBuilder.hasValue("https://bank.example", sel, 6),
@@ -157,6 +158,23 @@ public class BankWebViewCoreTest {
             assertTrue(s.contains("Element.prototype.getAttribute"));
             assertTrue(s.contains("\"a\":[\"https://bank.example\",\"https://m.bank.example\"]"));
         }
+    }
+
+    @Test
+    public void theNavigateScriptChecksDocumentBlockersAndOriginBeforeThePageLeaves() throws Exception {
+        List<String> b = Collections.singletonList(".modal");
+        String s = ScriptBuilder.navigate("https://bank.example", "1", "https://bank.example/a?x=1", b, ORIGINS);
+        assertTrue(s.contains("String(performance.timeOrigin)!==A.d"));
+        assertTrue(s.contains(ScriptBuilder.SHOWS));
+        // The URL is data, checked for https and an allowed origin, and only then assigned.
+        int check = s.indexOf("A.a.indexOf(u.origin)<0");
+        int blockers = s.indexOf("A.b.length");
+        int go = s.indexOf("location.assign(u.href)");
+        assertTrue(blockers >= 0 && check > blockers && go > check);
+        assertTrue(s.contains("u.protocol!=='https:'"));
+        Map<String, Object> args = Json.parseObject(s.substring(s.lastIndexOf("})(") + 3, s.length() - 1));
+        assertEquals("https://bank.example/a?x=1", args.get("u"));
+        assertFalse(s.substring(0, s.lastIndexOf("})(")).contains("bank.example/a"));
     }
 
     @Test

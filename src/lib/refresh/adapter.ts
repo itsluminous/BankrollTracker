@@ -46,8 +46,11 @@ export type Stage =
   | { type: 'ready' }
   /** The page wants input only the user can give. */
   | { type: 'needs_user'; kind: 'login' | 'otp' | 'captcha' }
-  /** Stop this step; click nothing. */
-  | { type: 'blocked'; reason: 'security_prompt' | 'locked' | 'unknown_page' };
+  /**
+   * Stop this step; click nothing. `session_lost`: the bank says the session ended (the step fails
+   * as session_lost and the login's remaining steps are skipped).
+   */
+  | { type: 'blocked'; reason: 'security_prompt' | 'locked' | 'unknown_page' | 'session_lost' };
 
 /**
  * The credential fields on the login page now showing. A bank that spreads

@@ -765,6 +765,7 @@ export class RefreshEngine {
     // Navigations the adapter asked for in this search for the goal's page (one per balance step,
     // one per FD row in an FD step); recoverUrl's one is counted apart, by `recovered`.
     let navigates = 0;
+    const navigated = new Set<string>();
     for (let round = 0; round < this.opts.maxRoundsPerStep; round++) {
       // Let a navigation in flight (the user pressed Enter on the page) finish before judging the page.
       await this.settle(ctx);
@@ -809,8 +810,10 @@ export class RefreshEngine {
           continue;
         case 'navigate':
           // A bank that keeps answering an adapter's navigation with a page that asks for it again
-          // is stopped after a few loads, not maxRoundsPerStep rounds.
-          if (++navigates > MAX_NAVIGATES_PER_STEP) fail('layout_changed');
+          // is stopped after a few loads, not maxRoundsPerStep rounds. The same URL is never loaded
+          // twice: a bank whose links are single-use (PNB) ends the session on the second request.
+          if (++navigates > MAX_NAVIGATES_PER_STEP || navigated.has(next.url)) fail('layout_changed');
+          navigated.add(next.url);
           await this.perform(ctx, next, r.state);
           continue;
         case 'waitFor':
@@ -822,6 +825,7 @@ export class RefreshEngine {
         case 'blocked': {
           if (next.reason === 'security_prompt') fail('security_prompt');
           if (next.reason === 'locked') fail('locked');
+          if (next.reason === 'session_lost') fail('session_lost');
           // An unrecognized page during a read: go back to a known logged-in page once, then retry.
           const back = goal.kind !== 'login' && !recovered ? ctx.adapter.recoverUrl(c.layout) : null;
           if (!back) fail('layout_changed');
@@ -1425,6 +1429,21 @@ export class RefreshEngine {
     }
   }
 
+  /**
+   * Waits, on the host's window state alone (no script), until the focused window has left the
+   * document `at` (a new request or a new document). False after submitResponseMs without that.
+   */
+  private async awaitLeft(ctx: StepCtx, at: PageState): Promise<boolean> {
+    const end = this.clock.now() + this.opts.submitResponseMs;
+    for (;;) {
+      const focused = (await this.host.windows(ctx.run.signal)).find((w) => w.focused);
+      if (!focused || focused.loadId !== at.loadId || focused.navSeq !== at.navSeq) return true;
+      const left = end - this.clock.now();
+      if (left <= 0) return false;
+      await this.clock.sleep(Math.min(NAV_POLL_MS, left), ctx.run.signal);
+    }
+  }
+
   /** Returns whether the host acted (false: it refused because the page changed or a blocker showed). */
   private async perform(ctx: StepCtx, action: Action, at: PageState): Promise<boolean> {
     switch (action.type) {
@@ -1450,6 +1469,9 @@ export class RefreshEngine {
           await this.settle(ctx);
           return false;
         }
+        // The host may report idle before the bank's request is even under way: never read (and act
+        // on) the document the navigation was asked on again. A page that never leaves fails the step.
+        if (!(await this.awaitLeft(ctx, at))) fail('layout_changed');
         await this.settle(ctx);
         return true;
       case 'waitFor':
@@ -1534,7 +1556,10 @@ export class RefreshEngine {
       if (d.c.view !== 'fd_detail') fail('layout_changed');
       // A dialog or prompt on the detail page stops the read before anything is taken from it.
       const verdict = ctx.adapter.next(goal, d.page, d.c);
-      if (verdict.type === 'blocked') fail(verdict.reason === 'security_prompt' ? 'security_prompt' : verdict.reason === 'locked' ? 'locked' : 'layout_changed');
+      if (verdict.type === 'blocked') {
+        const reasons = { security_prompt: 'security_prompt', locked: 'locked', session_lost: 'session_lost', unknown_page: 'layout_changed' } as const;
+        fail(reasons[verdict.reason] ?? 'layout_changed');
+      }
       const detail = reader.read(d.page);
       if (detail.principal !== undefined && !sameAmount(detail.principal, row.principal)) fail('layout_changed');
       if (row.last4 !== undefined && detail.last4 !== undefined && detail.last4 !== row.last4) fail('layout_changed');
@@ -1875,6 +1900,8 @@ const LOGIN_STEP_GRACE_MS = 60_000;
 const MAX_CLICKS_PER_DOC = 5;
 /** Navigations an adapter may ask for in one driveRead (one goal-page search) before the step fails as layout_changed. */
 const MAX_NAVIGATES_PER_STEP = 3;
+/** How often awaitLeft looks at the window state after a navigation. */
+const NAV_POLL_MS = 100;
 
 const docKey = (s: PageState) => `${s.loadId}|${s.navSeq}`;
 

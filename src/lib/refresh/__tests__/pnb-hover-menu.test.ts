@@ -13,7 +13,7 @@ import { TargetRefusedError } from '../host';
 import { adapterRig } from '../testing/adapter-rig';
 import type { FakeHost } from '../testing/fake-host';
 import { blockNetwork } from '../testing/network-guard';
-import { PNB, PNB_FIXTURES, PNB_SUMMARY_LINK, pnbHost, pnbLogin, SEL, type PnbScenario } from '../testing/pnb-scenario';
+import { PNB, PNB_EXPIRED, PNB_FIXTURES, PNB_SUMMARY_LINK, pnbHost, pnbLogin, SEL, type PnbScenario } from '../testing/pnb-scenario';
 import { stepCodes } from '../testing/rig';
 import { SENTINEL } from '../testing/scenario';
 
@@ -105,7 +105,7 @@ describe('PNB real menu: the Account Summary panel shows only on :hover', () => 
     expect(JSON.stringify(r.events)).not.toContain('bwayparam');
   });
 
-  it('a bank that answers the link with the dashboard again stops after 3 loads per step', async () => {
+  it('a bank that answers the link with the same dashboard again: the link is never opened twice in a step', async () => {
     const r = rig({ summaryLinkGoes: 'home' });
     const summary = await r.run();
     expect(stepCodes(summary).slice(1)).toEqual([
@@ -113,7 +113,46 @@ describe('PNB real menu: the Account Summary panel shows only on :hover', () => 
       'fds:1234=failed(layout_changed)',
       'balance:5678=failed(layout_changed)',
     ]);
-    expect(navigations(r.host).filter((u) => u === PNB_SUMMARY_LINK)).toHaveLength(9);
+    expect(navigations(r.host).filter((u) => u === PNB_SUMMARY_LINK)).toHaveLength(3);
+  });
+});
+
+describe('PNB v0.1.4 phone report: "Your Session has expired" after Open Account Summary', () => {
+  it('the request registers late (as on the phone) and links are single-use: the link is opened once and the summary is read (failed on v0.1.4)', async () => {
+    const r = rig({ singleUseLinks: true, navigateLatencyMs: 300 });
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual(['login=done', 'balance:1234=done', 'fds:1234=done', 'balance:5678=done']);
+    expect(navigations(r.host).filter((u) => u === PNB_SUMMARY_LINK)).toHaveLength(1);
+    expect(r.host.log.some((a) => a.op === 'navigate' && a.url === PNB_EXPIRED)).toBe(false);
+  });
+
+  it("PNB's session-expired page ends the login's reads as session_lost with no reload", async () => {
+    const r = rig({ summaryLinkGoes: 'expired' });
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual([
+      'login=done',
+      'balance:1234=failed(session_lost)',
+      'fds:1234=skipped(login_failed)',
+      'balance:5678=skipped(login_failed)',
+    ]);
+    expect(navigations(r.host).filter((u) => u === PNB_SUMMARY_LINK)).toHaveLength(1);
+    expect(navigations(r.host)).toHaveLength(2); // the login page, then the one summary link
+  });
+
+  it('the session-expired page is session_lost only during a read and only without a menu', () => {
+    const exp = new DOMParser().parseFromString(
+      '<html><head><title>PNB E-Banking</title></head><body><h3>Error</h3><p>Your Session has expired.</p></body></html>',
+      'text/html',
+    );
+    const page = { url: `${PNB}/corp/Finacle`, title: 'PNB E-Banking', doc: exp };
+    const c = pnbAdapter.classify(page);
+    expect(c.view).toBe('unknown');
+    const balance = { kind: 'balance' as const, account: { id: 'a', kind: 'savings' as const, last4: '1234', hasFds: false } };
+    expect(pnbAdapter.next(balance, page, c)).toEqual({ type: 'blocked', reason: 'session_lost' });
+    expect(pnbAdapter.next({ kind: 'login' }, page, c)).toEqual({ type: 'blocked', reason: 'unknown_page' });
+    const withMenu = new DOMParser().parseFromString(REAL_MENU.replace('</body>', '<p>Your session has expired soon? Log in again.</p></body>'), 'text/html');
+    const p2 = { url: HOME_URL, title: '', doc: withMenu };
+    expect(pnbAdapter.next(balance, p2, pnbAdapter.classify(p2))).toMatchObject({ type: 'navigate' });
   });
 });
 

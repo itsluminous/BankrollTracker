@@ -30,8 +30,10 @@
  * - The engine has no hover, and PNB's menu panels open only on CSS :hover (real
  *   menu and PNB's public new_style_HW.css, 2026-12-06), so the Account Summary
  *   item is in the page but never drawn: the host refuses to click it. The
- *   engine follows the item's own link instead (a same-site GET, what the click
- *   does), and clicks it only when it has no usable link.
+ *   engine follows the item's own link instead, started from the page as a tap
+ *   starts it (the host's guarded navigate), and clicks it only when it has no
+ *   usable link. PNB's links are single-use: each is opened at most once, and a
+ *   "Your Session has expired" page ends the read as session_lost.
  * - FD rows name no linked account (fdsUnlinked): the engine gives them to the
  *   one account marked as having FDs and refuses to guess between two.
  * - Amounts keep paise. "Dr." is a negative balance.
@@ -140,6 +142,12 @@ const BLOCKERS: readonly string[] = [
 /** The popup PNB.py dismissed with OK. Only a popup whose text matches this is ever dismissed. */
 const INFO_POPUP_TEXT = /(do not|never) share your (otp|password)|will never ask/i;
 const SECURITY_TEXT = /(reset|change) your password|unusual activity/i;
+/**
+ * PNB's page for an ended session: "Error / Your Session has expired." on the phone (2026-12-06),
+ * "Session Expired" titled on the pre-login site. PNB's links are single-use: requesting one a second
+ * time, or a second link of a page already left, ends the session (probe, task pnb-account-summary-fix).
+ */
+const SESSION_EXPIRED_TEXT = /\b(your )?session (has )?expired\b/i;
 const MOBILE_MARKER = 'body.mobile'; // guess: how PNB marks its phone layout
 /** PNB's CAPTCHA is 6 characters (the real field's maxlength): a shorter one on the page is not complete. */
 const CAPTCHA_LENGTH = 6;
@@ -245,6 +253,16 @@ function isSecurityPrompt(doc: Document): boolean {
     isActionable(el) && !el.closest('dialog:not([open])') && (!!el.closest(SEL.dialog) || inOwnForm(el));
   if (Array.from(doc.querySelectorAll(SEL.securityButton)).some(showing)) return true;
   return visibleDialogs(doc).some((d) => SECURITY_TEXT.test(text(d)));
+}
+
+/**
+ * PNB's session-ended page: its title or visible text says the session expired, and it has no menu,
+ * login field or account table (a logged-in page that merely mentions expiry is not it).
+ */
+function isSessionExpired(page: ParsedPage): boolean {
+  const doc = page.doc;
+  if (doc.querySelector(SEL.menuBar) || doc.querySelector(SEL.summaryList) || doc.querySelector(SEL.password) || doc.querySelector(SEL.userId)) return false;
+  return SESSION_EXPIRED_TEXT.test(page.title) || SESSION_EXPIRED_TEXT.test(text(doc.body));
 }
 
 /** Visible dialogs, outermost only (a dialog nested in another is one dialog); one whose whole content its markup hides is not one. */
@@ -390,7 +408,8 @@ export const pnbAdapter: BankAdapter = {
     if (c.notice === 'locked') return { type: 'blocked', reason: 'locked' };
     switch (c.view) {
       case 'unknown':
-        return { type: 'blocked', reason: 'unknown_page' };
+        // During a read, PNB's own "session has expired" page ends the login cleanly (no reload).
+        return goal.kind !== 'login' && isSessionExpired(page) ? { type: 'blocked', reason: 'session_lost' } : { type: 'blocked', reason: 'unknown_page' };
       case 'otp':
         return { type: 'needs_user', kind: 'otp' };
       case 'login': {

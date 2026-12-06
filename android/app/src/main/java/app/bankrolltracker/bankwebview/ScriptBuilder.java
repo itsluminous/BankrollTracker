@@ -179,6 +179,25 @@ public final class ScriptBuilder {
         return wrap(args, true, body);
     }
 
+    /**
+     * A guarded navigation started BY THE PAGE, as a person's tap on a link starts it: same origin
+     * and document, no blocker showing, then location.assign of the URL (data, never script source).
+     * Unlike WebView.loadUrl, the request then carries the page's Referer and same-origin fetch
+     * metadata, and the browser treats it as the page's own navigation (PNB's server ends the
+     * session for a menu link opened from outside the page). The caller has checked the URL is in
+     * scope; the page re-checks it is on an allowed origin before leaving.
+     */
+    public static String navigate(String origin, String docToken, String url, List<String> blockers, List<String> allowedOrigins) {
+        String args = "{\"o\":" + Json.quote(origin) + ",\"d\":" + Json.quote(docToken) + ",\"u\":" + Json.quote(url)
+            + ",\"b\":" + Json.array(blockers) + ",\"a\":" + Json.array(allowedOrigins) + "}";
+        String body =
+            BLOCKERS
+                + "var u;try{u=new URL(A.u);}catch(x){return {e:'OUT_OF_SCOPE'};}"
+                + "if(u.protocol!=='https:'||A.a.indexOf(u.origin)<0)return {e:'OUT_OF_SCOPE'};"
+                + "location.assign(u.href);return {ok:true};";
+        return wrap(args, true, body);
+    }
+
     /** Used before a guarded in-page navigation: refuses if the bank's security prompt is showing. */
     public static String blockers(String origin, String docToken, List<String> blockers) {
         String args = "{\"o\":" + Json.quote(origin) + ",\"d\":" + Json.quote(docToken) + ",\"b\":" + Json.array(blockers) + "}";

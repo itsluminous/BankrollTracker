@@ -41,6 +41,14 @@ export interface FakeHostConfig {
   secrets: SecretResolver;
   clock: Clock;
   startUrl?: string;
+  /**
+   * A guarded navigate's request starts this long after the call returned, with the window showing
+   * the old document and nothing pending meanwhile (a WebView registers the request on another
+   * thread after loadUrl returns). Default 0: the page changes at once.
+   */
+  navigateLatencyMs?: number;
+  /** Single-use links (PNB): a second load of any of `urls` lands on `expired` instead. */
+  singleUse?: { urls: string[]; expired: string };
 }
 
 export type LoggedAction =
@@ -170,8 +178,19 @@ export class FakeHost implements RefreshHost {
     const w = this.focused();
     if (guard) this.checkGuard(w, guard, url);
     this.log.push({ op: 'navigate', url });
-    this.load(w, url);
+    const single = this.cfg.singleUse;
+    const target = single && single.urls.includes(url) && this.loadedOnce.has(url) ? single.expired : url;
+    if (single?.urls.includes(url)) this.loadedOnce.add(url);
+    const latency = guard ? (this.cfg.navigateLatencyMs ?? 0) : 0;
+    if (latency > 0) {
+      void this.cfg.clock.sleep(latency).then(() => this.load(w, target));
+    } else {
+      this.load(w, target);
+    }
   }
+
+  /** URLs of `singleUse` already loaded once. */
+  private readonly loadedOnce = new Set<string>();
 
   async waitFor(condition: WaitCondition, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
     check(signal);

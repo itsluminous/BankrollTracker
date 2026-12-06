@@ -257,25 +257,22 @@ public final class BankWebViewController {
             return;
         }
         String token = target.state.docToken(guard.loadId);
-        if (guard.blockers.isEmpty()) {
-            // Nothing to look for in the page: no script at all.
-            target.view.loadUrl(url);
-            r.ok(null);
-            return;
-        }
         if (token == null) {
+            if (guard.blockers.isEmpty()) {
+                // A document the engine never read (user_types) and nothing to look for: no script at all.
+                target.view.loadUrl(url);
+                r.ok(null);
+                return;
+            }
             // Blockers can only be checked by script, on a page the engine has read; refuse rather than guess.
             r.fail(Codes.PAGE_CHANGED);
             return;
         }
-        run(target, ScriptBuilder.blockers(guard.origin, token, guard.blockers), new Result() {
+        // On a page the engine read, the page itself starts the navigation (ScriptBuilder.navigate),
+        // as a tap on a link would: a bank may refuse a link loaded from outside its page.
+        run(target, ScriptBuilder.navigate(guard.origin, token, url, guard.blockers, scope.origins()), new Result() {
             @Override
             public void ok(Map<String, Object> data) {
-                if (!target.state.matchesNative(guard, target.view.getUrl(), scope) || focused() != target) {
-                    r.fail(Codes.PAGE_CHANGED);
-                    return;
-                }
-                target.view.loadUrl(url);
                 r.ok(null);
             }
 

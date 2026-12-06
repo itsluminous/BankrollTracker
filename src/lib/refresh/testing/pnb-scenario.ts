@@ -19,6 +19,12 @@ export const PNB = 'https://iretail.pnb.bank.in';
 /** The landing page's site; the engine never starts there. */
 export const PNB_LANDING = 'https://ibanking.pnb.bank.in';
 const AUTH = `${PNB}/corp/AuthenticationController`;
+/** PNB's page for an ended session, as the phone showed it (synthetic; structure only). */
+export const PNB_EXPIRED = `${PNB}/corp/Finacle?fx=session-expired`;
+const EXPIRED_HTML =
+  '<!doctype html><html><head><meta charset="utf-8"><title>PNB E-Banking</title></head><body>' +
+  '<div id="header"><img alt="Punjab National Bank"></div><div class="error"><h3>Error</h3><p><b>Your Session has expired.</b></p>' +
+  '<h3>Suggestion</h3><ul><li>If issue persist, Please clear the browser cache.</li></ul></div></body></html>';
 /** The Account Summary item's link on the real menu fixture, resolved (its token is a placeholder). */
 export const PNB_SUMMARY_LINK = `${PNB}/corp/Finacle?bwayparam=SCRUBBED-Account-Details_Account-Summary`;
 const APP = `${PNB}/corp/Finacle`;
@@ -65,7 +71,14 @@ export interface PnbScenario {
    * answers with the dashboard again).
    */
   realMenu?: boolean;
-  summaryLinkGoes?: 'home';
+  summaryLinkGoes?: 'home' | 'expired';
+  /**
+   * As PNB does (pre-login probe, task pnb-account-summary-fix): the Account Summary link is
+   * single-use, a second request of it lands on PNB's "Your Session has expired" page; and the
+   * phone's late request registration (FakeHostConfig.navigateLatencyMs).
+   */
+  singleUseLinks?: boolean;
+  navigateLatencyMs?: number;
   /** Every menu also has a "Change Password" link (as Finacle menus often do). */
   changePasswordLink?: boolean;
   /** The password page's Log In always lands on PNB's "login is locked" page. */
@@ -144,9 +157,10 @@ export function pnbHost(clock: FakeClock, sc: PnbScenario = {}, loginIds: string
 
   const pages = fixturePages(loadFixtureSet(PNB_FIXTURES));
   const redirects: Record<string, string> = { [pnbAdapter.loginUrl]: U.userId };
+  pages[PNB_EXPIRED] = { html: EXPIRED_HTML, title: 'PNB E-Banking' };
   if (sc.realMenu) {
     pages[U.home] = { html: fs.readFileSync(path.join(PNB_FIXTURES, 'real', 'home-menu.html'), 'utf8'), title: 'PNB E-Banking' };
-    redirects[PNB_SUMMARY_LINK] = sc.summaryLinkGoes === 'home' ? U.home : U.summary;
+    redirects[PNB_SUMMARY_LINK] = sc.summaryLinkGoes === 'home' ? U.home : sc.summaryLinkGoes === 'expired' ? PNB_EXPIRED : U.summary;
   }
   if (sc.changePasswordLink) {
     for (const k of Object.keys(pages)) {
@@ -158,6 +172,8 @@ export function pnbHost(clock: FakeClock, sc: PnbScenario = {}, loginIds: string
     clicks,
     // The engine opens the Retail login page directly; it serves the layout's User ID page.
     redirects,
+    navigateLatencyMs: sc.navigateLatencyMs,
+    singleUse: sc.singleUseLinks ? { urls: [PNB_SUMMARY_LINK], expired: PNB_EXPIRED } : undefined,
     secrets: sc.secrets ?? fixedSecrets(secrets),
     clock,
   });

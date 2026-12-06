@@ -106,13 +106,14 @@ describe('RefreshEngine: full refresh', () => {
   });
 
   it('gives up after a few adapter navigations when navigation goes nowhere', async () => {
-    // A navigation that reloads the same page each round stops at MAX_NAVIGATES_PER_STEP (3), before
-    // the round cap (a click that changes nothing is stopped by the no-progress check:
+    // Each round asks for a new URL of a page that asks again: stopped at MAX_NAVIGATES_PER_STEP (3),
+    // before the round cap (a click that changes nothing is stopped by the no-progress check:
     // engine-fd-details.test.ts, R7).
+    let n = 0;
     const stuck = {
       ...exampleAdapter,
       next: (goal: Parameters<typeof exampleAdapter.next>[0], page: Parameters<typeof exampleAdapter.next>[1], c: Parameters<typeof exampleAdapter.next>[2]) =>
-        goal.kind === 'login' ? exampleAdapter.next(goal, page, c) : { type: 'navigate' as const, url: `${D}/app/home`, label: 'Home' },
+        goal.kind === 'login' ? exampleAdapter.next(goal, page, c) : { type: 'navigate' as const, url: `${D}/app/home?n=${++n}`, label: 'Home' },
     };
     const r = rig({ scenario: { captcha: false, otp: false }, adapter: stuck, options: { maxRoundsPerStep: 5 } });
     const summary = await r.run();
@@ -122,19 +123,32 @@ describe('RefreshEngine: full refresh', () => {
       'balance:5678=failed(layout_changed)',
     ]);
     // Three navigations per step, three read steps (the round cap of 5 is not reached).
-    expect(r.host.log.filter((a) => a.op === 'navigate' && a.url === `${D}/app/home`)).toHaveLength(9);
+    expect(r.host.log.filter((a) => a.op === 'navigate' && a.url.startsWith(`${D}/app/home?n=`))).toHaveLength(9);
   });
 
-  it('the round cap still applies below the navigation cap', async () => {
+  it('never loads the same URL twice in one search (single-use bank links)', async () => {
     const stuck = {
       ...exampleAdapter,
       next: (goal: Parameters<typeof exampleAdapter.next>[0], page: Parameters<typeof exampleAdapter.next>[1], c: Parameters<typeof exampleAdapter.next>[2]) =>
         goal.kind === 'login' ? exampleAdapter.next(goal, page, c) : { type: 'navigate' as const, url: `${D}/app/home`, label: 'Home' },
     };
+    const r = rig({ scenario: { captcha: false, otp: false }, adapter: stuck });
+    const summary = await r.run();
+    expect(stepCodes(summary).slice(1).every((c) => c.endsWith('failed(layout_changed)'))).toBe(true);
+    expect(r.host.log.filter((a) => a.op === 'navigate' && a.url === `${D}/app/home`)).toHaveLength(3);
+  });
+
+  it('the round cap still applies below the navigation cap', async () => {
+    let n = 0;
+    const stuck = {
+      ...exampleAdapter,
+      next: (goal: Parameters<typeof exampleAdapter.next>[0], page: Parameters<typeof exampleAdapter.next>[1], c: Parameters<typeof exampleAdapter.next>[2]) =>
+        goal.kind === 'login' ? exampleAdapter.next(goal, page, c) : { type: 'navigate' as const, url: `${D}/app/home?n=${++n}`, label: 'Home' },
+    };
     const r = rig({ scenario: { captcha: false, otp: false }, adapter: stuck, options: { maxRoundsPerStep: 2 } });
     const summary = await r.run();
     expect(stepCodes(summary).slice(1).every((c) => c.endsWith('failed(layout_changed)'))).toBe(true);
-    expect(r.host.log.filter((a) => a.op === 'navigate' && a.url === `${D}/app/home`)).toHaveLength(6);
+    expect(r.host.log.filter((a) => a.op === 'navigate' && a.url.startsWith(`${D}/app/home?n=`))).toHaveLength(6);
   });
 
   it('fails a login whose bank has no adapter', async () => {
