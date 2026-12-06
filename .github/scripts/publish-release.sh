@@ -61,7 +61,7 @@ done
 actual_sums=$(sha256sum "$dir/SHA256SUMS" | awk '{print $1}')
 [ "$actual_sums" = "$expected_sums" ] || fail "SHA256SUMS differs from the one the build job produced"
 listed=$(awk '{print $2}' "$dir/SHA256SUMS" | sed 's|^\*||; s|^\./||' | sort | tr '\n' ' ')
-want="$apk "
+want=$(printf '%s\n' "$apk" | sort | tr '\n' ' ')
 [ "$listed" = "$want" ] || fail "SHA256SUMS must list exactly $apk"
 (cd "$dir" && sha256sum --check --strict SHA256SUMS) || fail "release files do not match SHA256SUMS"
 
@@ -109,7 +109,7 @@ bot_login='github-actions[bot]'
 publish=0
 
 if state=$(gh release view "$tag" --repo "$repo" --json isDraft,body,author,assets \
-      --jq '(.isDraft | tostring) + " " + ((.body // "") | gsub("\\s"; "") | length | tostring) + " " + ([(.assets // [])[] | (.name // "") | select(endswith(".aab"))] | length | tostring) + " " + (.author.login // "")' 2>"$view_err"); then
+      --jq '(.isDraft | tostring) + " " + ((.body // "") | gsub("\\s"; "") | length | tostring) + " " + ([(.assets // [])[] | (.name // "") | ascii_downcase | select(endswith(".aab"))] | length | tostring) + " " + (.author.login // "")' 2>"$view_err"); then
   read -r is_draft body_len old_aabs author <<<"$state"
   echo "Release $tag exists (draft: $is_draft); updating it."
   if [ "$old_aabs" != "0" ]; then

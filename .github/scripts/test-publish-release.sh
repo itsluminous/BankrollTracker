@@ -219,6 +219,12 @@ check "existing release with an old .aab is updated with the APK only" eval 'ok 
 check "existing release with an old .aab logs that SHA256SUMS omits it" said "keeps its .aab asset from an earlier build"
 SETUP='' run_case 0.1.1 FAKE_RELEASE_JSON="$human"
 check "existing release without an .aab logs no .aab notice" eval 'ok && ! said ".aab"'
+SETUP='' run_case 0.1.1 FAKE_RELEASE_JSON='{"isDraft":false,"body":"notes","author":{"login":"kupraki"},"assets":null}'
+check "existing release with null assets logs no .aab notice" eval 'ok && uploaded 0.1.1 && ! said ".aab"'
+SETUP='' run_case 0.1.1 FAKE_RELEASE_JSON='{"isDraft":false,"body":"notes","author":{"login":"kupraki"},"assets":[{"name":null},{"name":"SHA256SUMS"}]}'
+check "existing release with a nameless asset logs no .aab notice" eval 'ok && uploaded 0.1.1 && ! said ".aab"'
+SETUP='' run_case 0.1.1 FAKE_RELEASE_JSON='{"isDraft":true,"body":"","author":null,"assets":[{"name":"bankrolltracker-0.1.1.AAB"}]}'
+check "an upper-case .AAB asset and no author still parse" eval 'ok && uploaded 0.1.1 && said "keeps its .aab asset" && lacks "--draft=false"'
 
 # A SHA256SUMS that also lists another file (its hash is still the one passed on).
 SETUP='printf x > out/extra; (cd out && sha256sum ./bankrolltracker-* ./extra > SHA256SUMS)' run_case 0.1.1

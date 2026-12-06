@@ -123,7 +123,7 @@ job, `publish-release`, which holds no signing secrets and is the only job whose
   replacing assets of the same name, so re-running a failed run is safe.
 
 Releases carry the APK only; the workflow no longer builds an AAB. Releases
-published before that change (v0.1.1 and v0.1.2) keep their `.aab` files. A
+published before that change keep their `.aab` files. A
 re-run of an old tag's run uses the workflow and scripts from that tag, so it
 still builds and uploads its AAB. If a newer run updates a release that already
 has an `.aab`, the `.aab` is left in place and the run logs a notice, because the

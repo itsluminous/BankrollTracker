@@ -2,8 +2,9 @@
 
 When a `v*` tag is pushed, the release workflow (`.github/workflows/release.yml`)
 publishes the GitHub Release for that tag, with the signed APK
-(`bankrolltracker-<version>.apk`) and `SHA256SUMS` as its files; there is no
-`.aab`, so notes need not mention one. For a new release it uses the notes in
+(`bankrolltracker-<version>.apk`) and `SHA256SUMS` as its files. New releases
+have no `.aab`, so new notes should not mention one (the 0.1.1 and 0.1.2 notes
+do, because those releases keep theirs). For a new release it uses the notes in
 this folder named after the version, without the leading `v`:
 
 | Tag | Notes file |
