@@ -7,6 +7,8 @@
  *
  *   /retail-app/ --> sign-in pages under /auth/realms/retail/ (Customer ID and
  *   password, [Proceed Here], [OTP method: SMS, Get OTP], [OTP]) -->
+ *   (on the real page the OTP steps open in #bb-modal over the sign-in form, same
+ *   document: see SEL.mfaModal and __fixtures__/hdfc/real/after-login-*.html) -->
  *   /retail-app/select-context --> /retail-app/dashboard, maybe with
  *   "Do It Later" popups --> Accounts --> FD/RD --> Fixed Deposit (slow)
  *   --> Logout, then its confirmation.

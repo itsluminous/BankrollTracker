@@ -51,7 +51,7 @@ const SEL_OTP_SUBMIT = '#bb-modal #otp-submit-btn';
 const DASHBOARD = 'https://now.hdfc.bank.in/retail-app/dashboard';
 const KEY = { step2: `${REAL.url}#step-2`, channel: `${REAL.url}#channel`, otp: `${REAL.url}#otp`, refused: `${REAL.url}#refused` };
 const OPTIONS = { userWaitMs: 60_000 };
-const CODE = '246810';
+const CODE = '123456'; // the synthetic amount the HDFC no-digits guard allows
 
 function parsed(html: string): ParsedPage {
   return { url: REAL.url, title: REAL.title, doc: new DOMParser().parseFromString(html, 'text/html') };

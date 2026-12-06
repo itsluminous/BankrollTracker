@@ -943,8 +943,9 @@ export class RefreshEngine {
     for (const k of present) ctx.credentialsFilled.add(k);
     // A bank that answers Login in the same document (HDFC draws its OTP step over the sign-in
     // form): the view stays 'login', so the wait also ends once the adapter no longer reads the
-    // page as a form to fill.
-    const formGone = (x: Read) => ctx.adapter.loginForm(x.page, x.c) === null;
+    // page as a form to fill. Only for an adapter that waits on such a page (waitsOnLoginSteps):
+    // for any other a login page with nothing to fill is layout_changed, so its wait stays as it was.
+    const formGone = ctx.adapter.waitsOnLoginSteps === true ? (x: Read) => ctx.adapter.loginForm(x.page, x.c) === null : undefined;
     if (ctx.mode === 'autofill') {
       await this.waitOnPage(ctx, 'login', state, this.loginDeadline(ctx), formGone);
       return;
