@@ -96,7 +96,9 @@ export interface BankWebViewPlugin {
   click(o: { selector: string; guard: NativeGuard }): Promise<void>;
   waitIdle(o: { timeoutMs: number }): Promise<{ ok: boolean }>;
   waitSelector(o: { selector: string; timeoutMs: number }): Promise<{ ok: boolean }>;
-  /** Ends every running idle or selector wait (each resolves {ok:false}), so an aborted wait stops scripting the page. */
+  /** Until the text field holds at least minLength (1-64) characters; only ok crosses, never the value. */
+  waitFilled(o: { selector: string; minLength: number; timeoutMs: number }): Promise<{ ok: boolean }>;
+  /** Ends every running idle, selector or filled wait (each resolves {ok:false}), so an aborted wait stops scripting the page. */
   cancelWaits(): Promise<void>;
   captureRect(o: { selector: string }): Promise<{ mime: string; base64: string; width: number; height: number }>;
   windows(): Promise<{ windows: NativeWindow[] }>;

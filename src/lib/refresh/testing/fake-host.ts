@@ -176,6 +176,7 @@ export class FakeHost implements RefreshHost {
       }
       if (condition.kind === 'url' && condition.pattern.test(w.url)) return true;
       if (condition.kind === 'selector' && this.hasElement(w, condition.selector)) return true;
+      if (condition.kind === 'filled' && (w.fields.get(condition.selector)?.length ?? 0) >= condition.minLength) return true;
       const left = end - this.cfg.clock.now();
       if (left <= 0) return false;
       await this.cfg.clock.sleep(Math.min(250, left), signal);

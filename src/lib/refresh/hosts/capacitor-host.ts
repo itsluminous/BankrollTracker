@@ -338,6 +338,11 @@ export class CapacitorRefreshHost implements BankRefreshHost {
     if (condition.kind === 'selector') {
       return this.nativeWait(() => this.plugin.waitSelector({ selector: condition.selector, timeoutMs: timeout }), signal);
     }
+    if (condition.kind === 'filled') {
+      const minLength = condition.minLength;
+      if (!Number.isInteger(minLength) || minLength < 1 || minLength > 64) throw new BankWebViewError('BAD_ARGUMENT');
+      return this.nativeWait(() => this.plugin.waitFilled({ selector: condition.selector, minLength, timeoutMs: timeout }), signal);
+    }
     // URL waits read only the native window URL (no script), so they are safe before login.
     const end = this.clock.now() + timeout;
     for (;;) {

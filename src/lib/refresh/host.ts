@@ -66,7 +66,12 @@ export type WaitCondition =
   /** The focused window's URL matches. */
   | { kind: 'url'; pattern: RegExp }
   /** An element matching the selector exists in the focused window. */
-  | { kind: 'selector'; selector: string };
+  | { kind: 'selector'; selector: string }
+  /**
+   * The text field matching the selector holds at least `minLength` characters (the person typed a
+   * CAPTCHA on the bank page). The host reads only whether it does: never the value or its length.
+   */
+  | { kind: 'filled'; selector: string; minLength: number };
 
 /**
  * The abstract browser surface the engine drives. The Android WebView plugin
@@ -80,7 +85,8 @@ export type WaitCondition =
  * - `waitFor` with `idle` or `url` must also be native (page-load callbacks
  *   and the WebView URL, no script). `idle` must report a navigation that has
  *   started but not finished as not idle (the accidental-Enter case). Only
- *   `selector` waits may run script.
+ *   `selector` and `filled` waits may run script; a `filled` wait returns only
+ *   true or false, never the field's value.
  * - `snapshot`, `fill`, `click`, `captureRect` and `waitFor` may run script in
  *   the page. Selectors and values are DATA: pass them as arguments (for
  *   example JSON-encoded), never by splicing them into script source.

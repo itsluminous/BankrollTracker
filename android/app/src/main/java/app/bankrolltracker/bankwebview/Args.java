@@ -39,6 +39,14 @@ public final class Args {
         return out;
     }
 
+    /** The most characters a filled-field wait may ask for (a CAPTCHA or OTP is a few). */
+    public static final int MAX_MIN_LENGTH = 64;
+
+    public static int minLength(Integer n) throws BadArgument {
+        if (n == null || n < 1 || n > MAX_MIN_LENGTH) throw new BadArgument();
+        return n;
+    }
+
     public static long timeout(long ms) {
         if (ms < 0) return 0;
         return Math.min(ms, MAX_TIMEOUT_MS);

@@ -290,6 +290,28 @@ describe('CapacitorRefreshHost: waits, windows, capture', () => {
     ]);
   });
 
+  it('a filled-field wait goes to the native waitFilled with only selector, length and timeout, and never carries a value', async () => {
+    const { host, plugin, fake } = setup();
+    await host.navigate(`${D}/login`, null);
+    const sel = 'input[name="user"]';
+    expect(await host.waitFor({ kind: 'filled', selector: sel, minLength: 6 }, 0)).toBe(false);
+    fake.userType(sel, 'SECRET-TYPED');
+    expect(await host.waitFor({ kind: 'filled', selector: sel, minLength: 6 }, 1000)).toBe(true);
+    const waits = plugin.calls.filter((c) => c.method === 'waitFilled');
+    expect(waits.map((c) => JSON.parse(c.json))).toEqual([
+      { selector: sel, minLength: 6, timeoutMs: 0 },
+      { selector: sel, minLength: 6, timeoutMs: 1000 },
+    ]);
+    expect(plugin.calls.map((c) => c.json).join('\n')).not.toContain('SECRET-TYPED');
+  });
+
+  it.each([0, 65, 2.5, NaN])('a filled-field wait with a bad length (%p) is refused before reaching native', async (n) => {
+    const { host, plugin } = setup();
+    await host.navigate(`${D}/login`, null);
+    await expect(host.waitFor({ kind: 'filled', selector: '#x', minLength: n }, 10)).rejects.toMatchObject({ code: 'BAD_ARGUMENT' });
+    expect(plugin.calls.some((c) => c.method === 'waitFilled')).toBe(false);
+  });
+
   it('a URL wait reads only the native window list (no script) and times out on the clock', async () => {
     const { host, plugin, clock, fake } = setup();
     await host.navigate(`${D}/login`, null);

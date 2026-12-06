@@ -118,6 +118,7 @@ public class BankWebViewCoreTest {
             ScriptBuilder.blockers("https://bank.example", "123.4", blockers),
             ScriptBuilder.hasSelector("https://bank.example", sel),
             ScriptBuilder.rect("https://bank.example", "123.4", sel),
+            ScriptBuilder.hasValue("https://bank.example", sel, 6),
         };
         for (String s : scripts) {
             assertTrue(s.startsWith("(function(A){'use strict';try{if(location.origin!==A.o)return {e:'PAGE_CHANGED'};"));
@@ -363,6 +364,39 @@ public class BankWebViewCoreTest {
                 fail();
             } catch (Args.BadArgument expected) {
                 // refused
+            }
+        }
+    }
+
+    @Test
+    public void theFilledFieldCheckReturnsOnlyTrueOrFalseAndTakesItsLengthAsData() throws Exception {
+        String s = ScriptBuilder.hasValue("https://bank.example", "[id=\"AuthenticationFG.ENTERED_CAPTCHA_CODE\"]", 6);
+        int call = s.lastIndexOf("})(");
+        String body = s.substring(0, call);
+        Map<String, Object> args = Json.parseObject(s.substring(call + 3, s.length() - 1));
+        assertEquals(6.0, ((Number) args.get("n")).doubleValue(), 0);
+        assertEquals("[id=\"AuthenticationFG.ENTERED_CAPTCHA_CODE\"]", args.get("s"));
+        // The only result is {f:boolean}: no value, no length, no page text leaves the page.
+        assertTrue(body.contains("return {f:typeof v==='string'&&v.length>=A.n}"));
+        assertFalse(body.contains("{v:"));
+        assertFalse(body.contains("{l:"));
+        assertFalse(body.contains("v.length}"));
+        // It reads the value through the prototype getter, so a page cannot fake it with an own property.
+        assertTrue(body.contains("Object.getOwnPropertyDescriptor(P,'value').get.call(el)"));
+        // It does not act on the page: no focus, click, dispatch or set.
+        for (String act : new String[] {".focus(", ".click(", "dispatchEvent", ".set.call", "scrollIntoView"}) assertFalse(act, body.contains(act));
+    }
+
+    @Test
+    public void aFilledFieldWaitLengthIsBounded() throws Exception {
+        assertEquals(1, Args.minLength(1));
+        assertEquals(64, Args.minLength(64));
+        for (Integer bad : new Integer[] {null, 0, -1, 65, Integer.MAX_VALUE}) {
+            try {
+                Args.minLength(bad);
+                fail(String.valueOf(bad));
+            } catch (Args.BadArgument e) {
+                assertEquals(Codes.BAD_ARGUMENT, e.getMessage());
             }
         }
     }

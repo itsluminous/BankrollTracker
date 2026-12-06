@@ -15,13 +15,14 @@
  * "Retail Internet Banking" link opens the login on iretail.pnb.bank.in, so the
  * engine opens that login page directly (LOGIN_URL, the link's own address).
  *
- * The selectors come from PNB.py. The landing page and the User ID page (its
- * User ID field and Continue button) were checked against the REAL public
- * pages in __fixtures__/pnb/real (2026-12-06). Everything else PNB.py does not
- * show is a guess that the synthetic fixtures share: the password, CAPTCHA and
- * OTP pages, the mobile layout, error and info messages, the security prompt,
- * logged-in URLs and the ids marked "guess" below. Each guess is on the
- * live-check list in the task's DECISIONS.md.
+ * The selectors come from PNB.py. The landing page, the User ID page (its
+ * User ID field and Continue button) and the password + CAPTCHA page (its
+ * password field, CAPTCHA field and picture, and Log In) were checked against
+ * the REAL pages in __fixtures__/pnb/real (2026-12-06). Everything else PNB.py
+ * does not show is a guess that the synthetic fixtures share: the OTP page, the
+ * mobile layout, error and info messages, the security prompt, logged-in URLs
+ * and the ids marked "guess" below. Each guess is on the live-check list in the
+ * task's DECISIONS.md.
  *
  * Rules kept here, not in the engine:
  * - Only the known informational popup is dismissed (its OK button). Any
@@ -61,10 +62,11 @@ const SEL = {
   // Login pages (labels "User ID :*" and "Password:*" in PNB.py).
   userId: '[id="AuthenticationFG.USER_PRINCIPAL"]', // real page
   userIdSubmit: '[id="STU_VALIDATE_CREDENTIALS"]', // real page: an input "Continue", disabled until the page's onkeyup validate() in the User ID field enables it
-  password: '[id="AuthenticationFG.ACCESS_CODE"]', // guess
-  captchaInput: '[id="AuthenticationFG.ENTERED_CAPTCHA_CODE"]', // from PNB.py
-  captchaImage: '[id="IMAGECAPTCHA"]', // guess
-  loginSubmit: '[id="VALIDATE_CREDENTIALS1"]', // guess: PNB.py clicks the text "Log In"
+  password: '[id="AuthenticationFG.ACCESS_CODE"]', // real page: type password, label "Password:*"
+  captchaInput: '[id="AuthenticationFG.ENTERED_CAPTCHA_CODE"]', // real page (and PNB.py): text field, maxlength 6
+  // Real page: an <img> whose src is an inline PNG (140x50), next to a "Refresh" submit (REFRESH_CAPTCHA).
+  captchaImage: 'img[id="dynamicImage"]',
+  loginSubmit: '[id="VALIDATE_STU_CREDENTIALS1"]', // real page: an input "Log In" (PNB.py clicks the text "Log In")
   // OTP page (not in PNB.py at all).
   otpInput: '[id="AuthenticationFG.OTP_VALUE"]',
   otpSubmit: '[id="OTP_SUBMIT"]',
@@ -133,6 +135,8 @@ const BLOCKERS: readonly string[] = [
 const INFO_POPUP_TEXT = /(do not|never) share your (otp|password)|will never ask/i;
 const SECURITY_TEXT = /(reset|change) your password|unusual activity/i;
 const MOBILE_MARKER = 'body.mobile'; // guess: how PNB marks its phone layout
+/** PNB's CAPTCHA is 6 characters (the real field's maxlength): a shorter one on the page is not complete. */
+const CAPTCHA_LENGTH = 6;
 
 function text(el: Element | null | undefined): string {
   return (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
@@ -383,7 +387,7 @@ export const pnbAdapter: BankAdapter = {
     const doc = page.doc;
     if (doc.querySelector(SEL.password)) {
       const form: LoginForm = { password: SEL.password, submit: SEL.loginSubmit };
-      if (doc.querySelector(SEL.captchaInput)) form.captcha = { input: SEL.captchaInput, image: SEL.captchaImage };
+      if (doc.querySelector(SEL.captchaInput)) form.captcha = { input: SEL.captchaInput, image: SEL.captchaImage, length: CAPTCHA_LENGTH };
       return form;
     }
     const uid = doc.querySelector(SEL.userId);

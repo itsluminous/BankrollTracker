@@ -60,8 +60,13 @@ export interface LoginForm {
   username?: string;
   password?: string;
   submit: string;
-  /** Some banks put the CAPTCHA inside the login form. */
-  captcha?: { input: string; image: string };
+  /**
+   * Some banks put the CAPTCHA inside the login form. `length`: how many characters the CAPTCHA
+   * always has. With it, when the picture cannot be copied into the app, the engine asks the person
+   * to type the CAPTCHA on the bank page and waits until the field holds that many characters before
+   * it types anything; without it, such a login stops (layout_changed).
+   */
+  captcha?: { input: string; image: string; length?: number };
   /**
    * A sign-in that draws the password only once its first step is done, on the same page (HDFC:
    * its page opens the password step when the Customer ID field gets focus, which the fill gives

@@ -456,6 +456,22 @@ public final class BankWebViewController {
 
     /** Polls for a selector in the focused bank page (script runs only on an in-scope, settled page). */
     public void waitSelector(String selector, long timeoutMs, Result r) {
+        waitScript(origin -> ScriptBuilder.hasSelector(origin, selector), timeoutMs, r);
+    }
+
+    /**
+     * Polls until the text field matching the selector holds at least minLength characters (the
+     * person typing a CAPTCHA on the bank page). Same rules as waitSelector; the value never leaves the page.
+     */
+    public void waitFilled(String selector, int minLength, long timeoutMs, Result r) {
+        waitScript(origin -> ScriptBuilder.hasValue(origin, selector, minLength), timeoutMs, r);
+    }
+
+    private interface ScriptFor {
+        String build(String origin);
+    }
+
+    private void waitScript(ScriptFor script, long timeoutMs, Result r) {
         final long end = System.currentTimeMillis() + Args.timeout(timeoutMs);
         final int gen = waitGen;
         final Runnable[] self = new Runnable[1];
@@ -474,7 +490,7 @@ public final class BankWebViewController {
                 retryOrTimeout(self[0], end, r);
                 return;
             }
-            run(w, ScriptBuilder.hasSelector(OriginPolicy.originOf(url), selector), new Result() {
+            run(w, script.build(OriginPolicy.originOf(url)), new Result() {
                 @Override
                 public void ok(Map<String, Object> data) {
                     if (Json.bool(data, "f")) r.ok(okData(true));

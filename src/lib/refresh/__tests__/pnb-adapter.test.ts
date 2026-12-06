@@ -136,8 +136,8 @@ describe('PNB forms', () => {
       const { page, c } = parsed(file);
       expect(pnbAdapter.loginForm(page, c)).toEqual({
         password: '[id="AuthenticationFG.ACCESS_CODE"]',
-        submit: '[id="VALIDATE_CREDENTIALS1"]',
-        captcha: { input: '[id="AuthenticationFG.ENTERED_CAPTCHA_CODE"]', image: '[id="IMAGECAPTCHA"]' },
+        submit: '[id="VALIDATE_STU_CREDENTIALS1"]',
+        captcha: { input: '[id="AuthenticationFG.ENTERED_CAPTCHA_CODE"]', image: 'img[id="dynamicImage"]', length: 6 },
       });
     }
   });

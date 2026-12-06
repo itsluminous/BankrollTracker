@@ -902,12 +902,15 @@ export class RefreshEngine {
     if (form.captcha && ctx.mode === 'auto') {
       // Each CAPTCHA try in the login form submits the password again, so it is bounded by the submits left too.
       const cap = Number.isFinite(left) ? Math.min(this.captchaCap(ctx), ctx.captcha.attempts + left) : undefined;
-      const got = await this.askCode(ctx, 'captcha', r, form.captcha.image, wrongCaptcha, cap);
+      const length = form.captcha.length;
+      const onPage = typeof length === 'number' && Number.isInteger(length) && length >= 1 && length <= 64 ? { input: form.captcha.input, length } : undefined;
+      const got = await this.askCode(ctx, 'captcha', r, form.captcha.image, wrongCaptcha, cap, onPage);
       if (got === null) {
         // The user submitted the login page themselves: count it as a password submit.
         if (withPassword) await this.countPasswordSubmit(ctx);
         return;
       }
+      // null: the person typed the CAPTCHA on the bank page, so the app types only the password.
       captchaValue = got.value;
       state = got.state;
     }
@@ -981,7 +984,8 @@ export class RefreshEngine {
     if (!form) return fail('layout_changed');
     const wrong = kind === 'otp' ? c.notice === 'wrong_otp' : c.notice === 'wrong_captcha';
     const got = await this.askCode(ctx, kind, r, captcha?.image, wrong);
-    if (got === null) return;
+    // A code on its own page is always asked in the app (no on-page fallback is offered here).
+    if (got === null || got.value === null) return;
 
     const ok = await this.fillOnSamePage(ctx, got.state, form.input, got.value, kind === 'otp' ? 'Fill OTP' : 'Fill CAPTCHA');
     if (!ok) return;
@@ -1008,7 +1012,12 @@ export class RefreshEngine {
     wrongNotice: boolean,
     /** A lower CAPTCHA cap for this ask (a login form whose every try submits the password). */
     captchaMax?: number,
-  ): Promise<{ value: string; state: PageState } | null> {
+    /**
+     * A CAPTCHA in a login form whose length is known: when its picture cannot be copied into the
+     * app, the person types it on the bank page instead (value null in the result).
+     */
+    onPage?: { input: string; length: number },
+  ): Promise<{ value: string | null; state: PageState } | null> {
     const state = kind === 'otp' ? ctx.otp : ctx.captcha;
     const max = kind === 'otp' ? 1 : Math.min(this.captchaCap(ctx), captchaMax ?? Infinity);
     if (kind === 'otp' && (wrongNotice || state.attempts > 0)) fail('otp_wrong');
@@ -1023,7 +1032,18 @@ export class RefreshEngine {
         await this.clock.sleep(Math.min(this.opts.pollMs, Math.max(0, deadline - this.clock.now())), ctx.run.signal);
         if (this.clock.now() >= deadline) fail(timeoutCode);
       }
-      const image = imageSelector ? await this.host.captureRect(imageSelector, ctx.run.signal) : undefined;
+      let image: PromptRequest['image'];
+      if (imageSelector) {
+        try {
+          image = await this.host.captureRect(imageSelector, ctx.run.signal);
+        } catch (e) {
+          if (isAbortError(e) || ctx.run.signal.aborted) throw e;
+          // The picture could not be copied (missing, not drawn, not a PNG, the copy failed). Nothing
+          // was typed. With a known length the person types the CAPTCHA on the bank page; else stop.
+          if (kind !== 'captcha' || !onPage) return fail('layout_changed');
+          return this.captchaOnPage(ctx, r, onPage, state, max, deadline);
+        }
+      }
       const req: PromptRequest = {
         runId: ctx.run.run.id,
         stepId: ctx.step.id,
@@ -1080,6 +1100,76 @@ export class RefreshEngine {
           state.lastValue = value;
           return { value, state: now.state };
         }
+      }
+    }
+  }
+
+  /**
+   * The CAPTCHA in a login form, typed by the person on the bank page because its picture could
+   * not be copied into the app. The UI shows "The CAPTCHA goes on the bank page" and hands the page
+   * to the person. Nothing is typed by the app until the field holds `length` characters (the host
+   * reads only whether it does, never the value); then the same page is returned and the caller
+   * types the password and taps Log In. The page changing first (the person submitted, or asked
+   * for a new CAPTCHA) counts as a submission (null), as in askCode. Shares askCode's window.
+   */
+  private async captchaOnPage(
+    ctx: StepCtx,
+    r: Read,
+    onPage: { input: string; length: number },
+    state: CodeState,
+    max: number,
+    deadline: number,
+  ): Promise<{ value: null; state: PageState } | null> {
+    await this.needsUser(ctx, 'captcha', false, state.attempts + 1, max, deadline);
+    for (;;) {
+      const left = deadline - this.clock.now();
+      if (left <= 0) {
+        this.cleared(ctx, 'timeout');
+        fail('captcha_timeout');
+      }
+      let filled: boolean;
+      try {
+        filled = await this.host.waitFor({ kind: 'filled', selector: onPage.input, minLength: onPage.length }, Math.min(this.opts.pollMs, left), ctx.run.signal);
+      } catch (e) {
+        if (isAbortError(e) || ctx.run.signal.aborted) {
+          this.cleared(ctx, 'cancelled');
+          throw e;
+        }
+        // A wait that could not run (the field selector refused, the window closed): look at the page.
+        filled = false;
+        if (e instanceof TargetRefusedError) {
+          this.cleared(ctx, 'cancelled');
+          fail('layout_changed');
+        }
+        await this.clock.sleep(Math.min(this.opts.pollMs, Math.max(0, deadline - this.clock.now())), ctx.run.signal);
+      }
+      let now: Read;
+      try {
+        now = await this.read(ctx, ctx.run.signal, false);
+      } catch (e) {
+        if (isAbortError(e) || ctx.run.signal.aborted) {
+          this.cleared(ctx, 'cancelled');
+          throw e;
+        }
+        if (e instanceof StepFailure) {
+          // A page the engine cannot use: the main loop reads it again and decides.
+          this.cleared(ctx, 'page_moved_on');
+          state.attempts += 1;
+          return null;
+        }
+        continue; // transient host error: keep waiting
+      }
+      if (!SAME(now.state, r.state)) {
+        this.cleared(ctx, 'page_moved_on');
+        await this.setStatus(ctx.run, ctx.step, { status: 'running' });
+        state.attempts += 1; // The person submitted on the bank page
+        return null;
+      }
+      if (filled) {
+        this.cleared(ctx, 'answered');
+        await this.setStatus(ctx.run, ctx.step, { status: 'running' });
+        state.attempts += 1;
+        return { value: null, state: now.state };
       }
     }
   }

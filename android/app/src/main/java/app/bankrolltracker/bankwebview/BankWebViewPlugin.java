@@ -173,6 +173,21 @@ public class BankWebViewPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void waitFilled(PluginCall call) {
+        final String selector;
+        final int minLength;
+        try {
+            selector = Args.selector(call.getString("selector"));
+            minLength = Args.minLength(call.getInt("minLength"));
+        } catch (Args.BadArgument e) {
+            call.reject(Codes.BAD_ARGUMENT, Codes.BAD_ARGUMENT);
+            return;
+        }
+        final long timeout = timeout(call);
+        onMain(call, () -> controller.waitFilled(selector, minLength, timeout, reply(call)));
+    }
+
+    @PluginMethod
     public void cancelWaits(PluginCall call) {
         onMain(call, () -> {
             controller.cancelWaits();

@@ -246,6 +246,31 @@ public class BankWebViewInstrumentedTest {
         screenshot("plugin-blockers-reset-shown");
     }
 
+    /**
+     * The on-page CAPTCHA wait (PNB): waitFilled answers only whether the field holds enough
+     * characters, never what they are, and changes nothing on the page.
+     */
+    @Test
+    public void waitFilledSaysOnlyWhetherTheFieldHoldsEnoughCharacters() throws Exception {
+        open("login.html");
+        Map<String, Object> snap = waitFor("login.html");
+        WindowState.Guard g = guardOf(snap, Collections.<String>emptyList());
+        Res empty = call(r -> c.waitFilled("#user", 6, 600, r));
+        assertNull(empty.code);
+        assertEquals(Boolean.FALSE, empty.data.get("ok"));
+        assertNull(call(r -> c.fill("#user", "ABC12", g, r)).code);
+        assertEquals("five of six characters is not enough", Boolean.FALSE, call(r -> c.waitFilled("#user", 6, 600, r)).data.get("ok"));
+        assertNull(call(r -> c.fill("#user", "ABC123", g, r)).code);
+        Res full = call(r -> c.waitFilled("#user", 6, 5000, r));
+        assertEquals(Boolean.TRUE, full.data.get("ok"));
+        assertFalse("the value never leaves the page", String.valueOf(full.data).contains("ABC123"));
+        assertEquals(Collections.singleton("ok"), full.data.keySet());
+        assertEquals(Boolean.FALSE, call(r -> c.waitFilled("#nope", 1, 600, r)).data.get("ok"));
+        assertEquals(Codes.BAD_SELECTOR, call(r -> c.waitFilled("##", 1, 600, r)).code);
+        // Nothing moved: the same document is still showing, so the guard still works.
+        assertNull(call(r -> c.click("#submit", g, r)).code);
+    }
+
     /** A fill also releases a key, so a page that enables its button on keyup (PNB's User ID page) sees it typed. */
     @Test
     public void fillEnablesAButtonThatWaitsForAKeyRelease() throws Exception {
