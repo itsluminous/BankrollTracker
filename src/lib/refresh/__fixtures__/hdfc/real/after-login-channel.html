@@ -1,0 +1,1350 @@
+<!-- REAL public sign-in page, no login. Saved 2026-12-06 by a load-only probe (hdfc_after_login_probe.py): after load every request was aborted, nothing typed or submitted, then HDFC's own page code drew the step its server answers an accepted password with (channel), from a synthetic challenge with placeholder contact details. Removed: scripts, comments, on* handlers, frame sources, form-field values and session tokens. -->
+<!DOCTYPE html>
+<html class="" lang="en" dir=""><head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="same-origin">
+            <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Sign in to HDFC Net Banking</title>
+    <link rel="icon" href="/auth/resources/7ih90/login/hdfc-retail-web/assets/img/favicon.png">
+            <link href="/auth/resources/7ih90/login/hdfc-retail-web/lib/backbase-theme/dist/backbase-theme.css?v=11.2.0" rel="stylesheet" defer="" fetchpriority="low">
+            <link href="/auth/resources/7ih90/login/hdfc-retail-web/global/global.min.css?v=11.2.0" rel="stylesheet" defer="" fetchpriority="low">
+          
+          
+          
+          
+          
+          
+          
+          
+          
+          
+          
+          
+    
+    
+</head>
+<body data-otp-outside-click="0" class="identity-page--background-1 identity-page--ready">
+  
+  <div id="layout-container">
+    <div id="virtualKeybd" class="virtual-keybd-wrapper ue-block"></div>
+    <div id="loader-overlay" class="overlay" style="display: none;">
+      <div id="loaderLottie" class="loader-lottie"></div>
+    </div>
+    
+    <div class="bb-stack bb-stack--wrap vh-100 ">
+      <div tabindex="0" role="link" class="bb-stack__item bb-stack__item--fill identity-bg-layout clickable template-login-background" id="login-background-div" aria-label="HDFC Bank information banner. Click to view important updates and information.">
+        <img alt="HDFC Bank information banner. Click to view important updates and information." id="login-background-img" class="template-login-bg-img" loading="lazy" src="https://now.hdfc.bank.in/content/dam/hdfc-bank-cms/assets/corebanking/nb/en/v1/images/login-assets/login.svg">
+      </div>
+      <div class="bb-stack__break bb-stack__break--lg-down"></div>
+      <div class="bb-stack__item bb-stack__item--fill identity-container">
+          <div class="identity-container__panel identity-container__panel--animated">
+            <div id="kc-header" class="d-none">
+              <div id="kc-header-wrapper" class=""><div class="kc-logo-text"><span>Retail</span></div></div>
+            </div>
+            <div class="identity-container__form">
+              <header class="">
+                <div class="login-page-title-txt bb-heading-2" id="kc-page-title">          <div class="testing-banner text-center p-3 hideBanner" id="uat-banner">
+            <p class="banner-font-color m-auto">Use this website for Testing Purposes only</p>
+            
+          </div>
+          <div class="">
+          <img width="182" height="32" alt="HDFC Bank Logo" style="object-fit:cover;" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/hdfc-bank-logo.svg" fetchpriority="high"> 
+          </div>
+          <h1 class="bb-heading-2 page-title-txt mt-2 mb-0">Welcome to NetBanking</h1>
+          
+<div id="bb-coming-soon-modal-header" hidden=""></div>
+<div id="bb-coming-soon-modal-body" hidden="">
+    <div class="bb-block text-center mt-0">
+        <img alt="Coming soon" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/coming_soon.svg" loading="lazy">
+        <div id="coming-soon-header" class="pt-3 pb-1 bb-heading-2"> 
+            Coming Soon... 
+        </div>
+    </div>
+    <div id="coming-soon-description" class="bb-block text-center bb-text-default terms-conditions" data-role="coming-soon-modal__body">
+        We are working to improve your experience with our new site.
+    </div>
+    <hr class="my-4">
+    <div class="bb-button-bar bb-button-bar--center">
+        <button id="coming-soon-close-btn" class="btn btn-primary btn-md btn-unstyled">Close</button>
+    </div>
+</div>
+
+</div>
+              </header>
+
+
+        
+            <div class="tab-container mb-4 text-align-center d-flex" role="tablist">
+                <button class="tab bb-text-default flex-grow-1 bg-transparent login-tab active" role="tab" id="personal-banking" data-tab="personal-banking" aria-controls="panel" aria-label="Personal Banking" aria-selected="true">Personal Banking</button>
+                <button class="tab bb-text-default flex-grow-1 bg-transparent login-tab" role="tab" id="credit-card-loans-only" data-tab="credit-card-loans-only" data-redirect-enabled="false" data-redirect-url="" aria-controls="panel" aria-label="Credit Cards/Loans Only" aria-selected="false">Credit Cards/Loans Only</button>
+            </div>
+
+                <div class="mb-4 text-center bb-text-semi-bold pt-3 users-without-hdfc-bank-account-header users-with-hdfc-bank-adobe-content d-none" id="open-market-msg"><p>For users without HDFC Bank Account&nbsp;</p>
+</div>
+                <div id="intro-new-credit-card-and-loan-portal" class="d-none">
+    <div role="alert" id="server-alerts" data-adobe-id="intro-new-credit-card-and-loan-portal-msg" class="login-alert alert
+                alert-info
+">
+        <div class="alert-body">
+            <div class="alert-icon">
+                    <span class="
+                            alert-info-image
+">
+                    </span>
+            </div>
+            <div class="d-flex alert-content-section">
+                    <div aria-live="assertive" class="alert-heading mb-1">
+                        Introducing the New Credit Cards &amp; Loans Portal
+                    </div>
+                <div aria-live="assertive" class="alert-content">
+                    <p>Welcome to the new enhanced Credit Cards &amp; Loans portal!! Since it’s a new platform, your old portal credentials will not work here but a simple one-time registration will let you access your account.</p>
+
+                    <div id="cta-container"><a href="#" id="btn-action" role="button" class="om-register-now-cta register-now-link btn-secondary" data-url="https://now.hdfc.bank.in/auth/realms/retail/custom-login-actions/om-registration?client_id=bb-web-client">Register Now</a></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    
+                </div>
+                
+          
+            
+      <div id="kc-form" data-adobe-id="adb-login" data-bhscr-id="login_page" role="tabpanel" aria-labelledby="personal-banking">
+        <div id="kc-form-wrapper">
+              <form id="kc-form-login" action="https://now.hdfc.bank.in/auth/realms/retail/login-actions/authenticate?client_id=bb-web-client" method="post" autocomplete="off" novalidate="" data-bb-submit-bound="true">
+                  <input type="hidden" id="clientTime" name="timestamp">
+                 <input type="hidden" id="usId" name="usId">
+
+
+
+
+
+
+
+                <div id="login-errors" class="d-none"></div>
+              <div class="desktop-only px-1">
+                      <div tabindex="0" role="button" class="qr-container compatible-browsers-cross d-flex align-items-center p-3 visible-on-personal-banking" data-login-action="https://now.hdfc.bank.in/auth/realms/retail/login-actions/authenticate?client_id=bb-web-client">
+                           <div class="qr-icon-wrapper">
+                              <img width="72" height="72" aria-hidden="true" id="qr-scan-mb" class="adobe-asset" alt="Scan QR code" data-filename="QR_Scan.gif" src="https://now.hdfc.bank.in/content/dam/hdfc-bank-cms/assets/corebanking/nb/en/v1//images/kavach-assets/QR_Scan.gif" role="presentation" loading="lazy">
+                          </div>
+                          <div class="d-flex align-items-center justify-content-between w-100">
+                            <div class="d-flex align-items-start flex-column ">
+                              <span class="d-flex align-items-center mb-1">
+                                <span class="bb-text-semi-bold bb-text-default d-block aem-note-container"><p>Login without Password</p>
+</span>
+                                  <span class="badge badge-primary-success ms-2">NEW</span>
+                              </span>
+                              <span class="bb-subtitle no-p-margin aem-note-container" id="set-login-qr-desc"><p>Scan using your HDFC Bank App secured with Kavach</p>
+</span>
+                              
+                            </div>
+                            <img width="24" height="24" aria-hidden="true" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/arrow-right-blue.svg" alt="Right arrow" role="presentation" class="ms-2" loading="lazy">
+                          </div>
+                      </div>
+                      <div class="qr-info-tooltip-container visible-on-personal-banking">
+                        <div class="qr-info-banner-content">
+                            <div class="qr-info-banner-text aem-note-container"><p>Click here to Scan QR Code. It’s secure &amp; faster!</p>
+</div>
+                        </div>
+                      </div>
+                      <div class="qr-separator visible-on-personal-banking"> 
+                          <span>Or</span>
+                      </div>
+                      
+                </div>
+                <div class="bb-block bb-block--md bb-form-field bb-form-field--md px-1">
+                      <button type="button" class="keyboard-icon username-keyboard-icon" aria-label="Virtual Keyboard"></button>
+                  <label for="username" class="form-label username-label">
+                          Customer ID/User ID
+                  </label>
+                      
+                      <input id="username" class="form-control login-username-field" name="username" aria-label="Enter Customer ID/User ID" maxlength="15" minlength="4" type="text" autocomplete="off" required="" aria-invalid="">
+                    <div id="username-errors" class="validation-message-wrapper d-none">
+                        <small class="input-validation-message">
+                          <div aria-live="assertive" role="alert" class="d-none" id="username-required-input-error">
+                               <span class="sr-only">Error</span>
+                               Please enter your Customer ID/ User ID</div>
+                          <div aria-live="assertive" role="alert" class="d-none" id="username-min-length-error">
+                            <span class="sr-only">Error</span>
+                          Minimum 4 characters are required for your Customer ID/ User ID</div>
+                          <div aria-live="assertive" role="alert" class="d-none" id="username-format-input-error">
+                               <span class="sr-only">Error</span>
+                               The ID should only contain alphabets or numbers or these special characters (. or _ or @)</div>
+                        </small>
+                    </div>
+                  <div class=" bb-text-default bb-block bb-text-align-center--sm-down forgot-credentials">
+                    <span>
+                        <a href="#" id="get-cust-id-link" class="hyper-link forgot-cust-id-link" data-url="/auth/realms/retail/login-actions/reset-credentials?client_id=bb-web-client&amp;cred_type=forgot-cust-id">Get Customer ID</a>
+                      </span>
+                  </div>
+                </div>
+                <div class="login-step-2 slide-grid slide-collapsed" id="password-slide-wrapper">
+                  <div class="px-1">
+                    <div class="bb-block bb-block--md bb-form-field bb-form-field--md" id="passwordGrp">
+                      <button type="button" class="keyboard-icon password-keyboard-icon" aria-label="Virtual Keyboard" tabindex="0"></button>
+                      <label for="password" class="form-label">Password</label>
+                      <button type="button" class="password-info" aria-describedby="password-help-text">
+                        <span class="info-popup" role="tooltip" id="password-help-text">Password is case sensitive</span>
+                      </button>
+                      <input id="password" class="form-control password-field bb-text-type-password-hide" name="password" aria-label="Enter Password" type="password" required="" autocomplete="off" autocapitalize="off" spellcheck="false" aria-invalid="">
+
+                      <input id="new-password" hidden="" name="new-password" type="password" autocomplete="new-password">
+                        <button type="button" class="eye-icon-slash bi-eye" id="toggle-eye-icon" aria-label="Show Password"></button>
+                      <div id="password-errors" class="validation-message-wrapper d-none">
+                        <small class="input-validation-message">
+                          <div aria-live="assertive" role="alert" id="password-required-input-error">
+                                  <span class="sr-only">Error</span>
+                                  Please enter your password</div>
+                        </small>
+                      </div>
+
+                      <div class=" bb-text-default bb-block bb-text-align-center--sm-down bb-block--md forgot-credentials">
+                        <span class="forgot-password">
+                          <a href="#" class="hyper-link reset-password-link" data-url="/auth/realms/retail/login-actions/reset-credentials?client_id=bb-web-client&amp;cred_type=reset-password">
+                            Set/Reset Password
+                          </a>
+                        </span>
+                      </div>
+                    </div>
+
+
+                  </div>
+
+                </div>
+                <div class="bb-block bb-block--md bb-form-field bb-form-field--md bb-block bb-block--xl submit-btn mb-3 px-1">
+                  <div id="kc-form-buttons" class="bb-button-bar bb-button-bar--reverse">
+                    <input class="btn btn-block  login-button" name="login" id="kc-login" type="submit" value="Login">
+                  </div>
+                </div>
+                <div id="kc-registration" class="bb-text-default bb-block bb-block--xl bb-text-align-center--sm-down first-user bb-block--md px-1">
+                  <span>Not registered for NetBanking? <a href="#" id="register-now-hyperlink" class="hyper-link register-now-link" data-url="/auth/realms/retail/login-actions/registration?client_id=bb-web-client">Register Now</a></span>
+                </div>
+                <div class="login-step-2 px-1 slide-grid slide-collapsed" id="digicert-slide-wrapper">
+                </div>
+                  <div class="mobile-only px-1">
+                      <div class="qr-separator visible-on-personal-banking"> 
+                        <span>Or</span>
+                      </div>
+                      <div tabindex="0" role="button" class="qr-container compatible-browsers-cross d-flex align-items-center p-3 visible-on-personal-banking" data-login-action="https://now.hdfc.bank.in/auth/realms/retail/login-actions/authenticate?client_id=bb-web-client">
+                          <div class="qr-icon-wrapper">
+                             <img width="72" height="72" aria-hidden="true" id="qr-scan" class="adobe-asset" alt="Scan QR code" src="https://now.hdfc.bank.in/content/dam/hdfc-bank-cms/assets/corebanking/nb/en/v1//images/kavach-assets/QR_Scan.gif" data-filename="QR_Scan.gif" role="presentation" loading="lazy">
+                          </div>
+                          <div class="d-flex align-items-center justify-content-between w-100">
+                            <div class="d-flex align-items-start flex-column ">
+                              <span class="d-flex align-items-center mb-1">
+                                <span class="bb-text-semi-bold bb-text-default d-block aem-note-container"><p>Login without Password</p>
+</span>
+                                <span class="badge badge-primary-success ms-2">NEW</span>
+                              </span>
+                              <span class="bb-subtitle no-p-margin aem-note-container" id="set-login-qr-desc"><p>Scan using your HDFC Bank App secured with Kavach</p>
+</span>
+                            
+                            </div>
+                            <img width="24" height="24" aria-hidden="true" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/arrow-right-blue.svg" alt="Right arrow" role="presentation" class="ms-2" loading="lazy">
+                          </div>
+                      </div>
+                </div>
+              </form>
+                
+        </div>
+<div id="bb-compatible-browsers-modal-header" hidden="">
+   <div id="browser-compatible-header" class="w-100 bb-block mb-4 mt-0 d-flex justify-content-between align-items-center">
+      <div class="pt-1 pb-1 bb-heading-2">
+         Compatible Browsers
+      </div>
+      <div id="cross-icon" class="compatible-browsers-cross cross-icon compat-browsers-close-icon"></div>
+   </div>
+   <div id="browser-compatible-warning-header" class="w-100 bb-block text-center">
+        <img alt="" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/warning_icon.svg" loading="lazy">
+        <h2 class="mt-3 bb-heading-2"> 
+          Upgrade browser
+        </h2>
+   </div>
+</div>
+<div id="bb-compatible-browsers-modal-body" hidden="">
+   <div>
+      <div id="browser-compatible-body" class="bb-block bb-text-default mb-3" data-role="compatible-browsers-modal__body">
+         For the best experience, use one of the following browser versions.
+      </div>
+      <div id="browser-compatible-warning-body" class="bb-block bb-text-default mb-4 text-center" data-role="compatible-browsers-modal__body">
+         You're using an older browser version which may not fully support the website. For the best experience, update your browser or use one of the following versions.
+      </div>
+      <div class="browser-grid-container">
+         <div class="browser-list-partition">
+            <div class="browser-grid-item browser-grid-border">
+               <img class="browser-icon" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/img/chrome.svg" loading="lazy">
+               <div>Google Chrome</div>
+               <div class="bb-text-default terms-conditions">Version 125+</div>
+            </div>
+            <div class="browser-grid-item browser-grid-border browser-edge">
+               <img class="browser-icon" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/img/edge.svg" loading="lazy">
+               <div>Microsoft Edge</div>
+               <div class="bb-text-default terms-conditions">Version 125+</div>
+            </div>
+         </div>
+         <hr class="browser-mobile-view-divider mt-1 mb-1">
+         <div class="browser-list-partition">
+            <div class="browser-grid-item browser-grid-border">
+               <img class="browser-icon" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/img/safari.svg" loading="lazy">
+               <div>Safari</div>
+               <div class="bb-text-default terms-conditions">Version 17.6+</div>
+            </div>
+            <div class="browser-grid-item">
+               <img class="browser-icon" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/img/firefox.svg" loading="lazy">
+               <div>Mozilla Firefox</div>
+               <div class="bb-text-default terms-conditions">Version 126+</div>
+            </div>
+         </div>
+      </div>
+      <hr class="my-4">
+      <div class="bb-button-bar bb-button-bar--center">
+         <button id="browser-model-close-btn" class="btn btn-primary btn-md btn-unstyled w-100 w-sm-auto compat-browsers-close-btn">Okay</button>
+      </div>
+   </div>
+</div>
+
+<hr class="bb-block bb-block--lg identity-separator">
+<div class="grid-item align-items-center">
+    <span class="security-image">
+        <img src="/auth/resources/7ih90/login/hdfc-retail-web/assets/digicert_icon.png" alt="DigiCert Secured Site Seal" width="136" height="50" fetchpriority="high">
+    </span>
+    <span class="security-text">
+        <div class="mb-1">Your security is our priority</div>
+        <div><a href="https://www.hdfc.bank.in/security" target="_blank" class="hyper-link security-link" aria-label="Know more about our security">Know More</a></div>
+    </span>
+</div>
+<hr class="bb-block bb-block--lg identity-separator">
+<div class="footer-msg">
+    <ul class="footer-links">
+        <li>© Copyright HDFC Bank Ltd. | </li>
+        <li><a href="https://www.hdfc.bank.in/terms-and-conditions" target="_blank" class="terms-conditions tc-link">Terms and Conditions </a> | </li>
+        <li><a href="https://www.hdfc.bank.in/privacy-policy" target="_blank" class="terms-conditions privacy-link">Privacy Policy</a> | </li>
+        <li><a href="javascript:void(0)" id="compatibleBrowsersLink" class="terms-conditions footer-compatible-browsers-link">Compatible Browsers</a></li>
+    </ul>
+</div>
+
+
+    <div class="mfa-modal-container">
+    <div id="mfa-choose-authenticator-modal-header" hidden="">
+        <h2 id="mfa-choose-authenticator-header" class="title bb-heading-2"></h2>
+        <div class="mt-2 d-none" id="kavach_secured_hdr_container">
+            <img class="qr-adobe-asset ms-2" id="kavach_secured_hdr_img" alt="kavach secured" src="https://now.hdfc.bank.in/content/dam/hdfc-bank-cms/assets/corebanking/nb/en/v1//images/kavach-assets/Kavach_Footer_Logo.svg" data-filename="Kavach_Footer_Logo.svg" fetchpriority="lazy">
+        </div>
+    </div>
+    <div id="mfa-choose-authenticator-modal-body" hidden="">
+        <div class="choose-authenticator-container" data-bhscr-id="mfa_choose_authenticator_page">
+            <div id="mfa-choose-authenticator-desc" class="bb-text-default mb-3 mt-3">Please select a method to verify your identity.</div>
+            <div id="error-message" class="mb-4 d-none">
+                <div role="alert" class="alert show alert-warning fade">
+                    <div class="alert-body">
+                        <div class="alert-icon">
+                            <em role="img" class="bb-icon bb-icon-warning bb-icon--md bb-icon--warning" aria-hidden="true"></em>
+                        </div>
+                        <div class="alert-content justify-content-center">
+                            <strong role="heading" aria-level="2" data-role="alert-title"></strong>
+                            <div class="alert-description" data-role="alert-content">
+                                <span id="alert-description-text"></span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div id="kavach-authenticator-section" class="row g-0 choose-authenticator-section justify-content-between mb-4 d-none">
+                <div class="otp-btn p-3 role-button scan-qa-btn kavach-qr-code-btn d-none" role="button" id="showQrCode" tabindex="-1" aria-hidden="true">
+                    <span class="qr-code-icon"></span>
+                    <div class="d-flex flex-column align-items-center align-items-sm-start">
+                        <span class="bb-text-default bb-text-semi-bold">QR Code</span>
+                        <span class="bb-support bb-subtitle mt-1 kavach-qr-code-helper">Show QR</span>
+                    </div>
+                    <span id="kavach-qr-recommended-badge" class="badge badge-primary-success align-self-center align-self-sm-start d-none mt-sm-1">RECOMMENDED</span>
+                </div>
+                <div class="otp-btn p-3 role-button kavach-app-notification-btn position-relative d-none" role="button" id="app-notification-btn" tabindex="-1" aria-hidden="true">
+                    <span class="app-notification-icon"></span>
+                    <div class="d-flex flex-column align-items-center align-items-sm-start">
+                        <span class="bb-text-default bb-text-semi-bold">App Notification</span>
+                        <span class="bb-support bb-subtitle mt-1">Send Now</span>
+                    </div>
+                    <span id="kavach-app-notification-recommended-badge" class="badge badge-primary-success d-none order-first order-sm-0 align-self-center align-self-sm-start position-absolute top-0">RECOMMENDED</span>
+                </div>
+            </div>
+
+            <div id="authenticator-list" class="row g-0 choose-authenticator-section justify-content-between mb-4">
+            </div>
+
+            <div class="d-none" id="accordion-container">
+                <div class="d-flex compatible-browsers-cross kavach-accordion-toggle" id="accordion-toggle">
+                    <button type="button" class="d-flex justify-content-between align-items-center w-100 accordion mt-1 mb-1 px-0" id="accordion-toggle-btn" aria-expanded="false" aria-controls="accordion-mfa">
+                        <span class="bb-text-semi-bold bb-text-default">
+                            OR verify using other method
+                        </span>
+                        <span class="down-arrow" id="accordion-arrow" aria-hidden="true"></span>
+                    </button>
+                </div>
+                <div class="panel d-none mt-4" id="accordion-mfa">
+                    <div id="accordion-authenticator-list" class="row g-0 choose-authenticator-section justify-content-between">
+                    </div>
+                </div>
+            </div>
+
+            <hr class="divider-hr my-4">
+            <div class="bb-button-bar bb-button-bar--center p-0">
+                <button id="mfa-authenticator-cancel-btn" class="mfa-choose-cancel-btn bb-button-bar__button btn btn-primary btn-md bb-text-semi-bold btn-unstyled">
+                    Cancel
+                </button>
+            </div>
+            <div id="mfa-choose-authenticator-footer" class="d-none">
+                <span class="d-block bb-subtitle terms-conditions mt-4 text-center">
+                    Note: Read <a class="bb-text-semi-bold hyper-link" href="https://www.hdfc.bank.in/faqs" target="_blank">FAQs</a> or contact Customer Care at
+                </span>
+                <span class="d-block bb-subtitle terms-conditions text-center">Domestic: 1800 1600 / 1800 2600 |
+                    International: + 91 22616 06160
+                </span>
+            </div>
+        </div>
+    </div>
+
+    
+  <div id="otp-verification-modal-header" hidden="">
+    <header class="title text-center mb-0">
+      <h2 class="bb-heading-2 mb-0" id="otp-header">Please verify yourself</h2>
+    </header>
+  </div>
+  <div id="otp-verification-modal-body" hidden="">
+    <div class="otp-container" data-bhscr-id="mfa_otp_verification_page">
+      <div class="mt-4">
+        <div class="d-flex flex-row justify-content-center mb-2">
+          <span class="step-clock-img"></span>
+          <span id="otp-timer" class="clock-icon bb-subtitle"></span>
+        </div>
+        <div id="otp-progress-bar">
+          <div class="progress">
+            <div class="progress-bar-timer"></div>
+          </div>
+        </div>
+      </div>
+      <div class="justify-content-center d-flex mt-4 w-100 key-space">
+        <form [formgroup]="form" class="form-width">
+          <div id="otpMessageContainer" class="bb-text-default text-center mb-3"></div>
+          <div class="d-flex justify-content-center w-100 flex-nowrap">
+            <div class="d-flex flex-column input-wrapper">
+              <div class="d-flex align-items-center">
+                <input type="text" title="Enter OTP" class="form-control password-otp w-268px mfa-otp-input" minlength="1" maxlength="6" aria-required="true" autocomplete="off" id="otpValue" autofocus="">
+              </div>
+              <div>
+                <span class="bb-subtitle text-danger d-none justify-content-center mt-2" id="required-error">
+                  Please enter the 6-digit OTP.
+                </span>
+                <span class="bb-subtitle d-none justify-content-center mt-2" id="attemptsText">
+                  <span class="text-danger" aria-label="You have entered incorrect OTP.">You have entered incorrect
+                    OTP.</span>
+                  <span class="text-info text-disable-color" id="attempts-left">
+                  </span>
+                </span>
+                <span class="d-none bb-subtitle text-info text-center mt-3 text-disable-color" id="exhaustAttempts" aria-label="You have exhausted all the attempts for Resend OTP.">
+                  You have exhausted all the attempts for Resend OTP.
+                </span>
+              </div>
+            </div>
+            <button type="button" id="pinEl-eye-icon" aria-label="Show OTP" class="eye-icon-open mfa-otp-eye-toggle mt-2 ms-2">
+            </button>
+          </div>
+        </form>
+      </div>
+      <div class="d-flex align-items-center justify-content-center bb-text-default mt-4" id="resendOtpDisabled">
+        <span class="text-info text-disable-color">
+          <span class="bb-text-semi-bold">Resend OTP</span>&nbsp;in</span>
+        <span class="step-clock-img mx-2"></span>
+        <span id="displayOtpTimer" class="bb-text-semi-bold">
+        </span>
+      </div>
+      <span class="d-none text-center mt-3" id="resendOtp">
+        <a tabindex="0" id="resend-link" title="resend otp" class="resend-link mfa-otp-resend">Resend OTP</a>
+        <span class="bb-subtitle text-info text-disable-color" id="attemptsLeft"></span>
+      </span>
+    </div>
+    <hr class="divider mt-4">
+    <div class="text-center modal-footer-btn-section">
+      <div class="modal-footer p-0">
+        <div class="bb-button-bar justify-content-center mt-4">
+          <button class="btn bb-button-bar__button btn-primary btn-unstyled mfa-otp-submit ms-md-3 ms-0" id="otp-submit-btn">
+            Submit</button>
+          <button class="btn bb-button-bar__button btn-secondary btn-unstyled mfa-otp-cancel me-md-0" id="otp-cancel-btn">
+            Cancel
+          </button>
+        </div>
+      </div>
+      <div class="bb-block text-center mt-4" data-role="verification-error-modal__body">
+        <p class="bb-subtitle bb-info-text mb-0">
+          Read <a id="mfa-otp-faq-link" href="https://www.hdfc.bank.in/faqs" target="_blank" class="hyper-link bb-text-semi-bold mfa-otp-faq">FAQs</a> or contact customer care at
+          <br>
+          <span>
+            Domestic: 1800 1600 / 1800 2600
+          </span> |
+          <span>
+            International: + 91 22616 06160
+          </span>
+        </p>
+      </div>
+    </div>
+  </div>
+
+  
+    <div id="split-otp-verification-modal-header" hidden="">
+        <header class="title text-center mb-0">
+          <h2 class="bb-heading-2 mb-0" id="split-otp-header">Please verify yourself</h2>
+        </header>
+    </div>
+    <div id="split-otp-verification-modal-body" hidden="">
+        <div class="split-otp-container" data-bhscr-id="mfa_split_otp_verification_page">
+            <div class="mt-4">
+                <div class="d-flex flex-row justify-content-center mb-2">
+                    <span class="step-clock-img"></span>
+                    <span id="otp-timer" class="clock-icon bb-subtitle"></span>
+                </div>
+                <div id="otp-progress-bar">
+                    <div class="progress">
+                        <div class="progress-bar-timer"></div>
+                    </div>
+                </div>
+            </div>
+            <div class="justify-content-center d-flex mt-4 w-100 key-space">
+                <form [formgroup]="form" class="form-width">
+                <div class="d-flex justify-content-center">
+                    <div id="splitOtpMessageContainer" class="bb-text-default text-center mb-3 col-9">
+                    Enter the 3-digit separate OTPs sent to your mobile number 
+                    <span id="number" class="bb-text-semi-bold"></span>
+                     and email address <span id="email" class="bb-text-semi-bold"></span></div></div>
+                    <div class="d-flex justify-content-center align-items-center">
+                        <div class="otp-input">
+                            <label class="form-label" for="smsOtp">SMS</label>
+                            <input type="text" class="mfa-split-sms-input hide-otp form-control password-split-otp w-126px" minlength="1" title="Enter SMS OTP" maxlength="3" aria-required="true" autocomplete="off" id="smsOtp" pattern="[0-9]*" required="">
+                        </div>
+                        <div class="otp-input">
+                            <label class="form-label" for="emailOtp">Email</label>
+                            <input type="text" title="Enter Email OTP" class="mfa-split-email-input hide-otp form-control password-split-otp w-126px" minlength="1" maxlength="3" aria-required="true" autocomplete="off" id="emailOtp" pattern="[0-9]*" required="">
+                        </div>
+                        <button type="button" id="pinEl-eye-icon" class="mfa-split-eye-toggle eye-icon-open align-icon" aria-label="Toggle OTP visibility">
+                        </button>
+                    </div>
+                    <div>
+                        <span class="bb-subtitle text-danger d-none justify-content-center mt-2" id="required-error">
+                            Please enter the OTP
+                        </span>
+                        <span class="bb-subtitle d-none justify-content-center mt-2" id="attemptsText">
+                           <span class="text-danger">You have entered incorrect OTP.&nbsp;</span>
+                           <span class="text-info text-disable-color" id="attempts-left"></span>
+                        </span>
+                         <span class="d-none bb-subtitle text-info text-center mt-3 text-disable-color" id="exhaustAttempts">
+                            You have exhausted all the attempts for Resend OTP.
+                        </span>
+                    </div>
+                    <div class="d-flex align-items-center justify-content-center bb-text-default mt-4" id="resendOtpDisabled">
+                        <span class="text-info text-disable-color">
+                            <span class="bb-text-semi-bold">Resend OTP</span>&nbsp;in</span>
+                        <span class="step-clock-img mx-2"></span>
+                        <span id="displayOtpTimer" class="bb-text-semi-bold">
+                        </span>
+                    </div>
+                    <span class="d-none text-center mt-3" id="resendOtp">
+                        <a tabindex="0" role="button" class="mfa-split-resend resend-link" id="resend-link" title="resend otp">Resend OTP</a>
+                        <span class="bb-subtitle text-info text-disable-color" id="attemptsLeft"></span>
+                    </span>
+                </form>
+            </div>
+            <hr class="divider mt-4">
+            <div class="text-center modal-footer-btn-section">
+                <div class="modal-footer p-0">
+                    <div class="bb-button-bar justify-content-center mt-4">
+                        <button class="mfa-split-submit btn bb-button-bar__button btn-primary btn-unstyled ms-md-3 ms-0" id="split-otp-submit-btn">
+                            Submit</button>
+                        <button class="mfa-split-cancel btn btn-secondary bb-button-bar__button btn-unstyled me-md-0" id="split-otp-cancel-btn">
+                            Cancel
+                        </button>
+                    </div>
+                </div>
+                <div class="bb-block bb-block--lg text-center mt-4" data-role="verification-error-modal__body">
+                    <p class="bb-subtitle bb-info-text">
+                        Read <a id="mfa-split-otp-faq-link" href="https://www.hdfc.bank.in/faqs" target="_blank" class="mfa-split-faq hyper-link bb-text-semi-bold">FAQs</a> or contact customer care at
+                        <br>
+                        <span>
+                            Domestic: 1800 1600 / 1800 2600
+                        </span> |
+                        <span>
+                            International: + 91 22616 06160
+                        </span>
+                    </p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    
+    <div id="mfa-channel-selection-modal-header" hidden="">
+        <h2 id="mfa-channel-selection-header" class="title bb-heading-2 text-center"></h2>
+    </div>
+    <div id="mfa-channel-selection-modal-body" hidden="">
+        <div class="mt-4" hidden="" id="timer-display" data-bhscr-id="mfa_channel_selection_page">
+            <div class="d-flex flex-row justify-content-center mb-2">
+               <span class="step-clock-img"></span>
+               <span id="otp-timer" class="clock-icon bb-subtitle"></span>
+            </div>
+            <div id="otp-progress-bar">
+               <div class="progress">
+                  <div class="progress-bar-timer"></div>
+               </div>
+            </div>
+         </div>
+         
+        <div class="channel-selection-container">
+            <div class="mt-4">
+              <fieldset class="form-group" id="channel-selection-options">
+                <legend class="d-flex justify-content-center mb-3">
+                    <label class="bb-text-regular-bold mb-0" id="channel-selection-subLabel"> </label>
+                </legend>
+              </fieldset>
+            </div>
+            <div id="no-email-warning" class="d-none">
+    <div role="alert" id="server-alerts" data-adobe-id="adb-login-input-error" class="login-alert alert
+                alert-warning
+            ">
+        <div class="alert-body">
+            <div class="alert-icon">
+                    <span class="
+                            alert-warning-image
+                        ">
+                    </span>
+            </div>
+            <div class="d-flex alert-content-section">
+                    <div aria-live="assertive" class="alert-heading mb-1">
+                        Update Email
+                    </div>
+                <div aria-live="assertive" class="alert-content">
+                    Looks like there is no email ID registered to this customer ID or the registered email ID is invalid.
+                </div>
+            </div>
+        </div>
+    </div>
+
+    
+            </div>
+            <hr class="divider mt-4">
+            <div class="modal-footer p-0">
+                <div class="bb-button-bar justify-content-center mt-4">
+                    <button id="mfa-get-otp-btn" class="btn bb-button-bar__button btn-primary btn-unstyled ms-md-3 ms-0 mfa-channel-get-otp-btn">Get OTP
+                     </button>
+                    <button id="mfa-cancel-btn" class="btn bb-button-bar__button btn-secondary btn-unstyled me-md-0 mfa-channel-cancel-btn">
+                    Cancel
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+   <div id="mfa-debit-card-modal-header" hidden="">
+      <h2 id="mfa-debit-card-header-text" class="title bb-heading-2"></h2>
+   </div>
+   <div id="mfa-debit-card-modal-body" hidden="">
+      <div class="mfa-debit-card-container" data-bhscr-id="mfa_debit_card_page">
+         <div class="mt-4">
+            <div class="d-flex flex-row justify-content-center mb-2">
+               <span class="step-clock-img"></span>
+               <span id="debit-card-timer" class="clock-icon bb-subtitle"></span>
+            </div>
+            <div id="debit-card-progress-bar">
+               <div class="progress">
+                  <div class="progress-bar-timer"></div>
+               </div>
+            </div>
+         </div>
+         <div class="mt-4 w-100">
+            <div class="d-flex flex-column flex-gap-1">
+               <div>
+                  <label for="debit-card-drop-down" class="form-label">Debit Card</label>
+                  <select class="bb-dropdown__select form-control input-dropdown mfa-debit-card-dropdown" id="debit-card-drop-down">
+                     <option value="" disabled="" selected="" hidden="" class="bb-dropdown-single-select__option-hidden">Please select a card</option>
+                  </select>
+                  <div id="debit-card-error" class="invalid-feedback error-message mt-2"></div>
+               </div>
+               <div class="d-flex flex-row flex-gap-1 mt-2">
+                  <div class="flex-fill">
+                     <label for="dc-expiry-date" class="form-label">Expiry Date</label>
+                     <input type="text" class="form-control mfa-debit-expiry-input" id="dc-expiry-date" name="dc-expiry-date" placeholder="MM/YY" autocomplete="off" aria-required="true" required="" maxlength="5">
+                     <div id="dc-expiry-date-error" class="invalid-feedback error-message mt-2"></div>
+                  </div>
+                  <div id="dc-atm-pin-container" class="flex-fill">
+                     <label for="dc-atm-pin" class="form-label">PIN</label>
+                     <input type="password" class="form-control mfa-debit-pin-input" id="dc-atm-pin" aria-label="Enter the PIN" name="dc-atm-pin" aria-required="true" required="" autocomplete="new-password" maxlength="4">
+                     <button type="button" aria-label="Show PIN" class="eye-icon-slash bi-eye mfa-debit-pin-toggle" id="toggle-eye-icon-pin"></button>
+                     <div id="dc-atm-pin-error" class="invalid-feedback error-message mt-2"></div>
+                  </div>
+                  <div id="dc-atm-cvv-container" class="flex-fill">
+                     <label for="dc-atm-cvv" class="form-label">CVV</label>
+                     <div class="password-info">
+                     <span class="info-popup">It is a three digit number printed on the back of your HDFC debit card.</span>
+                     </div>
+                     <input type="password" class="form-control mfa-debit-cvv-input" id="dc-atm-cvv" aria-label="Enter the CVV" name="dc-atm-cvv" aria-required="true" required="" autocomplete="new-password" maxlength="3">
+                     <button type="button" aria-label="Show CVV" class="eye-icon-slash bi-eye mfa-debit-cvv-toggle" id="toggle-eye-icon-cvv"></button>
+                     <div id="dc-atm-cvv-error" class="invalid-feedback error-message mt-2"></div>
+                  </div>
+               </div>
+            </div>
+         </div>
+         <hr class="divider-hr my-4">
+         <div class="bb-button-bar bb-button-bar--center p-0 mt-4">
+            <button class="bb-button-bar__button btn btn-primary btn-md bb-text-semi-bold btn-unstyled mfa-debit-submit ms-md-3 ms-0" id="debit-card-submit-btn">
+               Submit</button>
+            <button class="bb-button-bar__button btn btn-secondary btn-md bb-text-semi-bold btn-unstyled mfa-debit-cancel me-md-0" id="debit-card-cancel-btn">
+               Cancel
+            </button>
+         </div>
+      </div>
+   </div>
+
+   
+   <div id="mfa-validation-error-modal-header" hidden=""></div>
+   <div id="mfa-validation-error-modal-body" hidden="">
+      <div class="bb-block bb-block--lg text-center mt-0" data-bhscr-id="mfa_error_validation_page">
+         <img alt="success" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/failure_icon_updated.svg" loading="lazy">
+         <h2 id="validationErrorHeader" class="mt-3 bb-heading-3 bb-text-semi-bold"></h2>
+      </div>
+      <div class="bb-block bb-block--lg text-center mt-4" data-role="verification-error-modal__body">
+         <p id="validationErrorMessage" class="bb-text-default"></p>
+         <div class="contact-info bb-text-default">
+            <p id="callCustCareText">
+               For more assistance contact us on
+            </p>
+            <p id="domesticContactText">
+               Domestic: 1800 1600 / 1800 2600
+            </p>
+            <p id="internationalContactText">
+               International: + 91 22616 06160
+            </p>
+         </div>
+      </div>
+      <hr class="divider-hr my-4">
+      <div class="bb-button-bar bb-button-bar--center p-0 mt-4">
+         <button type="button" id="mfa-validation-ok-btn" data-role="confirm" data-restart-url="https://now.hdfc.bank.in/retail-app/" class="mfa-validation-ok-btn bb-button-bar__button btn btn-primary btn-md bb-text-semi-bold btn-unstyled ms-md-3 ms-0">
+            Back to Login
+         </button>
+      </div>
+   </div>
+
+
+<div id="kavach-notification-modal-header" hidden="">
+    <h2 class="title bb-heading-2 mb-0 text-center" id="kavach-verify-header">Verify using App Notification</h2>
+</div>
+<div id="kavach-notification-modal-body" hidden="">
+    <div class="otp-container" data-bhscr-id="kavach_verification_page">
+        <div class="mt-4">
+            <div class="d-flex flex-row justify-content-center mb-2">
+                <span class="step-clock-img"></span>
+                <span id="otp-timer" class="clock-icon bb-subtitle"></span>
+            </div>
+            <div id="otp-progress-bar">
+                <div class="progress">
+                    <div class="progress-bar-timer"></div>
+                </div>
+            </div>
+        </div>
+        <div class="mt-4 d-flex">
+            <div class="d-flex me-2">
+                <img src="/auth/resources/7ih90/login/hdfc-retail-web/assets/mobile-notification.gif" width="160" height="160" alt="" aria-hidden="true" class="me-3 mt-2 mobile-gif" loading="lazy">
+                <div class="d-flex flex-column align-items-center stepper-margin">
+                    <img width="20" height="20" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/new-icon-kavach.svg" alt="" aria-hidden="true" loading="lazy">
+                    <img width="1" height="48" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/kavach-notification-stepper.svg" alt="" aria-hidden="true" loading="lazy">
+                    <img width="20" height="20" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/notification-bell-kavach.svg" alt="" aria-hidden="true" loading="lazy">
+                </div>
+            </div>
+            <div class="d-flex flex-column stepper-margin">
+                <div class="d-flex flex-column mb-4">
+                    <span id="kavach-verification-header-first" class="no-p-margin bb-text-default bb-text-semi-bold mb-1"></span>
+                    <span id="kavach-verification-desc-first" class="no-p-margin bb-subtitle"></span>
+                </div>
+                <div class="d-flex flex-column">
+                    <span class="no-p-margin bb-text-default bb-text-semi-bold mb-1 kavach-max-width-desc">Tap the bell icon &amp; confirm request (Login not needed)</span>
+                    <span class="no-p-margin bb-subtitle">Present on top-right corner of the login page</span>
+                </div>
+            </div>
+        </div>
+        <span class="d-block bb-text-default info-text text-center my-4">OR</span>
+        <span class="d-block info-text bb-text-default text-center kavach-footer-text-container w-100 mx-auto">Turn on your HDFC Bank App’s push notifications to 
+         receive timely alerts and updates. <a class="hyper-link" href="https://www.hdfc.bank.in/resources/way-to-bank/online-banking/net-banking/two-step-verification" target="_blank">Learn how</a></span>
+        <hr class="divider-hr my-4">
+        <div class="row justify-content-between">
+            <div class="col-lg-6 col-md-6 col-sm-12 col-xs-12 d-flex flex-column mb-4 align-items-start">
+                <span class="bb-text-default bb-text-semi-bold mb-1">Didn't receive the notification?</span>
+                <div class="d-flex align-items-center bb-subtitle bb-text-default" id="resendNotificationDisabled">
+                    <span class="text-info text-disable-color bb-text-semi-bold">Resend notification in</span>
+                    <span class="step-clock-img mx-2"></span>
+                    <span id="timerLeft">
+                    </span>
+                </div>
+                <a class="hyper-link bb-subtitle d-none kavach-verify-resend-link" href="javascript:void(0)" id="resendNotification">Resend
+                    notification</a>
+            </div>
+            <div class="col-lg-6 col-md-6 col-sm-12 col-xs-12 d-flex flex-column">
+                <span class="bb-text-default bb-text-semi-bold mb-1">Unable to verify?</span>
+                <span class="bb-support bb-subtitle terms-conditions">
+                    Read <a class="bb-subtitle hyper-link" href="https://www.hdfc.bank.in/faqs" target="_blank">FAQs</a> or contact
+                    customer care at
+                    <span class="d-block bb-subtitle terms-conditions">Domestic: 1800 1600 / 1800 2600 |
+                International: + 91 22616 06160
+            </span></span>
+            </div>
+        </div>
+        <hr class="divider-hr my-4"> 
+        <div class="bb-button-bar justify-content-between flex-row kavach-notification-footer">
+            <div class="d-flex justify-content-center align-items-center bb-button-bar__button">
+                <img class="qr-adobe-asset" id="kavach_secured_img" alt="kavach secured" src="https://now.hdfc.bank.in/content/dam/hdfc-bank-cms/assets/corebanking/nb/en/v1//images/kavach-assets/Kavach_Footer_Logo.svg" data-filename="Kavach_Footer_Logo.svg" loading="lazy">
+            </div>
+            <button id="kavach-cancel-btn" bbbutton="" class="btn bb-button-bar__button btn-primary btn-unstyled kavach-verify-cancel-btn">
+                Cancel
+            </button>
+        </div>
+    </div>
+</div>
+
+
+
+<div id="kavach-qr-modal-header" hidden="">
+    <h2 class="title bb-heading-2 mb-0 text-center no-p-margin" id="kavach-qr-verify-header"><p>Verify using QR Code</p>
+</h2>
+</div>
+<div id="kavach-qr-modal-body" hidden="">
+    <div class="otp-container kavach-verify-qr-container" data-bhscr-id="kavach_qr_verification_page">
+        <div class="mt-2">
+            <div class="d-flex flex-row justify-content-center mb-2" aria-live="polite" aria-atomic="true">
+                <span class="step-clock-img" aria-hidden="true"></span>
+                <span id="kavach-qr-otp-timer" class="clock-icon bb-subtitle"></span>
+                <span id="kavach-qr-sr-timer" class="visually-hidden"></span>
+            </div>
+            <div id="kavach-qr-otp-progress-bar">
+                <div class="progress">
+                    <div class="progress-bar-timer kavach-qr-progress-bar-timer"></div>
+                </div>
+            </div>
+        </div>
+        <div class="d-flex flex-row align-items-start justify-content-center justify-content-md-start w-100 gap-3 gap-md-4 mt-4">
+            <div class="d-flex flex-column align-items-center w-auto flex-shrink-0 kavach-qr-image-column">
+                <div class="position-relative w-100 text-center kavach-qr-code-img">
+                    <img id="kavachQrImage" class="kavach-qr-image transparent-image" alt="QR code for authentication" aria-label="QR code for authentication" loading="lazy">
+                </div>
+            </div>
+            <div class="flex-grow-1">
+                <div class="d-flex w-auto pt-0 pt-sm-4">
+                    <div class="d-flex flex-column align-items-center mt-0 mt-sm-4 me-2">
+                        <img width="20" height="20" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/new-icon-kavach.svg" alt="" aria-hidden="true" loading="lazy">
+                        <img width="1" height="68" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/kavach-qr-stepper.svg" alt="" aria-hidden="true" loading="lazy">
+                        <img width="20" height="20" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/kavach-qr.svg" alt="" aria-hidden="true" loading="lazy">
+                    </div>
+                    <div class="d-flex flex-column mt-0 mt-sm-4">
+                        <div class="d-flex flex-column mb-4">
+                            <span id="kavach-qr-verification-header-first" class="no-p-margin bb-text-default bb-text-semi-bold mb-1"><p>Open HDFC Bank App</p>
+</span>
+                            <span id="kavach-qr-verification-desc-first" class="no-p-margin bb-subtitle"><p>It’s the one with dark blue background</p>
+</span>
+                        </div>
+                        <div class="d-flex flex-column mt-2">
+                            <span id="kavach-qr-verification-header-second" class="bb-text-default bb-text-semi-bold mb-1 kavach-max-width-desc no-p-margin">Tap on Scan QR and confirm request (Login not needed)</span>
+                            <span id="kavach-qr-verification-desc-second" class="bb-subtitle no-p-margin"><p>Scan the QR code to approve the request.</p>
+</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <hr class="divider-hr my-4">
+        <div class="row justify-content-between">
+            <div class="col-12 d-flex flex-column text-start text-md-center">
+                <span class="bb-text-default bb-text-semi-bold mb-1">Unable to verify?</span>
+                <span class="bb-support bb-subtitle terms-conditions">
+                    Read <a class="bb-subtitle hyper-link" href="https://www.hdfc.bank.in/faqs" target="_blank">FAQs</a> or contact
+                    Customer Care at
+                    <span class="d-block bb-subtitle terms-conditions">Domestic: 1800 1600 / 1800 2600 |
+                        International: + 91 22616 06160
+                    </span>
+                </span>
+            </div>
+        </div>
+        <hr class="divider-hr my-4">
+        <div class="bb-button-bar justify-content-between flex-column flex-sm-row align-items-stretch">
+            <div class="d-flex justify-content-center justify-content-sm-start align-items-center bb-button-bar__button">
+                <img class="qr-adobe-asset" id="kavach_qr_secured_img" alt="kavach secured" src="https://now.hdfc.bank.in/content/dam/hdfc-bank-cms/assets/corebanking/nb/en/v1//images/kavach-assets/Kavach_Footer_Logo.svg" data-filename="Kavach_Footer_Logo.svg" loading="lazy">
+            </div>
+            <button id="kavach-qr-cancel-btn" bbbutton="" type="button" class="btn bb-button-bar__button btn-primary btn-unstyled kavach-qr-verify-cancel-btn w-100 w-sm-auto">
+                Cancel
+            </button>
+        </div>
+    </div>
+</div>
+
+
+
+   <div id="mfa-general-error-modal-header" hidden=""></div>
+   <div id="mfa-general-error-modal-body" hidden="">
+      <div class="bb-block bb-block--lg text-center mt-0" data-bhscr-id="mfa_general_error_page">
+         <img alt="success" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/failure_icon_updated.svg" loading="lazy">
+         <h2 id="generalErrorHeader" class="mt-3 bb-heading-3 bb-text-semi-bold"></h2>
+         <div class="bb-block bb-block--lg text-center mt-4" data-role="verification-error-modal__body">
+            <p id="generalErrorMessage" class="bb-text-default"></p>
+            <p id="incorrectOtpBlocked" class="mt-4 bb-text-default bb-text-semi-bold text-center"></p>
+         </div>
+      </div>
+      <hr class="divider-hr my-4">
+
+      <div id="otpBlocked">
+      <div class="bb-button-bar text-center bb-button-bar--center p-0 mt-4">
+         <button type="button" id="okay-btn" data-role="okay" class="mfa-general-okay-btn bb-button-bar__button btn btn-primary btn-md bb-text-semi-bold btn-unstyled ms-md-3 ms-0">
+            Okay
+         </button>
+      </div>
+      </div>
+
+      <div id="nonOtpBlocked">
+        <div class="bb-button-bar bb-button-bar--center p-0 mt-4">
+            <button type="button" id="try-again-btn" data-role="confirm" class="mfa-general-try-again-btn bb-button-bar__button btn btn-primary btn-md bb-text-semi-bold btn-unstyled ms-md-3 ms-0">
+                Try again
+            </button>
+            <button type="button" id="close-btn" data-role="close" data-login-restart-url="https://now.hdfc.bank.in/retail-app/" class="mfa-general-close-btn bb-button-bar__button btn btn-secondary btn-md bb-text-semi-bold btn-unstyled me-md-0">
+                Close
+            </button>
+        </div>
+      </div>
+
+      <div class="w-100 bb-info-text bb-support bb-subtitle text-center mt-4">
+         <div>Read <a id="general-error-faq-link" href="https://www.hdfc.bank.in/faqs" target="_blank" class="text-info bb-text-semi-bold">FAQs</a> or contact customer care at</div>
+         <div>
+            Domestic: 1800 1600 / 1800 2600 | International: + 91 22616 06160
+         </div>
+      </div>
+   </div>
+   
+    <div id="bb-cancel-modal-header" hidden="">
+     <div class="d-flex flex-column align-items-center w-100" data-bhscr-id="transaction_cancel_page">
+        <img alt="" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/warning_icon.svg" loading="lazy">
+        <div class="mt-3 text-center bb-text-semi-bold bb-heading-3" id="cancel-head">
+            Sure you want to cancel?
+        </div>
+     </div>
+    </div>
+    <div id="bb-cancel-modal-body" hidden="">
+        <div class="my-4 text-center">
+            <div class="bb-text-default" id="cancel-desc">
+                Sure you want to cancel?
+            </div>
+        </div>
+        <hr class="my-4">
+        <div class="bb-button-bar bb-button-bar--center p-0">
+                <button type="button" id="mfa-cancel-btn" data-url="https://now.hdfc.bank.in/retail-app/" class="bb-button-bar__button btn btn-primary btn-md bb-text-semi-bold btn-unstyled mfa-cancel cancel-txn-mfa-cancel-btn">Yes, cancel</button>
+                <button type="button" id="mfa-kavach-cancel-btn" data-url="https://now.hdfc.bank.in/retail-app/" class="bb-button-bar__button btn btn-primary btn-md bb-text-semi-bold btn-unstyled d-none mfa-kavach-cancel cancel-txn-mfa-kavach-cancel-btn">Yes, cancel</button>
+            <button type="button" id="dont-close-btn" data-role="dont-confirm" class="bb-button-bar__button btn btn-secondary btn-md bb-text-semi-bold btn-unstyled me-0 me-sm-3 cancel-txn-dont-close-btn">No, don't cancel</button>
+        </div>
+    </div>
+    
+    </div>
+        <div id="qr-verification-modal-header" hidden="">
+            <div class="d-flex align-items-start justify-content-between w-100">
+                <div class="qr-modal-header-container">
+                    <h2 class="title bb-heading-2 mb-2" id="qr-modal-header"><p>Login via QR Code</p>
+</h2>
+                    <div class="description bb-text-default mb-0 aem-note-container" id="qr-otp-based-desc-two"><p>Authentication will happen via the HDFC Bank App secured with Kavach</p>
+</div>
+                </div>
+                <button aria-label="Close" id="qrCloseBtn" class="cross-icon compatible-browsers-cross qr-verify-close-btn" data-login-flow-url="https://now.hdfc.bank.in/retail-app/">
+                </button>
+            </div>
+        </div>
+        <div id="qr-verification-modal-body" hidden="" role="dialog">
+            <div class="d-flex align-items-center justify-content-center mt-32 qr-verification-modal-body">
+                <div class="d-flex flex-column-reverse flex-lg-row w-100">
+                    <div class="d-flex flex-column align-items-start justify-content-start flex-50 align-self-start w-100">
+                        <div class="desktop-lg-only">
+                            <button id="appStoreBtn" type="button" aria-label="Available on the App Store" class="btn btn-unstyled p-0 me-3 compatible-browsers-cross qr-verify-app-store-btn">
+                                <img id="appStoreImg" src="https://now.hdfc.bank.in/content/dam/hdfc-bank-cms/assets/corebanking/nb/en/v1//images/kavach-assets/appstore.svg" alt="" aria-hidden="true" class="compatible-browsers-cross qr-verify-app-store-img" loading="lazy">
+                            </button>
+                            <button id="playStoreBtn" type="button" aria-label="Get it on Google Play" class="btn btn-unstyled p-0 compatible-browsers-cross qr-verify-play-store-btn">
+                                <img id="playStoreImg" src="https://now.hdfc.bank.in/content/dam/hdfc-bank-cms/assets/corebanking/nb/en/v1//images/kavach-assets/googleplay.svg" alt="" aria-hidden="true" loading="lazy" class="compatible-browsers-cross qr-verify-play-store-img">
+                            </button>
+                        </div>
+                        <div class="qr-steps">
+                            <div class="steps-divider"></div>
+                            <ul class="qr-steps-list">
+                            <li>
+                            <div class="step d-flex align-items-center justify-content-start">
+                                <span class="icon-container">
+                                    <img class="qr-adobe-asset" id="qr_img_step1" aria-hidden="true" src="https://now.hdfc.bank.in/content/dam/hdfc-bank-cms/assets/corebanking/nb/en/v1//images/kavach-assets/QR_Login_Step1.svg" data-filename="QR_Login_Step1.svg" width="72" height="72" alt="Step 1" loading="lazy">
+                                </span>
+                                <div>
+                                    <p class="bb-subtitle mb-0">STEP 1</p>
+                                    <div class="bb-text-default mb-0" id="qr-step1">Open HDFC Bank App</div>
+                                </div>
+                            </div>
+                            </li>
+                            <li>
+                            <div class="step d-flex align-items-center justify-content-start">
+                                <span class="icon-container">
+                                    <img class="qr-adobe-asset" id="qr_img_step2" aria-hidden="true" src="https://now.hdfc.bank.in/content/dam/hdfc-bank-cms/assets/corebanking/nb/en/v1//images/kavach-assets/QR_Login_Step2.svg" data-filename="QR_Login_Step2.svg" width="72" height="72" alt="Step 2" loading="lazy">
+                                </span>
+                                <div>
+                                    <p class="bb-subtitle mb-0">STEP 2</p>
+                                    <div class="bb-text-default mb-0" id="qr-step2">Tap on Scan QR and confirm request (Login not needed)</div>
+                                </div>
+                            </div>
+                            </li>
+                            <li>
+                            <div class="step d-flex align-items-center justify-content-start">
+                                <span class="icon-container">
+                                    <img class="qr-adobe-asset" id="qr_img_step3" aria-hidden="true" src="https://now.hdfc.bank.in/content/dam/hdfc-bank-cms/assets/corebanking/nb/en/v1//images/kavach-assets/QR_Login_Step3.svg" data-filename="QR_Login_Step3.svg" width="72" height="72" alt="Step 3" loading="lazy">
+                                </span>
+                                <div>
+                                    <p class="bb-subtitle mb-0">STEP 3</p>
+                                    <div class="bb-text-default mb-0" id="qr-step3">Scan this QR to Login</div>
+                                </div>
+                            </div>
+                            </li>
+                            </ul>
+                        </div>
+                    </div>
+                    <div class="vertical-divider desktop-lg-only"></div>
+                    <div class="flex-50">
+                        <div class="mobile-lg-only d-flex align-items-center justify-content-center mb-3">
+                            <button id="appStoreBtn-mb" type="button" aria-label="Available on the App Store" class="btn btn-unstyled p-0 me-3 compatible-browsers-cross qr-verify-app-store-btn">
+                                <img id="appStoreImg-mb" src="https://now.hdfc.bank.in/content/dam/hdfc-bank-cms/assets/corebanking/nb/en/v1//images/kavach-assets/appstore.svg" alt="" aria-hidden="true" class="compatible-browsers-cross qr-verify-app-store-img" loading="lazy">
+                            </button>
+                            <button id="playStoreBtn-mb" type="button" aria-label="Get it on Google Play" class="btn btn-unstyled p-0 compatible-browsers-cross qr-verify-play-store-btn">
+                                <img id="playStoreImg-mb" src="https://now.hdfc.bank.in/content/dam/hdfc-bank-cms/assets/corebanking/nb/en/v1//images/kavach-assets/googleplay.svg" alt="" aria-hidden="true" loading="lazy" class="compatible-browsers-cross qr-verify-play-store-img">
+                            </button>
+                        </div>
+                        <div id="resendOtpDisabled" aria-live="alert" aria-atomic="true" class="d-flex align-items-center justify-content-center bb-subtitle bb-text-default mt-0">
+                            <span class="qr-clock-img" aria-hidden="true"></span>
+                            <span class="mx-2" aria-hidden="true">Refreshes in</span>
+                            <span id="srTimerUpdate" aria-label="timer" class="sr-only"></span>
+                            <span id="displayOtpTimer" aria-hidden="true">
+                            </span>
+                        </div>
+                        <div class="text-center qr-code-img">
+                            <img id="qrImage" alt="QR code for authentication" aria-label="QR code for authentication" class="transparent-image qr-image mt-3" loading="lazy">
+                            <p id="qrExpired" class="sr-only" aria-live="alert"></p>
+                            <button id="qrRefresh" class="btn bb-button-bar__button btn-primary btn-unstyled d-none qr-verify-refresh-btn" type="button" aria-label="Refresh QR Code">
+                                <img src="/auth/resources/7ih90/login/hdfc-retail-web/assets/refresh-icon.svg" alt="qr-code" loading="lazy"> Refresh
+                            </button>
+                        </div>
+                            <a id="mfa-otp-faq-link" href="https://now.hdfc.bank.in/content/dam/hdfc-bank-cms/assets/corebanking/nb/en/v1//images/kavach-assets/troublescanningqr.mp4" target="_blank" class="page-text-bold resend-link d-block text-center mt-3 aem-note-container"><p>Trouble scanning the QR Code?</p>
+</a>
+                    </div>
+                </div>
+            </div>
+            <hr class="divider-hr mt-32 mb-32" role="presentation" aria-hidden="true">
+            <div class="d-flex align-items-center justify-content-center m-auto">
+                <img class="qr-adobe-asset" id="kavach_footer" alt="kavach secured" src="https://now.hdfc.bank.in/content/dam/hdfc-bank-cms/assets/corebanking/nb/en/v1//images/kavach-assets/Kavach_Footer_Logo.svg" data-filename="Kavach_Footer_Logo.svg" loading="lazy">
+            </div>
+        </div>
+        
+   <div id="anti-bot-error-modal-header" hidden="">
+        <div class="bb-block mt-0 w-100 d-flex flex-column align-items-center">
+           <img width="121" height="121" aria-hidden="true" id="bot-attack-img" class="adobe-asset" alt="bot activity" data-filename="BotAttack.svg" src="https://now.hdfc.bank.in/content/dam/hdfc-bank-cms/assets/corebanking/nb/en/v1//images/login-assets/BotAttack.svg" role="presentation" loading="lazy">
+            <h2 class="mt-4 bb-heading-2 no-p-margin"> <p>Access Temporarily Restricted</p>
+</h2>
+      </div>
+   </div>
+   <div id="anti-bot-error-modal-body" hidden="">
+        <div class="bb-block bb-block--lg text-center mt-0">
+            <h2 id="bot-header" class="mt-3 bb-heading-3 bb-text-semi-bold"></h2>
+            <div class="bb-block mt-4">
+            <div class="bb-text-default no-p-margin"><p>To secure your login, we’ve temporarily restricted your access. This may happen when unusual activity is detected.</p>
+</div>
+            </div>
+        </div>
+      
+        <div class="contact-info text-center bb-text-default mb-4">
+            <p>Please log in again or contact us on</p>
+            <p>Domestic: 1800 1600 / 1800 2600</p>
+            <p>International: + 91 22616 06160</p>
+        </div>
+
+      <hr class="divider-hr my-4">
+      <div class="text-center mt-4 modal-footer-btn-section">
+         <button type="button" id="bot-modal-close" data-role="close" aria-label="close" data-login-restart-flow-url="https://now.hdfc.bank.in/retail-app/" class="bb-button-bar__button btn btn-primary anti-bot-close-btn">Okay
+         </button>
+      </div>
+   </div>
+   
+   <div id="qr-general-error-modal-header" hidden=""></div>
+   <div id="qr-general-error-modal-body" hidden="">
+      <div class="bb-block bb-block--lg text-center mt-0">
+         <img alt="failure" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/failure_icon_updated.svg" loading="lazy">
+         <h2 id="generalErrorHeader" class="mt-3 bb-heading-3 bb-text-semi-bold"></h2>
+         <div class="bb-block bb-block--lg text-center mt-4" data-role="qr-general-error-modal__body">
+            <p id="generalErrorMessage" class="bb-text-default"></p>
+         </div>
+      </div>
+      
+      <hr class="divider-hr my-4">
+      <div class="text-center mt-4 modal-footer-btn-section">
+         <button type="button" id="qr-close-btn" data-role="confirm" data-login-restart-flow-url="/auth/realms/retail/login-actions/restart?client_id=bb-web-client&amp;skip_logout=false" class="confirm-button bb-button-bar__button btn btn-primary btn-md bb-text-semi-bold btn-unstyled qr-error-close-btn">Close
+         </button>
+      </div>
+
+      <div class="contact-faq-info mt-4 mx-4">
+         Read <a class="hyper-link otp-sms-faq-link" href="https://www.hdfc.bank.in/faqs" target="_blank">FAQs</a> 
+         or contact customer care at <br> 
+         Domestic: 1800 1600 / 1800 2600 | 
+         International: + 91 22616 06160
+      </div>
+   </div>
+   
+      </div>
+  <div id="bb-sys-time-checker-modal-header" hidden="">
+    <div class="flex-fill">
+      <div class="d-flex justify-content-center">
+        <img alt="" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/warning_icon.svg" loading="lazy">
+      </div>
+      <div class="mt-3 text-center bb-text-semi-bold bb-heading-2" id="system-time-head">Time Mismatch Detected!</div>
+    </div>
+  </div>
+
+  <div id="bb-sys-time-checker-modal-body" hidden="">
+    <div class="my-3 mb-4 text-center">
+      <div class="bb-text-default px-1" id="system-time-desc">For security reasons, login to NetBanking is restricted because your device's time and date are not set correctly. Please update them in your settings to continue.<br><br> For Windows: <br><span class="bb-text-semi-bold">Settings &gt; Time &amp; Language &gt; Date &amp; Time &gt; Set time automatically</span><br><br> For Mac: <br><span class="bb-text-semi-bold">Settings &gt; General &gt; Time &amp; Date &gt; Set time &amp; date automatically</span></div>
+    </div>
+    <hr class="my-4">
+    <div class="bb-button-bar bb-button-bar--center p-0">
+        <button id="close-btn" class="bb-button-bar__button btn btn-primary btn-md bb-text-semi-bold btn-unstyled mfa-cancel sys-time-checker-modal-close-btn">Okay</button>
+    </div>
+  </div>
+
+  
+
+      
+      <div class="vk-spacer"></div>
+<div id="bb-coming-soon-modal-header" hidden=""></div>
+<div id="bb-coming-soon-modal-body" hidden="">
+    <div class="bb-block text-center mt-0">
+        <img alt="Coming soon" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/coming_soon.svg" loading="lazy">
+        <div id="coming-soon-header" class="pt-3 pb-1 bb-heading-2"> 
+            Coming Soon... 
+        </div>
+    </div>
+    <div id="coming-soon-description" class="bb-block text-center bb-text-default terms-conditions" data-role="coming-soon-modal__body">
+        We are working to improve your experience with our new site.
+    </div>
+    <hr class="my-4">
+    <div class="bb-button-bar bb-button-bar--center">
+        <button id="coming-soon-close-btn" class="btn btn-primary btn-md btn-unstyled">Close</button>
+    </div>
+</div>
+
+
+                <div id="kc-info" class="">
+                  <div id="kc-info-wrapper" class="">
+<div id="bb-coming-soon-modal-header" hidden=""></div>
+<div id="bb-coming-soon-modal-body" hidden="">
+    <div class="bb-block text-center mt-0">
+        <img alt="Coming soon" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/coming_soon.svg" loading="lazy">
+        <div id="coming-soon-header" class="pt-3 pb-1 bb-heading-2"> 
+            Coming Soon... 
+        </div>
+    </div>
+    <div id="coming-soon-description" class="bb-block text-center bb-text-default terms-conditions" data-role="coming-soon-modal__body">
+        We are working to improve your experience with our new site.
+    </div>
+    <hr class="my-4">
+    <div class="bb-button-bar bb-button-bar--center">
+        <button id="coming-soon-close-btn" class="btn btn-primary btn-md btn-unstyled">Close</button>
+    </div>
+</div>
+
+                  </div>
+                </div>
+            </div>
+          </div>
+      </div>
+<div class="cookies-banner-container" id="cookies-banner">
+    <img width="20" height="21" alt="cookie" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/cookie.svg" loading="lazy">
+    <div class="cookies-banner-text">
+        <span id="cookies-banner-text-line">We use cookies to enhance your digital banking experience. By browsing this site, you agree to our use of cookies.</span>
+        <a id="view_cookies_policy_link" target="_blank" href="https://www.hdfc.bank.in/privacy-policy" rel="noopener noreferrer" class="cookies-banner-link text-nowrap">View Cookie Policy</a>
+    </div>
+    <span class="cross-icon close-btn cookies-banner-close-icon" tabindex="0" id="cookies-banner-close-btn" role="button" aria-label="Close cookies banner"></span>
+</div>
+
+<div id="bb-coming-soon-modal-header" hidden=""></div>
+<div id="bb-coming-soon-modal-body" hidden="">
+    <div class="bb-block text-center mt-0">
+        <img alt="Coming soon" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/coming_soon.svg" loading="lazy">
+        <div id="coming-soon-header" class="pt-3 pb-1 bb-heading-2"> 
+            Coming Soon... 
+        </div>
+    </div>
+    <div id="coming-soon-description" class="bb-block text-center bb-text-default terms-conditions" data-role="coming-soon-modal__body">
+        We are working to improve your experience with our new site.
+    </div>
+    <hr class="my-4">
+    <div class="bb-button-bar bb-button-bar--center">
+        <button id="coming-soon-close-btn" class="btn btn-primary btn-md btn-unstyled">Close</button>
+    </div>
+</div>
+
+    </div>
+
+    <div id="bb-modal" aria-modal="true">
+      <div aria-hidden="true" class="modal-backdrop fade show"></div>
+      <div id="bb-alert-dialog" aria-labelledby="bb-modal-header" role="alertdialog" tabindex="0" class="modal fade show" style="display: block" aria-modal="true">
+          <div class="modal-dialog modal-dialog-centered" data-role="login-template__modal">
+              <div class="modal-content">
+                  <div class="modal-header" id="bb-modal-header">
+        <h2 id="mfa-channel-selection-header" class="title bb-heading-2 text-center">Please verify yourself</h2>
+    </div>
+                  <div class="modal-body" id="bb-modal-body">
+        <div class="mt-4" hidden="" id="timer-display" data-bhscr-id="mfa_channel_selection_page">
+            <div class="d-flex flex-row justify-content-center mb-2">
+               <span class="step-clock-img"></span>
+               <span id="otp-timer" class="clock-icon bb-subtitle"></span>
+            </div>
+            <div id="otp-progress-bar">
+               <div class="progress">
+                  <div class="progress-bar-timer"></div>
+               </div>
+            </div>
+         </div>
+         
+        <div class="channel-selection-container">
+            <div class="mt-4">
+              <fieldset class="form-group" id="channel-selection-options">
+                <legend class="d-flex justify-content-center mb-3">
+                    <label class="bb-text-regular-bold mb-0" id="channel-selection-subLabel">Get an OTP using:</label>
+                </legend>
+              <div class="channel-select-radio"><input type="radio" name="channels" id="channel-SMS" value="SMS" class="radio-item"><label for="channel-SMS" class="radio-label">SMS Mobile number XXXXXX0000</label></div><div class="channel-select-radio"><input type="radio" name="channels" id="channel-BOTH" value="BOTH" class="radio-item"><label for="channel-BOTH" class="radio-label">SMS Mobile number XXXXXX0000 and email address p***@example.invalid</label></div></fieldset>
+            </div>
+            <div id="no-email-warning" class="d-none">
+    <div role="alert" id="server-alerts" data-adobe-id="adb-login-input-error" class="login-alert alert
+                alert-warning
+            ">
+        <div class="alert-body">
+            <div class="alert-icon">
+                    <span class="
+                            alert-warning-image
+                        ">
+                    </span>
+            </div>
+            <div class="d-flex alert-content-section">
+                    <div aria-live="assertive" class="alert-heading mb-1">
+                        Update Email
+                    </div>
+                <div aria-live="assertive" class="alert-content">
+                    Looks like there is no email ID registered to this customer ID or the registered email ID is invalid.
+                </div>
+            </div>
+        </div>
+    </div>
+
+    
+            </div>
+            <hr class="divider mt-4">
+            <div class="modal-footer p-0">
+                <div class="bb-button-bar justify-content-center mt-4">
+                    <button id="mfa-get-otp-btn" class="btn bb-button-bar__button btn-primary btn-unstyled ms-md-3 ms-0 mfa-channel-get-otp-btn">Get OTP
+                     </button>
+                    <button id="mfa-cancel-btn" class="btn bb-button-bar__button btn-secondary btn-unstyled me-md-0 mfa-channel-cancel-btn">
+                    Cancel
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+              </div>
+          </div>
+      </div>
+    </div>
+  </div>
+  
+  
+  
+
+
+
+
+
+<div id="bb-coming-soon-modal-header" hidden=""></div>
+<div id="bb-coming-soon-modal-body" hidden="">
+    <div class="bb-block text-center mt-0">
+        <img alt="Coming soon" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/coming_soon.svg" loading="lazy">
+        <div id="coming-soon-header" class="pt-3 pb-1 bb-heading-2"> 
+            Coming Soon... 
+        </div>
+    </div>
+    <div id="coming-soon-description" class="bb-block text-center bb-text-default terms-conditions" data-role="coming-soon-modal__body">
+        We are working to improve your experience with our new site.
+    </div>
+    <hr class="my-4">
+    <div class="bb-button-bar bb-button-bar--center">
+        <button id="coming-soon-close-btn" class="btn btn-primary btn-md btn-unstyled">Close</button>
+    </div>
+</div>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    <div id="multi-tab-active-session-alert-modal" aria-modal="true">
+        <div id="bb-multi-tab-error-modal-header" hidden=""></div>
+        <div id="bb-multi-tab-error-modal-body" hidden="">
+            <div class="bb-block bb-block--lg text-center mt-0">
+                <img alt="success" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/primary-device.svg" loading="lazy">
+                <h2 class="mt-4 bb-heading-2 bb-default-black">
+                    Another Login Detected
+                </h2>
+            </div>
+            <div class="bb-block bb-block--lg text-center mt-4" data-role="verification-error-modal__body">
+                <p class="bb-text-default bb-default-black">Looks like another active NetBanking session is running in the same browser. Please close the other active session to continue here.</p>
+            </div>
+            <hr class="divider">
+            <div class="text-center mt-4 modal-footer-btn-section footer-buttons">
+                <button type="button" id="proceedBtn" data-role="confirm" data-nav-url="/auth/realms/retail/login-actions/restart?client_id=bb-web-client&amp;skip_logout=false" class="mb-3 mb-md-0 confirm-button bb-button-bar__button btn btn-primary btn-md bb-text-semi-bold btn-unstyled me-3 multi-tab-proceed-btn">Okay</button>
+            </div>
+        </div>
+    </div>
+    
+
+   <div id="bb-blackout-modal-header" hidden=""></div>
+   <div id="bb-blackout-modal-body" hidden="">
+   <div class="text-center justify-content-center">
+    <div class="mb-2">
+        <img id="blackout-icon" class="blackout-icon" src="/auth/resources/7ih90/login/hdfc-retail-web/assets/service-unavailable.svg" alt="Service Unavailable" loading="lazy">
+      </div>
+       
+      <div class="bb-heading-2 py-3"><span id="blackoutTitle"></span> is Temporarily Unavailable</div>
+      <div class="bb-text-default pt-2" id="blackoutDesc"></div>
+   </div>
+    <div class="text-center btn-modal bb-modal-buttons-container">
+       <div class="text-center btn-modal modal-footer-btn-section mt-0">
+             <a class="confirm-button bb-button-bar__button btn btn-primary btn-md bb-text-semi-bold btn-unstyled" href="/auth/realms/retail/login-actions/restart?client_id=bb-web-client&amp;skip_logout=false" id="blackoutCloseButton">Close
+            </a>
+        </div>
+    </div>
+   </div>
+    
+
+
+
+
+
+
+
+
+</body></html>

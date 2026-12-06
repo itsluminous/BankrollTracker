@@ -68,6 +68,16 @@ const SEL = {
   otpInput: 'input[aria-label="Enter OTP"]',
   otpSubmit: 'button[data-role="otp-submit"]',
   selectContext: '[data-role="select-context"]', // guess
+  // Real page (global.min.js, public): after Login HDFC's script POSTs the form by fetch and, when
+  // its server accepts the password, draws the OTP steps INTO THE SAME DOCUMENT: #bb-modal opens
+  // over the sign-in form with a copy of a hidden template (so each id below is there twice; only
+  // the copy in #bb-modal counts). Step 1: "Get an OTP using:" radios (input[name=channels],
+  // channel-SMS, channel-BOTH, ...) and Get OTP. Step 2: the OTP field and Submit.
+  mfaModal: '#bb-modal',
+  mfaGetOtp: '#bb-modal #mfa-get-otp-btn',
+  mfaRadio: '#bb-modal input[type="radio"]',
+  mfaOtpInput: '#bb-modal #otpValue',
+  mfaOtpSubmit: '#bb-modal #otp-submit-btn',
   // Logged-in pages (guess, except the names).
   mainNav: '[data-role="main-nav"], [data-role="tab-bar"], [data-role="dashboard"]',
   accountsLink: 'a[data-role="nav-accounts"]', // HDFC.py: link "Accounts"
@@ -107,8 +117,12 @@ const NOT_HIDDEN = [
 const SHOWING_DIALOGS = ['[role="dialog"]:not(dialog)', '[role="alertdialog"]:not(dialog)', '[aria-modal="true"]:not(dialog)', 'dialog[open]', '.bb-modal', '.modal.show'].map(
   (d) => `${d}${NOT_HIDDEN}`,
 );
-/** The only dialogs the app ever taps in: Do It Later, Proceed Here, the logout confirmation. */
-const OWN_DIALOG_BUTTONS = [SEL.doItLater, SEL.proceedHere, SEL.logoutConfirm];
+/**
+ * The only dialogs the app ever taps in: Do It Later, Proceed Here, the logout confirmation, and
+ * HDFC's own OTP steps after Login (by id: the dialog itself is #bb-modal, so a selector that
+ * starts at #bb-modal would never match inside it).
+ */
+const OWN_DIALOG_BUTTONS = [SEL.doItLater, SEL.proceedHere, SEL.logoutConfirm, '#mfa-get-otp-btn', '#otp-submit-btn'];
 /**
  * Sent with every action; the host refuses to act while one matches an element that is rendered,
  * so a prompt that appears between the engine's read and its click stops the click. (The sign-in
@@ -150,6 +164,28 @@ const PASSWORD_STEP_SETTLE_MS = 500;
 
 function text(el: Element | null | undefined): string {
   return (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Showing on HDFC's page: as isActionable, and not inside an element with Bootstrap's d-none class,
+ * which is how HDFC's script hides its messages (a snapshot has no CSS, so the class is all there is).
+ */
+function shownOnPage(el: Element): boolean {
+  return isActionable(el) && !el.closest('.d-none');
+}
+
+/**
+ * The OTP step HDFC draws over its sign-in form after an accepted password, or null. Only a step
+ * that is showing in #bb-modal counts (the hidden templates hold the same ids).
+ */
+function mfaStep(doc: Document): 'channel' | 'otp' | null {
+  const modal = doc.querySelector(SEL.mfaModal);
+  if (!modal || !isActionable(modal)) return null;
+  const otp = doc.querySelector(SEL.mfaOtpInput);
+  if (otp && shownOnPage(otp)) return 'otp';
+  const getOtp = doc.querySelector(SEL.mfaGetOtp);
+  if (getOtp && shownOnPage(getOtp)) return 'channel';
+  return null;
 }
 
 /**
@@ -223,7 +259,9 @@ function smsRadio(doc: Document): Element | null {
     const forLabel = id ? labels.find((l) => l.getAttribute('for') === id) : undefined;
     return text(r.closest('label') ?? forLabel) || r.getAttribute('aria-label') || '';
   };
-  const sms = Array.from(doc.querySelectorAll(SEL.radio)).filter((r) => SMS_LABEL.test(labelOf(r)));
+  // On the real page the radios are HDFC's OTP channels in #bb-modal (channel-SMS, channel-BOTH, ...).
+  const radios = mfaStep(doc) === 'channel' ? SEL.mfaRadio : SEL.radio;
+  const sms = Array.from(doc.querySelectorAll(radios)).filter((r) => SMS_LABEL.test(labelOf(r)) && isActionable(r));
   // HDFC.py took the second; with only one SMS option, that one.
   return sms[SMS_INDEX] ?? (sms.length === 1 ? sms[0] : null);
 }
@@ -238,12 +276,22 @@ function radioSelector(el: Element): string | null {
 
 const checked = (el: Element) => el.hasAttribute('checked') || el.getAttribute('aria-checked') === 'true';
 
+/**
+ * The sign-in form is what the page shows: a credential field, and not HDFC's OTP step drawn over
+ * it (the fields stay in the page under that step, already filled; they are not a form to fill
+ * again, and reading them as one made every accepted password look refused).
+ */
 function hasCredentialField(doc: Document): boolean {
-  return !!doc.querySelector(SEL.username) || !!doc.querySelector(SEL.password);
+  return (!!doc.querySelector(SEL.username) || !!doc.querySelector(SEL.password)) && mfaStep(doc) === null;
+}
+
+/** Get OTP: the real page's copy in #bb-modal, or the synthetic pages' button. */
+function getOtpSelector(doc: Document): string {
+  return mfaStep(doc) === 'channel' ? SEL.mfaGetOtp : SEL.getOtp;
 }
 
 function hasSignInStep(doc: Document): boolean {
-  return !!shown(doc, SEL.proceedHere, /^proceed here$/i) || !!smsRadio(doc) || !!shown(doc, SEL.getOtp, /^get otp$/i);
+  return !!shown(doc, SEL.proceedHere, /^proceed here$/i) || !!smsRadio(doc) || !!shown(doc, getOtpSelector(doc), /^get otp$/i);
 }
 
 function onSignInPage(url: string): boolean {
@@ -261,6 +309,11 @@ function classifyView(page: ParsedPage): View {
   // The security prompt comes first: it can sit on top of any page.
   if (isSecurityPrompt(page)) return 'security_prompt';
   if (hasCredentialField(doc)) return 'login';
+  // HDFC's OTP steps over the sign-in form: the OTP field is the OTP view; the channel choice is a
+  // step of the login (Get OTP), as the synthetic OTP-method page is.
+  const step = mfaStep(doc);
+  if (step === 'otp') return 'otp';
+  if (step === 'channel') return 'login';
   const otp = doc.querySelector(SEL.otpInput);
   if (otp && isActionable(otp)) return 'otp';
   // Proceed Here, the OTP-method page and the select-context page are steps of the login.
@@ -281,14 +334,20 @@ function classifyView(page: ParsedPage): View {
  */
 function noticeOf(doc: Document, view: View): PageNotice | undefined {
   if (view !== 'login' && view !== 'otp') return undefined;
-  const err = Array.from(doc.querySelectorAll(SEL.error)).filter((e) => isActionable(e)).map(text).join(' ');
-  const warnsOfLock = /\b(will be|before|after|until|attempts? (left|remaining))\b[^.]{0,60}\b(locked|disabled|blocked)\b/i.test(err);
-  if (!warnsOfLock && /\b(has been|is|been|are) (temporarily |permanently )?(locked|disabled|blocked)\b|\blocked out\b/i.test(err)) return 'locked';
+  // Each message on its own, and only one that is showing: HDFC's page keeps its messages in the
+  // markup hidden by d-none, and words from two of them ("... email ID is invalid" and "Please enter
+  // your Customer ID") are not one refusal.
+  const errs = Array.from(doc.querySelectorAll(SEL.error)).filter((e) => shownOnPage(e)).map(text);
+  const locks = errs.some((err) => {
+    const warnsOfLock = /\b(will be|before|after|until|attempts? (left|remaining))\b[^.]{0,60}\b(locked|disabled|blocked)\b/i.test(err);
+    return !warnsOfLock && /\b(has been|is|been|are) (temporarily |permanently )?(locked|disabled|blocked)\b|\blocked out\b/i.test(err);
+  });
+  if (locks) return 'locked';
   // A refusal says so; a tip such as "never share your password" in an alert is not one.
-  const refused = /\b(invalid|incorrect|wrong|not valid|does not match|did not match|failed|not recogni[sz]ed)\b/i.test(err);
-  if (view === 'login' && refused && /customer id|user ?id|password|credential/i.test(err)) return 'bad_credentials';
-  if (view === 'otp' && (refused || /\bexpired\b/i.test(err)) && /\botp\b|one time password/i.test(err)) return 'wrong_otp';
-  const info = Array.from(doc.querySelectorAll(SEL.info)).filter((e) => isActionable(e)).map(text).join(' ');
+  const refused = (err: string) => /\b(invalid|incorrect|wrong|not valid|does not match|did not match|failed|not recogni[sz]ed)\b/i.test(err);
+  if (view === 'login' && errs.some((err) => refused(err) && /customer id|user ?id|password|credential/i.test(err))) return 'bad_credentials';
+  if (view === 'otp' && errs.some((err) => (refused(err) || /\bexpired\b/i.test(err)) && /\botp\b|one time password/i.test(err))) return 'wrong_otp';
+  const info = Array.from(doc.querySelectorAll(SEL.info)).filter((e) => shownOnPage(e)).map(text).join(' ');
   if (view === 'otp' && /new otp|resent|re-sent|sent again/i.test(info)) return 'code_resent';
   return undefined;
 }
@@ -311,7 +370,8 @@ function signInTap(doc: Document, tapped: readonly string[]): Action | null {
   if (sms && sel && isActionable(sms) && !checked(sms) && !tapped.includes(sel)) {
     return { type: 'click', selector: sel, label: 'SMS option' };
   }
-  if (!tapped.includes(SEL.getOtp) && shown(doc, SEL.getOtp, /^get otp$/i)) return { type: 'click', selector: SEL.getOtp, label: 'Get OTP' };
+  const getOtp = getOtpSelector(doc);
+  if (!tapped.includes(getOtp) && shown(doc, getOtp, /^get otp$/i)) return { type: 'click', selector: getOtp, label: 'Get OTP' };
   return null;
 }
 
@@ -516,8 +576,9 @@ export const hdfcAdapter: BankAdapter = {
   },
 
   loginForm(page: ParsedPage, c: Classification): LoginForm | null {
-    if (c.view !== 'login') return null;
     const doc = page.doc;
+    // HDFC's OTP step over the form: the fields under it were filled and submitted already.
+    if (c.view !== 'login' || mfaStep(doc) !== null) return null;
     const form: LoginForm = { submit: SEL.loginButton };
     if (doc.querySelector(SEL.username)) form.username = SEL.username;
     if (doc.querySelector(SEL.password)) form.password = SEL.password;
@@ -530,8 +591,11 @@ export const hdfcAdapter: BankAdapter = {
     return form.username || form.password ? form : null;
   },
 
-  otpForm(_page: ParsedPage, c: Classification): CodeForm | null {
-    return c.view === 'otp' ? { input: SEL.otpInput, submit: SEL.otpSubmit } : null;
+  otpForm(page: ParsedPage, c: Classification): CodeForm | null {
+    if (c.view !== 'otp') return null;
+    // The real page's OTP step in #bb-modal (HDFC's own handler takes a filled value, input event included).
+    if (mfaStep(page.doc) === 'otp') return { input: SEL.mfaOtpInput, submit: SEL.mfaOtpSubmit };
+    return { input: SEL.otpInput, submit: SEL.otpSubmit };
   },
 
   captchaForm(): CaptchaForm | null {

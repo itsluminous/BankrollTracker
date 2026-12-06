@@ -941,13 +941,24 @@ export class RefreshEngine {
     }
     // Marked only once every field of this page is in, as before: a page that changed mid-fill is filled again.
     for (const k of present) ctx.credentialsFilled.add(k);
+    // A bank that answers Login in the same document (HDFC draws its OTP step over the sign-in
+    // form): the view stays 'login', so the wait also ends once the adapter no longer reads the
+    // page as a form to fill.
+    const formGone = (x: Read) => ctx.adapter.loginForm(x.page, x.c) === null;
     if (ctx.mode === 'autofill') {
-      await this.waitOnPage(ctx, 'login', state, this.loginDeadline(ctx));
+      await this.waitOnPage(ctx, 'login', state, this.loginDeadline(ctx), formGone);
       return;
     }
-    await this.submitOnce(ctx, state, form.submit, 'Submit login', () => {
-      ctx.loginSubmits += 1;
-    });
+    await this.submitOnce(
+      ctx,
+      state,
+      form.submit,
+      'Submit login',
+      () => {
+        ctx.loginSubmits += 1;
+      },
+      formGone,
+    );
   }
 
   /**
@@ -1350,7 +1361,14 @@ export class RefreshEngine {
    * `beforeClick` runs right before the host is asked to click (a click the host then refuses is
    * still counted: counting errs toward fewer taps).
    */
-  private async submitOnce(ctx: StepCtx, expect: PageState, submit: string, label: string, beforeClick?: () => void): Promise<void> {
+  private async submitOnce(
+    ctx: StepCtx,
+    expect: PageState,
+    submit: string,
+    label: string,
+    beforeClick?: () => void,
+    answered?: (r: Read) => boolean,
+  ): Promise<void> {
     await this.settle(ctx);
     const now = await this.read(ctx);
     if (!SAME(now.state, expect)) return; // The user already submitted on the page
@@ -1365,20 +1383,21 @@ export class RefreshEngine {
       throw e;
     }
     await this.settle(ctx);
-    await this.awaitResponse(ctx, now.state);
+    await this.awaitResponse(ctx, now.state, answered);
   }
 
   /**
    * A bank that checks a submit by XHR keeps the same page for a while. Wait
    * (bounded) for the page to change before judging the submit, so a slow
-   * check is not taken for a refusal.
+   * check is not taken for a refusal. `answered`: the page shows the bank's
+   * answer although the document and view are the same.
    */
-  private async awaitResponse(ctx: StepCtx, before: PageState): Promise<void> {
+  private async awaitResponse(ctx: StepCtx, before: PageState, answered?: (r: Read) => boolean): Promise<void> {
     const end = this.clock.now() + this.opts.submitResponseMs;
     for (;;) {
       try {
         const now = await this.read(ctx, ctx.run.signal, false);
-        if (!SAME(now.state, before)) return;
+        if (!SAME(now.state, before) || answered?.(now)) return;
       } catch (e) {
         if (e instanceof StepFailure) return;
         throw e;
