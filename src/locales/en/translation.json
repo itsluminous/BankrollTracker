@@ -293,16 +293,10 @@
     "lastAction": "Automation: {{action}}",
     "bankPage": {
       "title": "Bank page",
-      "watching": "Watching only. Automation is driving this page.",
-      "takenOver": "You can use the bank page too. Automation is still running.",
-      "takeOver": "Take over",
-      "giveBack": "Watch only",
       "notShown": "The bank page appears here when the refresh starts.",
       "closed": "The bank page of this refresh is closed.",
       "loginHint": "Type your login on the bank page and tap the bank's own Login button. The app fills and clicks nothing until you are logged in.",
       "origin": "Showing {{origin}}",
-      "finished": "Automation has stopped. Take over to use the page yourself.",
-      "yourTurn": "Your turn on the bank page. Automation waits and clicks nothing.",
       "yours": "Automation has stopped. The bank page is yours."
     },
     "prompt": {
@@ -408,6 +402,26 @@
       "keep": "Keep it skipped",
       "clearedText": "The next refresh logs in to {{bank}} again.",
       "clearFailed": "This could not be saved. Try again."
+    },
+    "screen": {
+      "hide": "Hide",
+      "hideLabel": "Hide the bank page. The refresh keeps going.",
+      "stop": "Stop",
+      "steps": "Steps",
+      "stepsLabel": "Steps of each login",
+      "position": "{{finished}} of {{total}} steps · login {{login}} of {{logins}}",
+      "shared": "The page is shared. Automation keeps going while you use it.",
+      "locked": "Page locked for a moment while the app types the login.",
+      "typingLogin": "Typing the login",
+      "needs_captcha": "Needs you: CAPTCHA",
+      "needs_otp": "Needs you: OTP",
+      "needs_login": "Needs you: log in on the bank page",
+      "starting": "Starting",
+      "drawerNote": "The bank page below gets smaller while this is open.",
+      "showPage": "Show bank page",
+      "backToSummary": "Back to summary",
+      "summary": "Summary",
+      "closeLabel": "Close the refresh"
     }
   }
 }

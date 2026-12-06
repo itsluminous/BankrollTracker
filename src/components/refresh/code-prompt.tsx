@@ -42,16 +42,16 @@ export function useRemaining(deadline: number, clock: Clock): number {
   return Math.max(0, deadline - now);
 }
 
-export function Countdown({ deadline, clock }: { deadline: number; clock: Clock }) {
+export function Countdown({ deadline, clock, compact = false }: { deadline: number; clock: Clock; compact?: boolean }) {
   const { t } = useTranslation();
   const left = useRemaining(deadline, clock);
   return (
     <div className="space-y-1" data-testid="countdown">
-      <div className="flex items-center gap-2 text-sm font-medium" role="timer" aria-live="off">
+      <div className={compact ? 'flex items-center gap-2 text-xs font-medium' : 'flex items-center gap-2 text-sm font-medium'} role="timer" aria-live="off">
         <Timer className="h-4 w-4 text-primary" aria-hidden />
         <span>{t('refresh.prompt.timeLeft', { time: formatRemaining(left) })}</span>
       </div>
-      <Progress value={(left / WINDOW_MS) * 100} className="h-1.5" aria-hidden />
+      {!compact && <Progress value={(left / WINDOW_MS) * 100} className="h-1.5" aria-hidden />}
     </div>
   );
 }
@@ -78,6 +78,8 @@ export interface CodePromptProps {
   onSubmit: (stepId: string, value: string) => boolean;
   onSkip: (stepId: string) => void;
   smsAutofill?: SmsAutofill;
+  /** In the Refresh screen's top bar, above the keyboard: the same prompt, packed tighter. */
+  compact?: boolean;
 }
 
 /**
@@ -87,7 +89,7 @@ export interface CodePromptProps {
  * submitted early in the old script); only the Submit button does, once per
  * prompt, and only for a complete code.
  */
-export function CodePrompt({ prompt, bankLabel, clock, onSubmit, onSkip, smsAutofill }: CodePromptProps) {
+export function CodePrompt({ prompt, bankLabel, clock, onSubmit, onSkip, smsAutofill, compact = false }: CodePromptProps) {
   const { t } = useTranslation();
   const [value, setValue] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -162,19 +164,21 @@ export function CodePrompt({ prompt, bankLabel, clock, onSubmit, onSkip, smsAuto
     <form
       onSubmit={onFormSubmit}
       autoComplete="off"
-      className="space-y-3 rounded-md border border-primary/40 bg-primary/5 p-3"
+      className={compact ? 'space-y-2 rounded-md border border-primary/40 bg-primary/5 p-2' : 'space-y-3 rounded-md border border-primary/40 bg-primary/5 p-3'}
       data-testid="code-prompt"
     >
       <p className="text-sm font-medium">
         {isOtp ? t('refresh.prompt.otpTitle', { bank: bankLabel }) : t('refresh.prompt.captchaTitle')}
       </p>
-      <Countdown deadline={prompt.deadline} clock={clock} />
-      {prompt.maxAttempts > 1 && (
-        <p className="text-xs text-muted-foreground">{t('refresh.prompt.attempt', { attempt: prompt.attempt, max: prompt.maxAttempts })}</p>
-      )}
+      <div className={compact ? 'flex flex-wrap items-center gap-x-3 gap-y-1' : 'space-y-3'}>
+        <Countdown deadline={prompt.deadline} clock={clock} compact={compact} />
+        {prompt.maxAttempts > 1 && (
+          <p className="text-xs text-muted-foreground">{t('refresh.prompt.attempt', { attempt: prompt.attempt, max: prompt.maxAttempts })}</p>
+        )}
+      </div>
       {imgSrc && (
         // eslint-disable-next-line @next/next/no-img-element -- a data: URI of the bank's CAPTCHA crop; next/image adds nothing here
-        <img src={imgSrc} alt={t('refresh.prompt.captchaAlt')} className="h-14 max-w-full rounded border bg-white object-contain p-1" />
+        <img src={imgSrc} alt={t('refresh.prompt.captchaAlt')} className={compact ? 'h-11 max-w-full rounded border bg-white object-contain p-1' : 'h-14 max-w-full rounded border bg-white object-contain p-1'} />
       )}
       {isOtp && (
         <p className="flex items-center gap-2 text-xs text-muted-foreground" data-testid="sms-status">
@@ -209,7 +213,7 @@ export function CodePrompt({ prompt, bankLabel, clock, onSubmit, onSkip, smsAuto
             {isOtp ? t('refresh.prompt.submitOtp') : t('refresh.prompt.submit')}
           </Button>
         </div>
-        <p className="text-xs text-muted-foreground">{t('refresh.prompt.enterHint')}</p>
+        <p className={compact ? 'sr-only' : 'text-xs text-muted-foreground'}>{t('refresh.prompt.enterHint')}</p>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-muted-foreground">{isOtp ? t('refresh.prompt.otherPhone') : t('refresh.prompt.onPage')}</p>

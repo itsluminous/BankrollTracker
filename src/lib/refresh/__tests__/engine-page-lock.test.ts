@@ -25,7 +25,7 @@ type LockEntry = FakeHost['lockLog'][number];
 /** Every fill happened with the lock held. */
 const fillsLocked = (log: readonly LockEntry[]) => log.filter((e) => e.op === 'fill').every((e) => (e as { locked: boolean }).locked);
 const clicksWith = (log: readonly LockEntry[], locked: boolean) =>
-  log.filter((e): e is Extract<LockEntry, { op: 'click' }> => e.op === 'click' && e.locked === locked).map((e) => e.selector);
+  log.filter((e): e is { op: 'click'; selector: string; locked: boolean } => e.op === 'click' && e.locked === locked).map((e) => e.selector);
 /** Takes and releases alternate, starting with a take and ending with a release. */
 function balanced(log: readonly LockEntry[]): boolean {
   const locks = log.filter((e): e is Extract<LockEntry, { op: 'lock' }> => e.op === 'lock').map((e) => e.locked);

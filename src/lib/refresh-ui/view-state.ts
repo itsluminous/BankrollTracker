@@ -188,6 +188,44 @@ export function reduceRunView(view: RunView | null, e: RefreshEvent): RunView | 
   }
 }
 
+/**
+ * The login the Refresh screen's top bar is about: the one a prompt waits on, else the one
+ * running or waiting for the person, else the last one that started, else the first. Null with
+ * no logins.
+ */
+export function currentRow(view: RunView): LoginRow | null {
+  if (view.rows.length === 0) return null;
+  const byPrompt = view.prompt ? view.rows.find((r) => r.bankLoginId === view.prompt?.bankLoginId) : undefined;
+  if (byPrompt) return byPrompt;
+  const active = view.rows.find((r) => r.status === 'running' || r.status === 'needs_user');
+  if (active) return active;
+  const started = [...view.rows].reverse().find((r) => r.status !== 'waiting');
+  return started ?? view.rows[0];
+}
+
+/**
+ * What the top bar's step line says, most urgent first: a security stop, a prompt for the person,
+ * the login being typed under the lock, else the last thing automation did for the current login.
+ */
+export type BarStep =
+  | { kind: 'security' }
+  | { kind: 'needs'; what: 'captcha' | 'otp' | 'login' }
+  | { kind: 'locked' }
+  | { kind: 'action'; text: string }
+  | { kind: 'step'; step: StepView }
+  | { kind: 'starting' };
+
+export function barStep(view: RunView): BarStep {
+  if (view.securityStop) return { kind: 'security' };
+  if (view.prompt && !view.summary) return { kind: 'needs', what: view.prompt.kind };
+  if (view.pageLocked) return { kind: 'locked' };
+  const row = currentRow(view);
+  if (row?.lastAction && row.status !== 'waiting') return { kind: 'action', text: row.lastAction };
+  const running = row?.steps.find((s) => s.status === 'running' || s.status === 'needs_user');
+  if (running) return { kind: 'step', step: running };
+  return { kind: 'starting' };
+}
+
 /** Steps finished, for the progress bar. */
 export function progress(view: RunView): { finished: number; total: number } {
   const steps = allSteps(view);

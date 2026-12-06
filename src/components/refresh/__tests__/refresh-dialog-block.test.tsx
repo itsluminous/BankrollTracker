@@ -159,6 +159,6 @@ describe('Refresh dialog: a refused PNB login is not retried automatically', () 
     await press(screen.getByRole('button', { name: 'Start' }));
     await pump(deps.clock, () => !!screen.queryByTestId('summary'));
     expect(screen.queryByTestId(/^block-/)).toBeNull();
-    expect(within(screen.getByTestId('summary')).getByRole('button', { name: 'Retry failed only' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry failed only' })).toBeInTheDocument();
   });
 });

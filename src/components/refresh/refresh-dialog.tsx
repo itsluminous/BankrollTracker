@@ -13,7 +13,8 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-import { RunPanel, RunSummaryView } from './run-panel';
+import { RunSummaryView } from './run-panel';
+import { RunScreen } from './run-screen';
 import { describeStoredStep } from './step-text';
 import { LoginBlockNotice } from './login-block-notice';
 import { WebRefreshPanel } from './web-refresh-panel';
@@ -105,7 +106,8 @@ export function RefreshDialog({ open, onOpenChange, controller, platform, clock,
       : view
         ? t(view.mode === 'retry_failed' ? 'refresh.titleRetry' : 'refresh.titleFull')
         : t('refresh.title');
-  const wide = !!view && !!platform;
+  // A run on the phone takes the whole screen: the bar on top, the bank page under it.
+  const fullScreen = !!view && !!platform;
   // "Retry failed only" after a run only when it would run something: a blocked login's steps are skipped again.
   const stillBlocked = new Set(controller.blocks.filter((b) => !b.cleared).map((b) => b.bankLoginId));
   const finishedSummary = s.phase === 'finished' ? s.view.summary : null;
@@ -113,9 +115,42 @@ export function RefreshDialog({ open, onOpenChange, controller, platform, clock,
     !!finishedSummary &&
     finishedSummary.steps.some((st) => finishedSummary.retryableStepIds.includes(st.id) && !stillBlocked.has(st.bankLoginId));
 
+  if (fullScreen && view && platform) {
+    return (
+      <Dialog open={open} onOpenChange={handleOpenChange}>
+        <DialogContent
+          hideClose
+          data-testid="refresh-screen"
+          className="inset-0 left-0 top-0 flex h-[100dvh] max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-0 p-0 sm:rounded-none data-[state=closed]:!animate-none data-[state=open]:!animate-none"
+        >
+          <DialogTitle className="sr-only">{title}</DialogTitle>
+          <DialogDescription className="sr-only">{t('refresh.intro')}</DialogDescription>
+          <RunScreen
+            view={view}
+            clock={clock}
+            BankPage={platform.BankPage}
+            smsAutofill={platform.smsAutofill}
+            onAnswer={controller.answer}
+            onSkip={(id) => void controller.skip(id)}
+            bankOf={(id) => controller.logins.find((l) => l.id === id)?.bank}
+            vaultLocked={controller.vaultLocked}
+            onHide={close}
+            onStop={controller.stop}
+            onClose={() => handleOpenChange(false)}
+            canRetry={retryWouldRun}
+            onRetry={() => void controller.retryFailed()}
+            storeFailed={s.phase === 'finished' ? s.storeFailed : false}
+            blocks={controller.blocks}
+            onClearBlock={controller.clearBlock}
+          />
+        </DialogContent>
+      </Dialog>
+    );
+  }
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className={wide ? 'max-h-[92vh] max-w-4xl overflow-y-auto' : 'max-h-[92vh] max-w-lg overflow-y-auto'}>
+      <DialogContent className="max-h-[92vh] max-w-lg overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{s.phase === 'web' ? t('refresh.web.description') : t('refresh.intro')}</DialogDescription>
@@ -172,18 +207,6 @@ export function RefreshDialog({ open, onOpenChange, controller, platform, clock,
             <Lock className="h-4 w-4" aria-hidden />
             <AlertDescription>{t('refresh.vaultLockedRun')}</AlertDescription>
           </Alert>
-        )}
-
-        {view && (
-          <RunPanel
-            view={view}
-            clock={clock}
-            BankPage={platform?.BankPage ?? null}
-            smsAutofill={platform?.smsAutofill}
-            onAnswer={controller.answer}
-            onSkip={(id) => void controller.skip(id)}
-            bankOf={(id) => controller.logins.find((l) => l.id === id)?.bank}
-          />
         )}
 
         {s.phase === 'finished' && (

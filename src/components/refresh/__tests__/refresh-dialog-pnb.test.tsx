@@ -104,9 +104,10 @@ describe('Refresh dialog with the PNB adapter', () => {
     await start(deps);
     await pump(deps.clock, () => !!screen.queryByLabelText('CAPTCHA'));
     answer('CAPTCHA', SENTINEL.captcha, 'Submit');
-    await pump(deps.clock, () => !!screen.queryByTestId('summary'));
+    await pump(deps.clock, () => !!screen.queryByRole('button', { name: 'Summary' }));
 
-    expect(screen.getByTestId('security-stop')).toHaveTextContent('PNB - Example showed a security prompt');
+    expect(screen.getByTestId('bar-step')).toHaveTextContent('PNB - Example showed a security prompt');
+    expect(screen.getByTestId('security-stop')).toHaveTextContent('Nothing was clicked');
     const host = deps.hosts[0];
     const security = host.log.findIndex((a) => 'url' in a && a.url.includes('fx=d-security'));
     expect(security).toBeGreaterThan(-1);

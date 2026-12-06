@@ -1,17 +1,13 @@
 'use client';
 
-import { useEffect, useState, type ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, CheckCircle2, Circle, Eye, Hand, Loader2, MinusCircle, ShieldAlert, XCircle } from 'lucide-react';
-import type { Clock, StepView } from '@/lib/refresh';
-import type { BankPageProps, SmsAutofill } from '@/lib/refresh-ui/deps';
-import { progress, stepReasonKey, type LoginRow, type RowStatus, type RunView } from '@/lib/refresh-ui/view-state';
+import { AlertTriangle, CheckCircle2, Circle, Loader2, MinusCircle, XCircle } from 'lucide-react';
+import type { StepView } from '@/lib/refresh';
+import { stepReasonKey, type LoginRow, type RowStatus, type RunView } from '@/lib/refresh-ui/view-state';
 import { cn, formatCurrency } from '@/lib/utils';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Progress } from '@/components/ui/progress';
-import { CodePrompt, Countdown } from './code-prompt';
 import { stepText } from './step-text';
 import { LoginBlockNotice } from './login-block-notice';
 import { BankLogo } from '@/components/bank-logo';
@@ -45,20 +41,12 @@ function StepIcon({ step }: { step: StepView }) {
   }
 }
 
-export interface RunPanelProps {
-  view: RunView;
-  clock: Clock;
-  BankPage: ComponentType<BankPageProps> | null;
-  smsAutofill?: SmsAutofill;
-  onAnswer: (stepId: string, value: string) => boolean;
-  onSkip: (stepId: string) => void;
-  /** The bank of a login (its Settings bank id, for example "PNB"), for the row's logo. */
-  bankOf?: (bankLoginId: string) => string | undefined;
-}
-
-function LoginRowCard({ row, view, clock, smsAutofill, onAnswer, onSkip, bankOf }: { row: LoginRow } & Omit<RunPanelProps, 'BankPage'>) {
+/**
+ * One login's card in the Refresh screen's Steps drawer: its steps with their state, the last thing
+ * automation did, and a timeout. Prompts for the person are not here: they sit in the top bar.
+ */
+export function LoginRowCard({ row, view, bankOf }: { row: LoginRow; view: RunView; bankOf?: (bankLoginId: string) => string | undefined }) {
   const { t } = useTranslation();
-  const prompt = view.prompt && view.prompt.bankLoginId === row.bankLoginId ? view.prompt : null;
   const bank = bankOf?.(row.bankLoginId);
   return (
     <li className="space-y-2 rounded-md border bg-card p-3" data-testid={`row-${row.bankLoginId}`}>
@@ -94,82 +82,7 @@ function LoginRowCard({ row, view, clock, smsAutofill, onAnswer, onSkip, bankOf 
           {t('refresh.timedOut')}
         </p>
       )}
-      {prompt && prompt.inApp && (prompt.kind === 'otp' || prompt.kind === 'captcha') && (
-        <CodePrompt prompt={prompt} bankLabel={row.label} clock={clock} onSubmit={onAnswer} onSkip={onSkip} smsAutofill={smsAutofill} />
-      )}
-      {prompt && !prompt.inApp && (prompt.kind === 'otp' || prompt.kind === 'captcha') && (
-        <div className="space-y-2 rounded-md border border-primary/40 bg-primary/5 p-3" data-testid="on-page-prompt">
-          <p className="text-sm font-medium">{t(prompt.appFinishes && prompt.kind === 'captcha' ? 'refresh.prompt.onPageAppFinishes_captcha' : `refresh.prompt.onPage_${prompt.kind}`)}</p>
-          <Countdown deadline={prompt.deadline} clock={clock} />
-        </div>
-      )}
-      {prompt && prompt.kind === 'login' && (
-        <div className="space-y-2 rounded-md border border-primary/40 bg-primary/5 p-3" data-testid="login-prompt">
-          <p className="text-sm font-medium">{t('refresh.prompt.loginTitle')}</p>
-          <Countdown deadline={prompt.deadline} clock={clock} />
-          <p className="text-xs text-muted-foreground">{t('refresh.bankPage.loginHint')}</p>
-        </div>
-      )}
     </li>
-  );
-}
-
-/**
- * The visible bank page. Watch-only by default so the user can observe what
- * automation does; "Take over" hands the page to the user. While a bank waits
- * for the user to type the login (user_types, as HDFC does), the page is
- * interactive on its own, and so is it after a security stop, where the
- * dialog tells the user to finish on the bank page by hand. Once the run is
- * over, the page no longer claims automation is driving it.
- */
-function BankPageArea({ view, BankPage }: { view: RunView; BankPage: ComponentType<BankPageProps> }) {
-  const { t } = useTranslation();
-  const [takenOver, setTakenOver] = useState(false);
-  // The engine waits for the user on the page itself: the login (user_types),
-  // or an OTP/CAPTCHA that is not asked in the app.
-  const yourTurn = !!view.prompt && (view.prompt.kind === 'login' || !view.prompt.inApp);
-  const securityHandOver = !!view.securityStop;
-  const automationStopped = !!view.summary || securityHandOver;
-  const interactive = takenOver || yourTurn || securityHandOver;
-  // "Take over" only lets touches through; it does not pause automation, and the text says so.
-  const modeText = securityHandOver || (automationStopped && takenOver)
-    ? t('refresh.bankPage.yours')
-    : yourTurn
-      ? t('refresh.bankPage.yourTurn')
-      : takenOver
-        ? t('refresh.bankPage.takenOver')
-        : automationStopped
-          ? t('refresh.bankPage.finished')
-          : t('refresh.bankPage.watching');
-  useEffect(() => setTakenOver(false), [view.runId]);
-  return (
-    <section className="space-y-2" aria-label={t('refresh.bankPage.title')} data-testid="bank-page-area">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-medium">{t('refresh.bankPage.title')}</h3>
-        {!yourTurn && !securityHandOver && (
-          <Button type="button" size="sm" variant={takenOver ? 'secondary' : 'outline'} onClick={() => setTakenOver((v) => !v)} aria-pressed={takenOver}>
-            {takenOver ? <Eye className="mr-1 h-4 w-4" aria-hidden /> : <Hand className="mr-1 h-4 w-4" aria-hidden />}
-            {takenOver ? t('refresh.bankPage.giveBack') : t('refresh.bankPage.takeOver')}
-          </Button>
-        )}
-      </div>
-      <p className="text-xs text-muted-foreground" data-testid="bank-page-mode">
-        {modeText}
-        {view.bankPage.origin ? ` ${t('refresh.bankPage.origin', { origin: view.bankPage.origin })}` : ''}
-      </p>
-      <div
-        className={cn(
-          'h-64 overflow-hidden rounded-md border bg-background md:h-[26rem]',
-          interactive ? 'ring-2 ring-primary' : 'ring-0',
-        )}
-      >
-        {view.bankPage.visible ? (
-          <BankPage interactive={interactive} origin={view.bankPage.origin} />
-        ) : (
-          <p className="p-4 text-sm text-muted-foreground">{t('refresh.bankPage.notShown')}</p>
-        )}
-      </div>
-    </section>
   );
 }
 
@@ -248,37 +161,5 @@ export function RunSummaryView({ view, canRetry, onRetry, storeFailed, blocks = 
         </Button>
       )}
     </section>
-  );
-}
-
-export function RunPanel(props: RunPanelProps) {
-  const { t } = useTranslation();
-  const { view, BankPage } = props;
-  const p = progress(view);
-  return (
-    <div className="space-y-4">
-      <div className="space-y-1">
-        <Progress value={p.total ? (p.finished / p.total) * 100 : 0} aria-label={t('refresh.progress', p)} />
-        <p className="text-xs text-muted-foreground">{t('refresh.progress', p)}</p>
-      </div>
-      {view.securityStop && (
-        <Alert variant="destructive" data-testid="security-stop" className="dark:text-red-400 [&>svg]:dark:text-red-400">
-          <ShieldAlert className="h-4 w-4" aria-hidden />
-          <AlertTitle>{t('refresh.security.title', { bank: view.securityStop.label })}</AlertTitle>
-          <AlertDescription>
-            {t('refresh.security.body', { bank: view.securityStop.label })}
-            {view.lowered.includes(view.securityStop.bankLoginId) ? ` ${t('refresh.security.lowered')}` : ''}
-          </AlertDescription>
-        </Alert>
-      )}
-      <div className={cn('grid gap-4', BankPage && 'md:grid-cols-2')}>
-        <ul className="space-y-3" aria-label={t('refresh.title')}>
-          {view.rows.map((row) => (
-            <LoginRowCard key={row.bankLoginId} row={row} {...props} />
-          ))}
-        </ul>
-        {BankPage && <BankPageArea view={view} BankPage={BankPage} />}
-      </div>
-    </div>
   );
 }

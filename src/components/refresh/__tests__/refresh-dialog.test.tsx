@@ -38,6 +38,12 @@ async function openAndStart(deps: TestDeps) {
 
 const has = (text: string | RegExp) => () => screen.queryAllByText(text).length > 0;
 
+/** The run is over: the summary shows, or (after a security stop) the page with a way to the summary. */
+const runOver = () => !!screen.queryByTestId('summary') || !!screen.queryByRole('button', { name: 'Summary' });
+
+/** Opens the Steps drawer under the bar. */
+const openSteps = () => fireEvent.click(screen.getByRole('button', { name: 'Steps' }));
+
 /** Types into the open prompt and taps Submit, as the user would. */
 function answerPrompt(value: string, label: 'Or type the OTP' | 'CAPTCHA', submit: 'Submit OTP' | 'Submit') {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
@@ -52,9 +58,13 @@ describe('RefreshDialog', () => {
     expect(screen.getByText('Refreshing · full refresh')).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'CAPTCHA picture from the bank page' })).toHaveAttribute('src', expect.stringMatching(/^data:image\/png;base64,/));
     expect(screen.getByRole('timer')).toHaveTextContent('5:00 left of 5:00');
+    // Full screen: the bar on top holds the prompt; the page under it is the person's to use too.
+    expect(screen.getByTestId('refresh-screen')).toBeInTheDocument();
+    expect(within(screen.getByTestId('run-bar')).getByTestId('code-prompt')).toBeInTheDocument();
+    expect(screen.getByTestId('bar-step')).toHaveTextContent('Needs you: CAPTCHA');
     const page = screen.getByTestId('bank-page');
-    expect(page).toHaveAttribute('data-interactive', 'false');
-    expect(screen.getByTestId('bank-page-mode')).toHaveTextContent('Watching only');
+    expect(page).toHaveAttribute('data-interactive', 'true');
+    openSteps();
     expect(screen.getByTestId('last-action')).toHaveTextContent('Automation:');
     answerPrompt(SENTINEL.captcha, 'CAPTCHA', 'Submit');
     await pump(deps.clock, () => !!screen.queryByLabelText('Or type the OTP'));
@@ -64,21 +74,62 @@ describe('RefreshDialog', () => {
     const summary = within(screen.getByTestId('summary'));
     expect(summary.getByText('4 done · 0 failed · 0 skipped')).toBeInTheDocument();
     expect(summary.getByText(/Savings ••••1234/)).toBeInTheDocument();
-    expect(summary.queryByRole('button', { name: 'Retry failed only' })).not.toBeInTheDocument();
-    expect(screen.getByText('Refresh finished')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry failed only' })).not.toBeInTheDocument();
+    expect(screen.getAllByText('Refresh finished').length).toBeGreaterThan(0);
+    // The summary replaces the page.
+    expect(screen.queryByTestId('bank-page')).toBeNull();
   });
 
-  it('lets the user take over the bank page and give it back', async () => {
-    const deps = testDeps();
+  it('shows the page locked while the app types the login, then shared again', async () => {
+    const deps = testDeps({ scenario: { captcha: false } });
+    // A bank slow to take the Log In tap, so the locked moment lasts long enough to show.
+    const platform = deps.platform!;
+    const create = platform.createHost.bind(platform);
+    platform.createHost = (secrets) => {
+      const host = create(secrets) as (typeof deps.hosts)[number];
+      const click = host.click.bind(host);
+      host.click = async (selector, guard, signal) => {
+        if (selector === '#login-btn') await deps.clock.sleep(1000, signal);
+        return click(selector, guard, signal);
+      };
+      return host;
+    };
     await openAndStart(deps);
-    await pump(deps.clock, () => !!screen.queryByTestId('bank-page'));
-    fireEvent.click(screen.getByRole('button', { name: 'Take over' }));
-    expect(screen.getByTestId('bank-page')).toHaveAttribute('data-interactive', 'true');
-    expect(screen.getByTestId('bank-page-mode')).toHaveTextContent('Automation is still running');
-    fireEvent.click(screen.getByRole('button', { name: 'Watch only' }));
-    expect(screen.getByTestId('bank-page')).toHaveAttribute('data-interactive', 'false');
-    await press(screen.getByRole('button', { name: 'Stop refresh' }));
+    let sawLock = false;
+    await pump(
+      deps.clock,
+      () => !!screen.queryByLabelText('Or type the OTP'),
+      () => {
+        if (screen.queryByTestId('page-locked')) {
+          sawLock = true;
+          expect(screen.getByTestId('page-locked')).toHaveTextContent('Page locked for a moment while the app types the login.');
+          expect(screen.getByTestId('bar-step')).toHaveTextContent('Typing the login');
+          expect(screen.getByTestId('bank-page-area')).toHaveAttribute('data-locked', 'true');
+        }
+      },
+    );
+    expect(sawLock).toBe(true);
+    // Asking for the OTP: the page is not locked, so the person could type it there too.
+    expect(screen.queryByTestId('page-locked')).toBeNull();
+    expect(screen.getByTestId('bank-page-area')).toHaveAttribute('data-locked', 'false');
+    await press(screen.getByRole('button', { name: 'Stop' }));
     await pump(deps.clock, () => !!screen.queryByTestId('summary'));
+  });
+
+  it('Hide closes the screen and the refresh keeps going', async () => {
+    const deps = testDeps();
+    const onOpenChange = jest.fn();
+    function Hideable() {
+      const controller = useRefreshController(deps);
+      return <RefreshDialog open onOpenChange={onOpenChange} controller={controller} platform={deps.platform} clock={deps.clock} onAddByHand={() => undefined} />;
+    }
+    render(<Hideable />);
+    await settleUi();
+    await press(screen.getByRole('button', { name: 'Start' }));
+    await pump(deps.clock, () => !!screen.queryByTestId('bank-page'));
+    fireEvent.click(screen.getByRole('button', { name: 'Hide the bank page. The refresh keeps going.' }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(screen.getByTestId('run-screen')).toBeInTheDocument();
   });
 
   it('hands the bank page to the user while a login waits to be typed', async () => {
@@ -88,7 +139,8 @@ describe('RefreshDialog', () => {
     expect(screen.getByTestId('bank-page')).toHaveAttribute('data-interactive', 'true');
     expect(screen.queryByRole('button', { name: 'Take over' })).not.toBeInTheDocument();
     expect(screen.getByText(/tap the bank's own Login button/)).toBeInTheDocument();
-    await press(screen.getByRole('button', { name: 'Stop refresh' }));
+    expect(screen.getByTestId('bar-step')).toHaveTextContent('Needs you: log in on the bank page');
+    await press(screen.getByRole('button', { name: 'Stop' }));
     await pump(deps.clock, () => !!screen.queryByTestId('summary'));
     expect(screen.getByText('The refresh was stopped.')).toBeInTheDocument();
   });
@@ -97,38 +149,48 @@ describe('RefreshDialog', () => {
     const deps = testDeps({ scenario: { captcha: false } });
     await openAndStart(deps);
     await pump(deps.clock, () => !!screen.queryByTestId('summary'));
-    expect(screen.getByTestId('timed-out')).toHaveTextContent('Timed out after 5 minutes');
     const summary = within(screen.getByTestId('summary'));
     expect(summary.getAllByText('No OTP was entered within 5 minutes.').length).toBeGreaterThan(0);
     expect(summary.getByText('Accounts not updated keep their earlier value for today.')).toBeInTheDocument();
-    await press(summary.getByRole('button', { name: 'Retry failed only' }));
+    // The page comes back on request, and the Steps drawer still says the login timed out.
+    fireEvent.click(screen.getByRole('button', { name: 'Show bank page' }));
+    openSteps();
+    expect(screen.getByTestId('timed-out')).toHaveTextContent('Timed out after 5 minutes');
+    fireEvent.click(screen.getByRole('button', { name: 'Back to summary' }));
+    await press(screen.getByRole('button', { name: 'Retry failed only' }));
     await pump(deps.clock, () => has('Refreshing · retry failed only')());
   });
 
   it('stops at the security prompt, says so plainly and clicks nothing more', async () => {
     const deps = testDeps({ scenario: { captcha: false, otp: false, landing: '/app/welcome' } });
     await openAndStart(deps);
-    await pump(deps.clock, () => !!screen.queryByTestId('summary'));
+    await pump(deps.clock, runOver);
+    // The bar turns red and says it; the page stays, the person's to finish on.
+    expect(screen.getByTestId('bar-step')).toHaveTextContent('Example - Ravi showed a security prompt');
     const alert = screen.getByTestId('security-stop');
-    expect(alert).toHaveTextContent('Example - Ravi showed a security prompt');
     expect(alert).toHaveTextContent('Nothing was clicked');
     expect(within(alert).queryByRole('button')).toBeNull();
     const host = deps.hosts[0];
     const welcome = host.log.findIndex((a) => 'url' in a && a.url.endsWith('/app/welcome'));
     expect(welcome).toBeGreaterThan(-1);
     expect(host.log.slice(welcome).filter((a) => a.op === 'click' || a.op === 'fill' || a.op === 'navigate')).toEqual([]);
-    expect(screen.getByTestId('row-login-1')).toHaveTextContent('Stopped');
-    // The alert says to finish on the bank page by hand, so the page is handed over.
+    // The alert says to finish on the bank page by hand, so the page is the person's.
     expect(screen.getByTestId('bank-page')).toHaveAttribute('data-interactive', 'true');
-    expect(screen.getByTestId('bank-page-mode')).toHaveTextContent('The bank page is yours');
     expect(screen.queryByRole('button', { name: 'Take over' })).toBeNull();
+    openSteps();
+    expect(screen.getByTestId('row-login-1')).toHaveTextContent('Stopped');
+    // Summary shows the summary, with the security text on top.
+    fireEvent.click(screen.getByRole('button', { name: 'Summary' }));
+    expect(screen.getByTestId('summary')).toBeInTheDocument();
+    expect(screen.getByTestId('security-alert')).toHaveTextContent('Nothing was clicked');
   });
 
   it('a login skipped by another bank\'s security prompt says it never ran', async () => {
     const logins = [exampleLogin('login-1'), exampleLogin('login-2', { label: 'Example - Second' })];
     const deps = testDeps({ logins, scenario: { captcha: false, otp: false, landing: '/app/welcome' } });
     await openAndStart(deps);
-    await pump(deps.clock, () => !!screen.queryByTestId('summary'));
+    await pump(deps.clock, runOver);
+    openSteps();
     const second = screen.getByTestId('row-login-2');
     expect(second).toHaveTextContent('Stopped');
     expect(second).toHaveTextContent("Not run: the refresh stopped after another bank's security prompt.");
@@ -144,9 +206,12 @@ describe('RefreshDialog', () => {
     await pump(deps.clock, () => !!screen.queryByLabelText('Or type the OTP'));
     answerPrompt(SENTINEL.otp, 'Or type the OTP', 'Submit OTP');
     await pump(deps.clock, () => !!screen.queryByTestId('summary'));
-    expect(screen.getByTestId('bank-page')).toHaveAttribute('data-interactive', 'false');
-    expect(screen.getByTestId('bank-page-mode')).toHaveTextContent('Automation has stopped');
-    expect(screen.getByTestId('bank-page-mode')).not.toHaveTextContent('Watching only');
+    fireEvent.click(screen.getByRole('button', { name: 'Show bank page' }));
+    expect(screen.getByTestId('bank-page')).toHaveAttribute('data-interactive', 'true');
+    expect(screen.getByTestId('bank-page-mode')).toHaveTextContent('Automation has stopped. The bank page is yours.');
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to summary' }));
+    expect(screen.getByTestId('summary')).toBeInTheDocument();
   });
 
   it('offers "Retry failed only" by default after a partial run, and can run a full refresh instead', async () => {
@@ -168,8 +233,9 @@ describe('RefreshDialog', () => {
     fireEvent.click(screen.getByRole('radio', { name: /Full refresh/ }));
     expect(screen.getByRole('radio', { name: /Full refresh/ })).toBeChecked();
     await press(screen.getByRole('button', { name: 'Start' }));
-    await pump(deps.clock, () => has('Refreshing · full refresh')());
-    await press(screen.getByRole('button', { name: 'Stop refresh' }));
+    await pump(deps.clock, () => !!screen.queryByTestId('run-screen'));
+    expect(screen.getByText('Refreshing · full refresh')).toBeInTheDocument();
+    await press(screen.getByRole('button', { name: 'Stop' }));
     await pump(deps.clock, () => !!screen.queryByTestId('summary'));
   });
 
@@ -206,7 +272,7 @@ describe('RefreshDialog', () => {
   it('promises the 7-day cap only for a login the engine lowered', async () => {
     const deps = testDeps({ scenario: { captcha: false, otp: false, landing: '/app/welcome' } });
     await openAndStart(deps);
-    await pump(deps.clock, () => !!screen.queryByTestId('summary'));
+    await pump(deps.clock, runOver);
     const alert = screen.getByTestId('security-stop');
     expect(alert).toHaveTextContent('For the next 7 days this login asks you to type it yourself.');
     expect(alert).not.toHaveTextContent('HDFC');
@@ -217,7 +283,7 @@ describe('RefreshDialog', () => {
     await openAndStart(deps);
     await pump(deps.clock, () => !!screen.queryByTestId('summary'));
     deps.getUnlockedVault = async () => null;
-    await press(within(screen.getByTestId('summary')).getByRole('button', { name: 'Retry failed only' }));
+    await press(screen.getByRole('button', { name: 'Retry failed only' }));
     await settleUi();
     expect(screen.getByTestId('vault-locked')).toBeInTheDocument();
     expect(screen.getByTestId('offer')).toHaveTextContent('4 steps did not finish:');
@@ -269,7 +335,7 @@ describe('RefreshDialog', () => {
     const r1 = render(<Harness deps={first} />);
     await settleUi();
     await press(screen.getByRole('button', { name: 'Start' }));
-    await pump(first.clock, () => !!screen.queryByTestId('summary'));
+    await pump(first.clock, runOver);
     r1.unmount();
     render(<Harness deps={testDeps({ store, logins, clock: first.clock })} />);
     await settleUi();
@@ -351,7 +417,7 @@ describe('RefreshDialog', () => {
     expect(screen.getAllByText(label, { exact: false }).length).toBeGreaterThan(0);
     expect(document.querySelector('img[src="x"]')).toBeNull();
     expect((window as unknown as { __pwned?: number }).__pwned).toBeUndefined();
-    await press(screen.getByRole('button', { name: 'Stop refresh' }));
+    await press(screen.getByRole('button', { name: 'Stop' }));
     await pump(deps.clock, () => !!screen.queryByTestId('summary'));
   });
 });

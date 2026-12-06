@@ -35,6 +35,7 @@ function recordingPlugin(): BankWebViewPlugin & { calls: Call[] } {
     setVisible: rec('setVisible'),
     setBounds: rec('setBounds'),
     setInteractive: rec('setInteractive'),
+    setLoginLock: rec('setLoginLock'),
     viewInfo: rec('viewInfo'),
     onScreen: rec('onScreen', { onScreen: true }),
     close: rec('close'),
@@ -140,6 +141,75 @@ describe('Android refresh platform', () => {
     expect(plugin.calls).toEqual([{ method: 'setVisible', args: { visible: false } }]);
   });
 
+  it('full screen: the native page gets exactly the box under the bar, shared, and the Steps drawer only shrinks it', async () => {
+    const { fireEvent, screen } = await import('@testing-library/react');
+    const { FakeClock } = await import('@/lib/refresh');
+    const { reduceRunView } = await import('../view-state');
+    const { RunScreen } = await import('@/components/refresh/run-screen');
+    jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    const plugin = recordingPlugin();
+    const p = createAndroidRefreshPlatform({ plugin });
+    p.createHost(noSecrets);
+    const step = {
+      id: 's1', order: 0, kind: 'login' as const, status: 'running' as const, errorCode: null, bankLoginId: 'l1', bankLabel: 'PNB - Home',
+      accountId: null, accountLast4: null, accountKind: null, retryOf: null, startedAt: 0, finishedAt: null,
+    };
+    let view = reduceRunView(null, { type: 'run_started', at: 0, runId: 'r', recordDate: '2026-12-05', mode: 'full', parentRunId: null, steps: [step] });
+    view = reduceRunView(view, { type: 'bank_page', at: 0, runId: 'r', visible: true, origin: 'https://iretail.pnb.bank.in' })!;
+    const noop = () => undefined;
+    const props = { clock: new FakeClock(), BankPage: p.BankPage, onAnswer: () => true, onSkip: noop, vaultLocked: false, onHide: noop, onStop: noop, onClose: noop, canRetry: false, onRetry: noop, storeFailed: false };
+    const { rerender } = render(<RunScreen view={view} {...props} />);
+    const page = () => document.querySelector('[data-testid="android-bank-page"]')!;
+    // A 390 x 780 phone: the bar takes the top 132 px, the page the rest.
+    const [w0, h0] = [window.innerWidth, window.innerHeight];
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 780 });
+    box(page(), { left: 0, top: 132, width: 390, height: 648 });
+    await frame();
+    const bounds = () => plugin.calls.filter((c) => c.method === 'setBounds').map((c) => c.args);
+    expect(bounds().at(-1)).toEqual({ x: 0, y: 132, width: 390, height: 648, page: { offsetX: 0, offsetY: 0, width: 390, height: 648 } });
+    expect(plugin.calls).toContainEqual({ method: 'setInteractive', args: { interactive: true } });
+    expect(plugin.calls.at(-1)).toEqual({ method: 'setVisible', args: { visible: true } });
+
+    // The Steps drawer opens under the bar: the page box moves down and shrinks; nothing covers it.
+    fireEvent.click(screen.getByRole('button', { name: 'Steps' }));
+    box(page(), { left: 0, top: 420, width: 390, height: 360 });
+    await frame();
+    expect(bounds().at(-1)).toEqual({ x: 0, y: 420, width: 390, height: 360, page: { offsetX: 0, offsetY: 0, width: 390, height: 360 } });
+
+    // The engine locks the page for the login: the screen does not take the page from the person itself.
+    plugin.calls.length = 0;
+    rerender(<RunScreen view={reduceRunView(view, { type: 'page_lock', at: 1, runId: 'r', stepId: 's1', locked: true })!} {...props} />);
+    await frame();
+    expect(plugin.calls.filter((c) => c.method === 'setInteractive')).toEqual([]);
+
+    // Finished: the summary replaces the page, so native hides it; Show bank page places it again.
+    const done = reduceRunView(view, {
+      type: 'run_finished', at: 2, runId: 'r',
+      summary: { runId: 'r', recordDate: '2026-12-05', mode: 'full', parentRunId: null, status: 'done', startedAt: 0, finishedAt: 2, steps: [{ ...step, status: 'done' }], accounts: [], counts: { total: 1, done: 1, failed: 0, skipped: 0 }, retryableStepIds: [], blockedLogins: [] },
+    })!;
+    plugin.calls.length = 0;
+    rerender(<RunScreen view={done} {...props} />);
+    expect(plugin.calls).toContainEqual({ method: 'setVisible', args: { visible: false } });
+    fireEvent.click(screen.getByRole('button', { name: 'Show bank page' }));
+    box(page(), { left: 0, top: 100, width: 390, height: 680 });
+    await frame();
+    expect(bounds().at(-1)).toEqual({ x: 0, y: 100, width: 390, height: 680, page: { offsetX: 0, offsetY: 0, width: 390, height: 680 } });
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: w0 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: h0 });
+  });
+
+  it('passes the engine\'s login lock straight to native', async () => {
+    const plugin = recordingPlugin();
+    const host = createAndroidRefreshPlatform({ plugin }).createHost(noSecrets) as PlacedBankHost;
+    await host.setPageLock!(true);
+    await host.setPageLock!(false);
+    expect(plugin.calls.filter((c) => c.method === 'setLoginLock')).toEqual([
+      { method: 'setLoginLock', args: { locked: true } },
+      { method: 'setLoginLock', args: { locked: false } },
+    ]);
+  });
+
   it('never shows a page again once the session ended, and says so', async () => {
     const plugin = recordingPlugin();
     const p = createAndroidRefreshPlatform({ plugin });
@@ -206,7 +276,7 @@ describe('bank session end', () => {
         fireEvent.click(el);
         await new Promise((r) => setTimeout(r, 0));
       });
-    const closeDialog = () => press(screen.getAllByRole('button', { name: 'Close' })[0]);
+    const closeDialog = () => press(screen.getAllByRole('button', { name: /^(Close|Close the refresh|Hide the bank page\. The refresh keeps going\.)$/ })[0]);
     const { unmount } = render(<RefreshButton deps={deps} onAddByHand={() => undefined} />);
     await press(screen.getByRole('button', { name: 'Refresh balances' }));
     await press(screen.getByRole('button', { name: 'Start' }));
@@ -247,7 +317,7 @@ describe('bank session end', () => {
     render(<RefreshButton deps={deps} onAddByHand={() => undefined} />);
     await press(screen.getByRole('button', { name: 'Refresh balances' }));
     await press(screen.getByRole('button', { name: 'Start' }));
-    await press(screen.getAllByRole('button', { name: 'Close' })[0]);
+    await press(screen.getAllByRole('button', { name: /^(Close|Close the refresh|Hide the bank page\. The refresh keeps going\.)$/ })[0]);
     expect(endSession).not.toHaveBeenCalled();
     await pump(deps.clock, () => endSession.mock.calls.length > 0);
     expect(endSession).toHaveBeenCalledTimes(1);
@@ -276,14 +346,14 @@ describe('bank session end', () => {
     await press(screen.getByRole('button', { name: 'Start' }));
     // Closed while the run is going (the bank's new tab is still loading).
     expect(document.querySelector('[data-badge]')!.getAttribute('data-badge')).toBe('running');
-    await press(screen.getAllByRole('button', { name: 'Close' })[0]);
+    await press(screen.getAllByRole('button', { name: /^(Close|Close the refresh|Hide the bank page\. The refresh keeps going\.)$/ })[0]);
     const icon = () => document.querySelector('[data-badge]')!.getAttribute('data-badge');
     await pump(deps.clock, () => icon() !== 'running');
     await press(document.querySelector('[data-badge]') as HTMLElement);
     expect(document.body).toHaveTextContent('Example - Ravi showed a security prompt');
     expect(endSession).not.toHaveBeenCalled();
     // Closing the dialog that showed the hand-over ends it.
-    await press(screen.getAllByRole('button', { name: 'Close' })[0]);
+    await press(screen.getAllByRole('button', { name: /^(Close|Close the refresh|Hide the bank page\. The refresh keeps going\.)$/ })[0]);
     expect(endSession).toHaveBeenCalledTimes(1);
   });
 });

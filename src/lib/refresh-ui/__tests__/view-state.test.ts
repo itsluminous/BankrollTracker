@@ -5,7 +5,7 @@ import en from '../../../locales/en/translation.json';
 import hiJson from '../../../locales/hi/translation.json';
 
 const enJson = en;
-import { errorTextKey, progress, reduceRunView, stepReasonKey, type RunView } from '../view-state';
+import { barStep, currentRow, errorTextKey, progress, reduceRunView, stepReasonKey, type RunView } from '../view-state';
 
 const replay = (events: RefreshEvent[]) => events.reduce<RunView | null>(reduceRunView, null);
 
@@ -99,6 +99,39 @@ describe('reduceRunView over real engine runs', () => {
       { type: 'bank_page', at: 1, runId: 'b', visible: true, origin: 'https://x.example' },
     ]);
     expect(view?.bankPage.visible).toBe(false);
+  });
+});
+
+describe('the page lock and the top bar, over real engine runs', () => {
+  it('the view is locked exactly while the engine types a login, and never at the end', async () => {
+    const r = rig({ answers: [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }] });
+    await r.run();
+    const shown = frames(r.events);
+    const locked = shown.filter((v) => v?.pageLocked);
+    expect(locked.length).toBeGreaterThan(0);
+    // Locked views never carry a prompt: the person is never asked while the page ignores them.
+    expect(locked.every((v) => v!.prompt === null)).toBe(true);
+    expect(locked.every((v) => barStep(v!).kind === 'locked')).toBe(true);
+    expect(shown.at(-1)!.pageLocked).toBe(false);
+  });
+
+  it('a page_lock of another run is ignored', () => {
+    const start: RefreshEvent = { type: 'run_started', at: 0, runId: 'r1', recordDate: '2026-12-05', mode: 'full', parentRunId: null, steps: [] };
+    const v = reduceRunView(reduceRunView(null, start), { type: 'page_lock', at: 1, runId: 'other', stepId: 's', locked: true });
+    expect(v!.pageLocked).toBe(false);
+  });
+
+  it('the bar follows the running login, and says what automation does', async () => {
+    const r = rig({ logins: [exampleLogin('login-1'), exampleLogin('login-2', { label: 'Example - Second' })], answers: [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }, { value: SENTINEL.captcha }, { value: SENTINEL.otp }] });
+    await r.run();
+    const shown = frames(r.events).filter((v): v is RunView => !!v);
+    const secondRunning = shown.find((v) => v.rows[1].status === 'running');
+    expect(currentRow(secondRunning!)?.bankLoginId).toBe('login-2');
+    const asking = shown.find((v) => v.prompt?.kind === 'otp');
+    expect(barStep(asking!)).toEqual({ kind: 'needs', what: 'otp' });
+    expect(currentRow(asking!)?.bankLoginId).toBe(asking!.prompt!.bankLoginId);
+    const acting = shown.find((v) => !v.prompt && !v.pageLocked && v.rows[0].lastAction && v.rows[0].status === 'running');
+    expect(barStep(acting!)).toEqual({ kind: 'action', text: acting!.rows[0].lastAction });
   });
 });
 
