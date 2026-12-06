@@ -80,6 +80,13 @@ const SEL = {
   mfaRadio: '#bb-modal input[type="radio"]',
   mfaOtpInput: '#bb-modal #otpValue',
   mfaOtpSubmit: '#bb-modal #otp-submit-btn',
+  // "You have entered incorrect OTP." (HDFC's script removes its d-none after a wrong code).
+  mfaWrongOtp: '#bb-modal #attemptsText',
+  // HDFC's other verification steps after an accepted password (split SMS + email OTP, the
+  // choice of method, debit card, app notification, QR): the person's, the app taps nothing.
+  mfaPersonStep: ['#split-otp-submit-btn', '#authenticator-list', '#debit-card-submit-btn', '#kavach-cancel-btn', '#kavach-qr-cancel-btn']
+    .map((id) => `#bb-modal ${id}`)
+    .join(', '),
   // Logged-in pages (guess, except the names).
   mainNav: '[data-role="main-nav"], [data-role="tab-bar"], [data-role="dashboard"]',
   accountsLink: 'a[data-role="nav-accounts"]', // HDFC.py: link "Accounts"
@@ -180,13 +187,14 @@ function shownOnPage(el: Element): boolean {
  * The OTP step HDFC draws over its sign-in form after an accepted password, or null. Only a step
  * that is showing in #bb-modal counts (the hidden templates hold the same ids).
  */
-function mfaStep(doc: Document): 'channel' | 'otp' | null {
+function mfaStep(doc: Document): 'channel' | 'otp' | 'person' | null {
   const modal = doc.querySelector(SEL.mfaModal);
   if (!modal || !isActionable(modal)) return null;
   const otp = doc.querySelector(SEL.mfaOtpInput);
   if (otp && shownOnPage(otp)) return 'otp';
   const getOtp = doc.querySelector(SEL.mfaGetOtp);
   if (getOtp && shownOnPage(getOtp)) return 'channel';
+  if (Array.from(doc.querySelectorAll(SEL.mfaPersonStep)).some(shownOnPage)) return 'person';
   return null;
 }
 
@@ -312,10 +320,11 @@ function classifyView(page: ParsedPage): View {
   if (isSecurityPrompt(page)) return 'security_prompt';
   if (hasCredentialField(doc)) return 'login';
   // HDFC's OTP steps over the sign-in form: the OTP field is the OTP view; the channel choice is a
-  // step of the login (Get OTP), as the synthetic OTP-method page is.
+  // step of the login (Get OTP), as the synthetic OTP-method page is, and so is any other of its
+  // verification steps (the person's: the engine waits on it).
   const step = mfaStep(doc);
   if (step === 'otp') return 'otp';
-  if (step === 'channel') return 'login';
+  if (step === 'channel' || step === 'person') return 'login';
   const otp = doc.querySelector(SEL.otpInput);
   if (otp && isActionable(otp)) return 'otp';
   // Proceed Here, the OTP-method page and the select-context page are steps of the login.
@@ -347,8 +356,13 @@ function noticeOf(doc: Document, view: View): PageNotice | undefined {
   if (locks) return 'locked';
   // A refusal says so; a tip such as "never share your password" in an alert is not one.
   const refused = (err: string) => /\b(invalid|incorrect|wrong|not valid|does not match|did not match|failed|not recogni[sz]ed)\b/i.test(err);
-  if (view === 'login' && errs.some((err) => refused(err) && /customer id|user ?id|password|credential/i.test(err))) return 'bad_credentials';
+  // HDFC's verification step shows only after it accepted the password: nothing on it is a
+  // credential refusal (its "no email ID registered to this customer ID ... is invalid" warning reads like one).
+  const step = mfaStep(doc);
+  if (view === 'login' && step === null && errs.some((err) => refused(err) && /customer id|user ?id|password|credential/i.test(err))) return 'bad_credentials';
   if (view === 'otp' && errs.some((err) => (refused(err) || /\bexpired\b/i.test(err)) && /\botp\b|one time password/i.test(err))) return 'wrong_otp';
+  const wrongOtp = step === 'otp' ? doc.querySelector(SEL.mfaWrongOtp) : null;
+  if (wrongOtp && shownOnPage(wrongOtp) && /incorrect otp/i.test(text(wrongOtp))) return 'wrong_otp';
   const info = Array.from(doc.querySelectorAll(SEL.info)).filter((e) => shownOnPage(e)).map(text).join(' ');
   if (view === 'otp' && /new otp|resent|re-sent|sent again/i.test(info)) return 'code_resent';
   return undefined;
@@ -360,7 +374,8 @@ function noticeOf(doc: Document, view: View): PageNotice | undefined {
  * credential field, so never the Login button (in auto the engine taps that, once).
  */
 function signInTap(doc: Document, tapped: readonly string[]): Action | null {
-  if (hasCredentialField(doc)) return null;
+  // HDFC's other verification steps are the person's.
+  if (hasCredentialField(doc) || mfaStep(doc) === 'person') return null;
   // Each button once per page: a Get OTP tapped twice would send a second OTP.
   if (!tapped.includes(SEL.proceedHere) && shown(doc, SEL.proceedHere, /^proceed here$/i)) {
     return { type: 'click', selector: SEL.proceedHere, label: 'Proceed Here' };
@@ -526,7 +541,9 @@ export const hdfcAdapter: BankAdapter = {
   classify(page: ParsedPage): Classification {
     const view = classifyView(page);
     const notice = noticeOf(page.doc, view);
-    return { view, layout: layoutOf(page.doc), ...(notice ? { notice } : {}) };
+    // HDFC draws a verification step only after its server accepted the password.
+    const accepted = view !== 'security_prompt' && mfaStep(page.doc) !== null;
+    return { view, layout: layoutOf(page.doc), ...(notice ? { notice } : {}), ...(accepted ? { passwordAccepted: true } : {}) };
   },
 
   urlState: urlStateOf,

@@ -772,6 +772,7 @@ export class RefreshEngine {
       if (c.view === 'security_prompt') fail('security_prompt');
       if (c.notice === 'locked') fail('locked');
       if (c.notice === 'bad_credentials') fail('login_rejected');
+      if (goal.kind === 'login' && c.passwordAccepted === true) await this.markAccepted(ctx);
 
       const tappedHere = ctx.tapped.get(docKey(r.state));
       const asked: Goal = goal.kind === 'login' ? { ...goal, tapped: tappedHere ? [...tappedHere] : [] } : goal;

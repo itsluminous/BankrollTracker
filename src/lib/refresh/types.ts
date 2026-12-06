@@ -42,6 +42,12 @@ export interface Classification {
   view: View;
   layout: Layout;
   notice?: PageNotice;
+  /**
+   * The page proves the bank accepted the password (a bank that draws its next sign-in step only
+   * then, such as HDFC's verification step over its sign-in form). The engine then resets the
+   * login's refused-submit count, as it does when the OTP page or a logged-in page shows.
+   */
+  passwordAccepted?: boolean;
 }
 
 /** What the host returns for the focused bank window. */

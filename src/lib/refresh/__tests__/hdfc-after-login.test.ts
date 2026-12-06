@@ -66,8 +66,25 @@ function target(mode: LoginMode, id = 'hdfc-real'): LoginTarget {
  * `accepts` the OTP channel step opens over the form; without, the form comes back as it was
  * (HDFC replacing its sign-in markup with its server's answer).
  */
-function host(clock: ConstructorParameters<typeof FakeHost>[0]['clock'], loginId: string, accepts: boolean): FakeHost {
+interface HostOpts {
+  /** Extra pages by key, and what Login, Get OTP and Submit do (defaults: the accepted flow). */
+  pages?: Record<string, string>;
+  login?: Transition;
+  getOtp?: Transition | null;
+  otpSubmit?: Transition;
+}
+
+/** A real page with the copy in #bb-modal changed by `edit` (HDFC's script changing its step). */
+function edited(html: string, edit: (doc: Document) => void): string {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  edit(doc);
+  return `<!DOCTYPE html>${doc.documentElement.outerHTML}`;
+}
+
+function host(clock: ConstructorParameters<typeof FakeHost>[0]['clock'], loginId: string, accepts: boolean, o: HostOpts = {}): FakeHost {
+  const extra: Record<string, FakePage> = Object.fromEntries(Object.entries(o.pages ?? {}).map(([k, html]) => [`${REAL.url}#${k}`, { html, title: REAL.title }]));
   const pages: Record<string, FakePage> = {
+    ...extra,
     [REAL.url]: { html: LOGIN, title: REAL.title },
     [KEY.step2]: { html: STEP2, title: REAL.title },
     [KEY.channel]: { html: CHANNEL, title: REAL.title },
@@ -77,9 +94,9 @@ function host(clock: ConstructorParameters<typeof FakeHost>[0]['clock'], loginId
   };
   const clicks: Record<string, Record<string, Transition>> = {
     [REAL.url]: {
-      [SEL_LOGIN]: { morph: accepts ? KEY.channel : KEY.refused },
-      [SEL_GET_OTP]: { morph: KEY.otp },
-      [SEL_OTP_SUBMIT]: { goto: DASHBOARD },
+      [SEL_LOGIN]: o.login ?? { morph: accepts ? KEY.channel : KEY.refused },
+      ...(o.getOtp === null ? {} : { [SEL_GET_OTP]: o.getOtp ?? { morph: KEY.otp } }),
+      [SEL_OTP_SUBMIT]: o.otpSubmit ?? { goto: DASHBOARD },
     },
   };
   return new FakeHost({
@@ -92,12 +109,13 @@ function host(clock: ConstructorParameters<typeof FakeHost>[0]['clock'], loginId
   });
 }
 
-function rig(mode: LoginMode, accepts: boolean, answers: Answer[] = []) {
+function rig(mode: LoginMode, accepts: boolean, answers: Answer[] = [], o: HostOpts = {}) {
   const t = target(mode, `hdfc-${mode}-${accepts ? 'ok' : 'refused'}`);
-  const r = adapterRig({ adapter: hdfcAdapter, host: (c) => host(c, t.id, accepts), logins: [t], answers, options: OPTIONS });
+  const r = adapterRig({ adapter: hdfcAdapter, host: (c) => host(c, t.id, accepts, o), logins: [t], answers, options: OPTIONS });
   return { r, t };
 }
 
+const at = (k: string) => `${REAL.url}#${k}`;
 const refusedSubmits = async (r: ReturnType<typeof rig>['r'], id: string) => (await r.store.getLoginPolicy(id))?.loginAttempts?.refusedSubmits ?? 0;
 
 describe("HDFC's real page after Login: the OTP step it draws over the sign-in form", () => {
@@ -160,13 +178,72 @@ describe("HDFC's real page after Login: the OTP step it draws over the sign-in f
     expect(await refusedSubmits(r, t.id)).toBe(1);
   });
 
-  it("another HDFC dialog over the filled form (not its OTP step) is still read as before: refused, never filled again", async () => {
-    // HDFC's general error dialog drawn into #bb-modal, as its script does (the OTP channel step's markup swapped out).
-    const doc = new DOMParser().parseFromString(CHANNEL, 'text/html');
-    for (const el of Array.from(doc.querySelectorAll('#bb-modal #mfa-get-otp-btn, #bb-modal input[type="radio"]'))) el.remove();
-    const errorModal = doc.documentElement.outerHTML;
-    expect(hdfcAdapter.classify(parsed(errorModal)).view).toBe('login');
-    expect(hdfcAdapter.loginForm(parsed(errorModal), hdfcAdapter.classify(parsed(errorModal)))).not.toBeNull();
+  it('a refusal with its message showing is a refusal too; nothing is filled again', async () => {
+    const refusedPage = STEP2.replace('<div id="login-errors" class="d-none"></div>', '<div id="login-errors"><div role="alert">Invalid Customer ID or Password</div></div>');
+    expect(refusedPage).not.toBe(STEP2);
+    const { r, t } = rig('auto', false, [], { pages: { msg: refusedPage }, login: { morph: at('msg') } });
+    const summary = await r.run();
+    expect(stepCodes(summary)[0]).toBe('login=failed(login_rejected)');
+    expect(fills(r.host)).toEqual([SEL_USER, SEL_PASS]);
+    expect(await refusedSubmits(r, t.id)).toBe(1);
+  });
+
+  it('another HDFC dialog over the filled form (not one of its verification steps) is still read as a refusal: blocked, nothing filled again', async () => {
+    const errorModal = edited(CHANNEL, (doc) => {
+      for (const el of Array.from(doc.querySelectorAll('#bb-modal #mfa-get-otp-btn, #bb-modal input[type="radio"]'))) el.remove();
+    });
+    expect(hdfcAdapter.classify(parsed(errorModal))).toMatchObject({ view: 'login' });
+    expect(hdfcAdapter.classify(parsed(errorModal)).passwordAccepted).toBeUndefined();
+    const { r, t } = rig('auto', true, [], { pages: { err: errorModal }, login: { morph: at('err') } });
+    const summary = await r.run();
+    expect(stepCodes(summary)[0]).toBe('login=failed(login_rejected)');
+    expect(fills(r.host)).toEqual([SEL_USER, SEL_PASS]);
+    expect(r.host.clicks()).toEqual([SEL_LOGIN]);
+    expect(await refusedSubmits(r, t.id)).toBe(1);
+  });
+
+  it("the channel step with HDFC's 'no email ID registered ... invalid' warning showing is not a refusal", () => {
+    const noEmail = edited(CHANNEL, (doc) => doc.querySelector('#bb-modal #no-email-warning')?.classList.remove('d-none'));
+    expect(noEmail).toContain('registered email ID is invalid');
+    const c = hdfcAdapter.classify(parsed(noEmail));
+    expect(c).toMatchObject({ view: 'login', passwordAccepted: true });
+    expect(c.notice).toBeUndefined();
+  });
+
+  it('the channel step alone proves HDFC accepted the password: a step that ends there leaves no refused submit', async () => {
+    // Get OTP does nothing (HDFC slow or the request lost): the login step ends, but not as a refusal.
+    const { r, t } = rig('auto', true, [], { getOtp: null });
+    const summary = await r.run();
+    expect(stepCodes(summary)[0]).not.toBe('login=failed(login_rejected)');
+    expect(r.host.clicks()).toEqual([SEL_LOGIN, SEL_BOTH, SEL_GET_OTP]);
+    expect(await refusedSubmits(r, t.id)).toBe(0);
+  });
+
+  it("HDFC's other verification steps (split SMS + email OTP) are the person's: a login step, nothing tapped or filled", async () => {
+    const split = edited(CHANNEL, (doc) => {
+      const modal = doc.querySelector('#bb-modal-body') as Element;
+      modal.innerHTML = '<input id="smsOtp"><input id="emailOtp"><button id="split-otp-submit-btn">Submit</button>';
+    });
+    const c = hdfcAdapter.classify(parsed(split));
+    expect(c).toMatchObject({ view: 'login', passwordAccepted: true });
+    expect(hdfcAdapter.loginForm(parsed(split), c)).toBeNull();
+    const { r } = rig('auto', true, [], { pages: { split }, login: { morph: at('split') } });
+    const summary = await r.run();
+    expect(stepCodes(summary)[0]).toBe('login=failed(login_timeout)');
+    expect(fills(r.host)).toEqual([SEL_USER, SEL_PASS]);
+    expect(r.host.clicks()).toEqual([SEL_LOGIN]);
+  });
+
+  it("a wrong OTP: HDFC's 'You have entered incorrect OTP' is wrong_otp, submitted once only (otp_wrong, not a refusal)", async () => {
+    const wrong = edited(OTP_PAGE, (doc) => doc.querySelector('#bb-modal #attemptsText')?.classList.remove('d-none'));
+    expect(hdfcAdapter.classify(parsed(OTP_PAGE)).notice).toBeUndefined();
+    expect(hdfcAdapter.classify(parsed(wrong))).toMatchObject({ view: 'otp', notice: 'wrong_otp' });
+    const { r, t } = rig('auto', true, [{ value: CODE }, { value: CODE }], { pages: { wrong }, otpSubmit: { morph: at('wrong') } });
+    const summary = await r.run();
+    expect(stepCodes(summary)[0]).toBe('login=failed(otp_wrong)');
+    expect(r.host.clicks().filter((x) => x === SEL_OTP_SUBMIT)).toHaveLength(1);
+    expect(r.prompter.requests.filter((q) => q.kind === 'otp')).toHaveLength(1);
+    expect(await refusedSubmits(r, t.id)).toBe(0);
   });
 });
 
