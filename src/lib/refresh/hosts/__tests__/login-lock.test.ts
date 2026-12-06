@@ -126,7 +126,7 @@ describe('CapacitorRefreshHost.setPageLock and fill', () => {
     const g = await guardFor(host);
     plugin.calls.length = 0;
     plugin.failNext.setLoginLock = 'CLOSED';
-    await expect(host.fill('#pass', secretRef('login-1', 'password'), g)).rejects.toBeInstanceOf(PageLockError);
+    await expect(host.fill('#pass', secretRef('login-1', 'password'), g)).rejects.toEqual(new PageLockError('CLOSED'));
     expect(resolved).toEqual([]);
     expect(plugin.calls.map((c) => c.method)).toEqual(['setLoginLock']);
     // No hold was left behind: the next take asks native again.

@@ -66,8 +66,9 @@ export class TargetRefusedError extends Error {
  * The engine takes back a password submit it counted for that fill.
  */
 export class PageLockError extends Error {
-  constructor() {
-    super('The bank page was not locked for the login');
+  /** The native code behind it (NOT_LOCKED, or why the lock could not be taken), for diagnosis. Never a value. */
+  constructor(readonly code = 'NOT_LOCKED') {
+    super(`The bank page was not locked for the login (${code})`);
     this.name = 'PageLockError';
   }
 }
@@ -136,5 +137,5 @@ export interface RefreshHost {
    * page is closed to the person; when it rejects, the engine types nothing. A host whose page the
    * person never uses (the tests' fake host) may leave it out.
    */
-  setPageLock?(locked: boolean): Promise<void>;
+  setPageLock?(locked: boolean, signal?: AbortSignal): Promise<void>;
 }

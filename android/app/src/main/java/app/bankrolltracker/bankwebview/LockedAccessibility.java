@@ -1,6 +1,7 @@
 package app.bankrolltracker.bankwebview;
 
 import android.content.Context;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeProvider;
@@ -29,7 +30,8 @@ final class LockedAccessibility {
             @Override
             public AccessibilityNodeProvider getAccessibilityNodeProvider() {
                 AccessibilityNodeProvider page = super.getAccessibilityNodeProvider();
-                return page == null ? null : wrap(page, locked);
+                // Outside the lock the page's own provider, untouched; inside it, the refusing wrapper.
+                return page == null || !locked.getAsBoolean() ? page : wrap(page, locked);
             }
         };
     }
@@ -55,6 +57,11 @@ final class LockedAccessibility {
             @Override
             public boolean performAction(int virtualViewId, int action, Bundle arguments) {
                 return !locked.getAsBoolean() && page.performAction(virtualViewId, action, arguments);
+            }
+
+            @Override
+            public void addExtraDataToAccessibilityNodeInfo(int virtualViewId, AccessibilityNodeInfo info, String extraDataKey, Bundle arguments) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) page.addExtraDataToAccessibilityNodeInfo(virtualViewId, info, extraDataKey, arguments);
             }
         };
     }

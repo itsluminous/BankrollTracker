@@ -33,7 +33,9 @@
  *   engine's), and native types only while it is held (NOT_LOCKED otherwise),
  *   so no fill can ever run on an open page. A click made while the lock is
  *   held (the submit) is marked requireLock, so native refuses it if the lock
- *   was lost in between (a session closed).
+ *   was lost in between (a session closed). Native cannot tell a submit from
+ *   a read-time click by itself, so that the submit is made inside the lock
+ *   rests on the engine (engine-page-lock tests); the fill is enforced natively.
  */
 import type { BankAdapter } from '../adapter';
 import { abortError, isAbortError, systemClock, type Clock } from '../clock';
@@ -51,7 +53,7 @@ export interface BankRefreshHost extends RefreshHost {
   /** Watch-only (false) or the person's to use (true): the Refresh screen shares the page with the person. */
   setInteractive(interactive: boolean): Promise<void>;
   /** The login lock (RefreshHost.setPageLock); this host always has it. */
-  setPageLock(locked: boolean): Promise<void>;
+  setPageLock(locked: boolean, signal?: AbortSignal): Promise<void>;
   /**
    * Offers the SMS User Consent sheet. Resolves the code when the person
    * taps Allow, or null when SMS autofill is unavailable, declined, timed out
@@ -264,10 +266,10 @@ export class CapacitorRefreshHost implements BankRefreshHost {
     // until this fill is over (or, inside the engine's lock, until the submit was answered). A lock
     // native refuses means nothing is resolved or typed.
     try {
-      await this.setPageLock(true);
+      await this.setPageLock(true, signal);
     } catch (e) {
       if (isAbortError(e)) throw e;
-      throw new PageLockError();
+      throw e instanceof PageLockError ? e : new PageLockError(e instanceof BankWebViewError ? e.code : 'UNKNOWN');
     }
     try {
       await this.whenOnScreen(async () => {
@@ -302,9 +304,10 @@ export class CapacitorRefreshHost implements BankRefreshHost {
    * the caller types nothing. A release native refused leaves the page locked, which errs toward
    * the person's touches not reaching it; close() ends it.
    */
-  async setPageLock(locked: boolean): Promise<void> {
+  async setPageLock(locked: boolean, signal?: AbortSignal): Promise<void> {
     if (locked) {
-      if (this.lockDepth === 0) await this.call(() => this.plugin.setLoginLock({ locked: true }));
+      // An abort while native takes it leaves no hold here; native ends a lock it then took with the session.
+      if (this.lockDepth === 0) await this.call(() => this.plugin.setLoginLock({ locked: true }), signal);
       this.lockDepth += 1;
       return;
     }

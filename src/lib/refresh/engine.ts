@@ -1751,15 +1751,19 @@ export class RefreshEngine {
   private async withPageLock<T>(ctx: StepCtx, body: () => Promise<T>): Promise<T> {
     const lock = this.host.setPageLock?.bind(this.host);
     if (!lock) return body();
-    await lock(true);
+    await lock(true, ctx.run.signal);
     const emit = (locked: boolean) => ctx.run.emit({ type: 'page_lock', at: this.clock.now(), runId: ctx.run.run.id, stepId: ctx.step.id, locked });
     emit(true);
     try {
       return await body();
     } finally {
-      // A release the host refused leaves the page locked: that errs toward the person's safety.
-      await lock(false).catch(() => undefined);
-      emit(false);
+      // A release the host refused leaves the page locked, which errs toward the person's safety,
+      // and the screen keeps saying so: it is told only of a release that happened.
+      const released = await lock(false).then(
+        () => true,
+        () => false,
+      );
+      if (released) emit(false);
     }
   }
 

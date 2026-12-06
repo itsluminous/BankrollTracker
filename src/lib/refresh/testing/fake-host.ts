@@ -228,8 +228,12 @@ export class FakeHost implements RefreshHost {
     this.log.push({ op: 'setVisible', visible });
   }
 
+  /** Test hook: when set, releasing the lock rejects with this error (the page stays locked). */
+  failRelease: Error | null = null;
+
   async setPageLock(locked: boolean): Promise<void> {
     if (locked && this.failLock) throw this.failLock;
+    if (!locked && this.failRelease) throw this.failRelease;
     this.pageLocked = locked;
     this.lockLog.push({ op: 'lock', locked });
   }

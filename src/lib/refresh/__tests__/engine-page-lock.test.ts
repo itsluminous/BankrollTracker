@@ -195,6 +195,14 @@ describe('the lock is always released, and a lock the host refuses types nothing
     expect(lockEvents(r.events).map((e) => e.locked)).toEqual([true, false]);
   });
 
+  it('a release the host refuses leaves the screen saying the page is locked, and the run goes on', async () => {
+    const r = rig({ scenario: { captcha: false, otp: false } });
+    r.host.failRelease = new Error('release lost');
+    const summary = await r.run();
+    expect(summary.status).toBe('done');
+    expect(lockEvents(r.events).map((e) => e.locked)).toEqual([true]);
+  });
+
   it('Stop while the app waits for the bank to answer the submit releases the lock', async () => {
     const r = rig({ scenario: { captcha: false, otp: false } });
     const ac = new AbortController();

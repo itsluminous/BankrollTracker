@@ -517,6 +517,27 @@ public class BankWebViewInstrumentedTest {
         assertTrue(onMainGet(() -> layout.getImportantForAccessibility() == android.view.View.IMPORTANT_FOR_ACCESSIBILITY_AUTO));
     }
 
+    /** The refusing wrapper over the page's own accessibility nodes, on a stub provider (no service needed). */
+    @Test
+    public void theAccessibilityWrapperRefusesActionsOnlyWhileLocked() {
+        int[] performed = {0};
+        android.view.accessibility.AccessibilityNodeProvider stub = new android.view.accessibility.AccessibilityNodeProvider() {
+            @Override
+            public boolean performAction(int virtualViewId, int action, android.os.Bundle arguments) {
+                performed[0]++;
+                return true;
+            }
+        };
+        boolean[] locked = {true};
+        android.view.accessibility.AccessibilityNodeProvider wrapped = LockedAccessibility.wrap(stub, () -> locked[0]);
+        assertFalse(wrapped.performAction(7, android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null));
+        assertFalse(wrapped.performAction(7, android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, null));
+        assertEquals("nothing reached the page while locked", 0, performed[0]);
+        locked[0] = false;
+        assertTrue(wrapped.performAction(7, android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null));
+        assertEquals(1, performed[0]);
+    }
+
     /** Whether the field holds at least n characters, waiting up to timeoutMs (the native check reads no value). */
     private boolean holds(String selector, int n, long timeoutMs) throws Exception {
         Res r = call(x -> c.waitFilled(selector, n, timeoutMs, x));
