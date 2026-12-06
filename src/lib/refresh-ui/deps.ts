@@ -42,6 +42,12 @@ export interface RefreshPlatform {
    * closed, and when the Refresh button unmounts.
    */
   endSession?(): Promise<void>;
+  /**
+   * Keeps the screen from timing out until the returned release is called
+   * (idempotent). The controller holds it for as long as a run is in
+   * progress. Never throws.
+   */
+  holdScreenOn?(): () => void;
 }
 
 /**

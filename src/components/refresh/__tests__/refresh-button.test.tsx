@@ -68,6 +68,31 @@ describe('RefreshButton', () => {
     await flush();
     expect(screen.getByRole('button', { name: 'Last refresh partly failed' })).toBeInTheDocument();
   }, 20_000);
+
+  it('keeps the screen on after Hide, while the run goes on, and turns it off when it ends', async () => {
+    const deps = testDeps({ scenario: { captcha: false } });
+    render(<RefreshButton deps={deps} onAddByHand={() => undefined} />);
+    await flush();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh balances' }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    const header = () => document.querySelector('[data-badge]') as HTMLElement;
+    await pump(deps.clock, () => header().dataset.badge === 'needs_you');
+    expect(deps.screenCalls).toEqual([true]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Hide the bank page. The refresh keeps going.' }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(screen.queryByRole('button', { name: 'Hide the bank page. The refresh keeps going.' })).not.toBeInTheDocument();
+    expect(deps.screenCalls).toEqual([true]);
+    await pump(deps.clock, () => header().dataset.badge === 'partial');
+    expect(deps.screenCalls).toEqual([true, false]);
+  }, 20_000);
 });
 
 describe('production deps', () => {

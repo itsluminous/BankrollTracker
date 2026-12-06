@@ -112,6 +112,8 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
   // Stop pressed while the vault is still unlocking, before there is a run to abort.
   const cancelStartRef = useRef(false);
   const mountedRef = useRef(true);
+  // While a run is in progress: releases its keep-screen-on hold (idempotent).
+  const screenHoldRef = useRef<(() => void) | null>(null);
   const loginsRef = useRef<LoginTarget[]>([]);
   // Each open() takes a number; reset() and a newer open() make older results stale.
   const loadSeqRef = useRef(0);
@@ -127,6 +129,9 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
     return () => {
       mountedRef.current = false;
       abortRef.current?.abort();
+      // A run nobody can see must not keep the screen on while it winds down.
+      screenHoldRef.current?.();
+      screenHoldRef.current = null;
       // The bank login session of the last run ends with the screen that showed it.
       depsRef.current.platform?.endSession?.().catch(() => undefined);
     };
@@ -205,6 +210,14 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
       if (!platform || runningRef.current) return;
       runningRef.current = true;
       cancelStartRef.current = false;
+      // The screen stays on from the start (the vault prompt included) until the run ends, however it ends.
+      let releaseScreen: (() => void) | null = null;
+      try {
+        releaseScreen = platform.holdScreenOn?.() ?? null;
+      } catch {
+        releaseScreen = null;
+      }
+      screenHoldRef.current = releaseScreen;
       if (mountedRef.current) setVaultLocked(false);
       // Show that the run is starting (and offer Stop) while the vault unlocks.
       safeSet({ phase: 'running', view: null });
@@ -288,6 +301,8 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
         }
       } finally {
         runningRef.current = false;
+        releaseScreen?.();
+        if (screenHoldRef.current === releaseScreen) screenHoldRef.current = null;
       }
     },
     [prompter, safeSet, checkLock],

@@ -9,12 +9,15 @@ import { exampleAdapter } from '@/lib/refresh/adapters/example';
 import { exampleHost, exampleLogin, type ExampleScenario } from '@/lib/refresh/testing/scenario';
 import type { FakeHost } from '@/lib/refresh/testing/fake-host';
 import type { BankPageProps, RefreshDeps } from '../deps';
+import { createScreenHolder } from '../screen-awake';
 
 export interface TestDeps extends RefreshDeps {
   clock: FakeClock;
   sink: MemoryResultSink;
   hosts: FakeHost[];
   vaultCalls: number;
+  /** Every keep-screen-on value sent to the (fake) ScreenAwake plugin, in order. */
+  screenCalls: boolean[];
 }
 
 let idSeq = 0;
@@ -40,11 +43,17 @@ export function testDeps(o: {
   const logins = o.logins ?? [exampleLogin()];
   const sink = new MemoryResultSink();
   const vault: SecretResolver = { resolve: async () => 'unused: the example host has its own vault' };
+  const screen = createScreenHolder(() => ({
+    setKeepScreenOn: async ({ on }: { on: boolean }) => {
+      deps.screenCalls.push(on);
+    },
+  }));
   const deps: TestDeps = {
     clock,
     sink,
     hosts: [],
     vaultCalls: 0,
+    screenCalls: [],
     store: o.store ?? new MemoryRefreshStore(),
     loadLogins: async () => logins,
     getUnlockedVault: async () => {
@@ -63,6 +72,7 @@ export function testDeps(o: {
             return h;
           },
           BankPage: TestBankPage,
+          holdScreenOn: () => screen.hold(),
           ...(o.smsCode
             ? {
                 smsAutofill: {

@@ -20,6 +20,7 @@ import {
   type ViewInfo,
 } from '@/lib/refresh/hosts';
 import type { BankPageProps, RefreshPlatform } from './deps';
+import { createScreenHolder, getScreenAwakePlugin, type ScreenAwakePlugin } from './screen-awake';
 
 export const ANDROID_DEVICE = 'Android app';
 export const ANDROID_ADAPTERS: readonly BankAdapter[] = [pnbAdapter, hdfcAdapter];
@@ -209,10 +210,11 @@ function makeBankPage(getHost: () => PlacedBankHost | null): ComponentType<BankP
   return AndroidBankPage;
 }
 
-/** Tests pass a fake plugin; the app uses the registered native one. */
-export function createAndroidRefreshPlatform(o: { plugin?: BankWebViewPlugin } = {}): RefreshPlatform {
+/** Tests pass fake plugins; the app uses the registered native ones. */
+export function createAndroidRefreshPlatform(o: { plugin?: BankWebViewPlugin; screenAwake?: ScreenAwakePlugin } = {}): RefreshPlatform {
   let current: PlacedBankHost | null = null;
   const getHost = () => current;
+  const screen = createScreenHolder(() => o.screenAwake ?? getScreenAwakePlugin());
   return {
     device: ANDROID_DEVICE,
     adapters: ANDROID_ADAPTERS,
@@ -229,6 +231,7 @@ export function createAndroidRefreshPlatform(o: { plugin?: BankWebViewPlugin } =
       current = null;
       if (h) await h.close();
     },
+    holdScreenOn: () => screen.hold(),
   };
 }
 
