@@ -79,6 +79,15 @@ export class FakeHost implements RefreshHost {
   private wins: FakeWindow[] = [];
   private focusedId: string;
   private seq = 0;
+  /** The login lock (setPageLock): held while the engine types a login and waits for its submit. */
+  pageLocked = false;
+  /**
+   * Each fill and click with whether the login lock was held, and each take or release of it, in
+   * order. Kept apart from `log` so the action log stays as before. Never holds a value.
+   */
+  readonly lockLog: Array<{ op: 'fill' | 'click'; selector: string; locked: boolean } | { op: 'lock'; locked: boolean }> = [];
+  /** Test hook: when set, taking the lock rejects with this error (the engine must then type nothing). */
+  failLock: Error | null = null;
   /** Plain values that went into fields. Kept apart from the log; tests only use it via `fieldValue`. */
   private readonly typed = new Map<string, string>();
 
@@ -115,6 +124,7 @@ export class FakeHost implements RefreshHost {
     const w = this.focused();
     this.checkGuard(w, guard, selector);
     this.requireElement(w, selector);
+    this.lockLog.push({ op: 'fill', selector, locked: this.pageLocked });
     w.fields.set(selector, plain);
     this.typed.set(`${w.id}|${selector}`, plain);
     this.log.push({ op: 'fill', url: w.url, selector, value: isSecretRef(value) ? REDACTED : '[value]' });
@@ -128,6 +138,7 @@ export class FakeHost implements RefreshHost {
     const w = this.focused();
     this.checkGuard(w, guard, selector);
     this.requireElement(w, selector);
+    this.lockLog.push({ op: 'click', selector, locked: this.pageLocked });
     this.log.push({ op: 'click', url: w.url, selector });
     const rule = this.cfg.clicks?.[w.url]?.[selector];
     if (!rule) return;
@@ -213,6 +224,12 @@ export class FakeHost implements RefreshHost {
   async setVisible(visible: boolean): Promise<void> {
     this.visible = visible;
     this.log.push({ op: 'setVisible', visible });
+  }
+
+  async setPageLock(locked: boolean): Promise<void> {
+    if (locked && this.failLock) throw this.failLock;
+    this.pageLocked = locked;
+    this.lockLog.push({ op: 'lock', locked });
   }
 
   // ---- test controls --------------------------------------------------------

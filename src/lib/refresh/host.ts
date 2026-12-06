@@ -115,4 +115,14 @@ export interface RefreshHost {
   focusWindow(windowId: string, signal?: AbortSignal): Promise<void>;
   /** Shows or hides the bank page to the user. */
   setVisible(visible: boolean): Promise<void>;
+  /**
+   * The login lock, on a host whose bank page the person can use while automation runs (the
+   * Android app shares it). The engine takes it (true) before it types any credential, CAPTCHA or
+   * OTP and keeps it until the page answered the submit, then releases it (false), also when the
+   * step fails or is aborted. While it is held nothing the person does may reach the page, so no
+   * keystroke of theirs can mix into a value the app types. Taking it must resolve only once the
+   * page is closed to the person; when it rejects, the engine types nothing. A host whose page the
+   * person never uses (the tests' fake host) may leave it out.
+   */
+  setPageLock?(locked: boolean): Promise<void>;
 }

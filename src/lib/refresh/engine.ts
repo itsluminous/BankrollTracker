@@ -937,42 +937,45 @@ export class RefreshEngine {
       k,
     ]);
     if (form.captcha && captchaValue !== null) fields.push([form.captcha.input, captchaValue, 'Fill CAPTCHA', 'captcha']);
-    for (const [selector, value, label, key] of fields) {
-      // A password the page draws only after the first step of its sign-in: wait for that step.
-      if (key === 'password' && form.passwordStep && !(await this.awaitPasswordStep(ctx, form.passwordStep, state))) return;
-      const opts = key === 'password' ? { countPassword: true, shown: form.passwordStep?.shown } : {};
-      const countedBefore = this.attemptsOf(ctx)?.ledger.refusedSubmits;
-      const ok = await this.fillOnSamePage(ctx, state, selector, value, label, opts);
-      if (!ok) {
-        // The page changed under us; the next round looks at it again. With the CAPTCHA typed on the
-        // bank page, the page was the person's to use, so the change may be their own submit with a
-        // password they typed there: count it, as askCode's caller does when the page moves on.
-        // (Not when fillOnSamePage already counted this try before the host refused it.)
-        if (key === 'password' && onPageCaptcha && this.attemptsOf(ctx)?.ledger.refusedSubmits === countedBefore) await this.countPasswordSubmit(ctx);
-        return;
-      }
-    }
-    // Marked only once every field of this page is in, as before: a page that changed mid-fill is filled again.
-    for (const k of present) ctx.credentialsFilled.add(k);
     // A bank that answers Login in the same document (HDFC draws its OTP step over the sign-in
     // form): the view stays 'login', so the wait also ends once the adapter no longer reads the
     // page as a form to fill. Only for an adapter that waits on such a page (waitsOnLoginSteps):
     // for any other a login page with nothing to fill is layout_changed, so its wait stays as it was.
     const formGone = ctx.adapter.waitsOnLoginSteps === true ? (x: Read) => ctx.adapter.loginForm(x.page, x.c) === null : undefined;
-    if (ctx.mode === 'autofill') {
-      await this.waitOnPage(ctx, 'login', state, this.loginDeadline(ctx), formGone);
-      return;
-    }
-    await this.submitOnce(
-      ctx,
-      state,
-      form.submit,
-      'Submit login',
-      () => {
-        ctx.loginSubmits += 1;
-      },
-      formGone,
-    );
+    // Locked from the first value the app types until the bank answered the submit (autofill: until
+    // the last field is in, since the person taps the bank's button there).
+    const filled = await this.withPageLock(ctx, async () => {
+      for (const [selector, value, label, key] of fields) {
+        // A password the page draws only after the first step of its sign-in: wait for that step.
+        if (key === 'password' && form.passwordStep && !(await this.awaitPasswordStep(ctx, form.passwordStep, state))) return false;
+        const opts = key === 'password' ? { countPassword: true, shown: form.passwordStep?.shown } : {};
+        const countedBefore = this.attemptsOf(ctx)?.ledger.refusedSubmits;
+        const ok = await this.fillOnSamePage(ctx, state, selector, value, label, opts);
+        if (!ok) {
+          // The page changed under us; the next round looks at it again. With the CAPTCHA typed on the
+          // bank page, the page was the person's to use, so the change may be their own submit with a
+          // password they typed there: count it, as askCode's caller does when the page moves on.
+          // (Not when fillOnSamePage already counted this try before the host refused it.)
+          if (key === 'password' && onPageCaptcha && this.attemptsOf(ctx)?.ledger.refusedSubmits === countedBefore) await this.countPasswordSubmit(ctx);
+          return false;
+        }
+      }
+      // Marked only once every field of this page is in, as before: a page that changed mid-fill is filled again.
+      for (const k of present) ctx.credentialsFilled.add(k);
+      if (ctx.mode === 'autofill') return true;
+      await this.submitOnce(
+        ctx,
+        state,
+        form.submit,
+        'Submit login',
+        () => {
+          ctx.loginSubmits += 1;
+        },
+        formGone,
+      );
+      return true;
+    });
+    if (filled && ctx.mode === 'autofill') await this.waitOnPage(ctx, 'login', state, this.loginDeadline(ctx), formGone);
   }
 
   /**
@@ -1022,13 +1025,13 @@ export class RefreshEngine {
     // A code on its own page is always asked in the app (no on-page fallback is offered here).
     if (got === null || got.value === null) return;
 
-    const ok = await this.fillOnSamePage(ctx, got.state, form.input, got.value, kind === 'otp' ? 'Fill OTP' : 'Fill CAPTCHA');
-    if (!ok) return;
-    if (ctx.mode === 'autofill') {
-      await this.waitOnPage(ctx, kind, got.state, state.deadline ?? this.clock.now() + this.opts.userWaitMs);
-      return;
-    }
-    await this.submitOnce(ctx, got.state, form.submit, kind === 'otp' ? 'Submit OTP' : 'Submit CAPTCHA');
+    const value = got.value;
+    const ok = await this.withPageLock(ctx, async () => {
+      if (!(await this.fillOnSamePage(ctx, got.state, form.input, value, kind === 'otp' ? 'Fill OTP' : 'Fill CAPTCHA'))) return false;
+      if (ctx.mode !== 'autofill') await this.submitOnce(ctx, got.state, form.submit, kind === 'otp' ? 'Submit OTP' : 'Submit CAPTCHA');
+      return true;
+    });
+    if (ok && ctx.mode === 'autofill') await this.waitOnPage(ctx, kind, got.state, state.deadline ?? this.clock.now() + this.opts.userWaitMs);
   }
 
   /**
@@ -1736,6 +1739,28 @@ export class RefreshEngine {
 
   private cleared(ctx: StepCtx, outcome: 'answered' | 'page_moved_on' | 'timeout' | 'skipped' | 'cancelled'): void {
     ctx.run.emit({ type: 'needs_user_cleared', at: this.clock.now(), runId: ctx.run.run.id, stepId: ctx.step.id, outcome });
+  }
+
+  /**
+   * Runs `body` with the bank page locked to the person (host.setPageLock): no touch or key of
+   * theirs reaches the page while the app types a credential, CAPTCHA or OTP and taps Log In or
+   * Submit, so nothing they do mixes into a submitted value. Taken before `body` and released
+   * after it, also when it fails or is aborted. A lock the host refuses fails the step before
+   * anything is typed.
+   */
+  private async withPageLock<T>(ctx: StepCtx, body: () => Promise<T>): Promise<T> {
+    const lock = this.host.setPageLock?.bind(this.host);
+    if (!lock) return body();
+    await lock(true);
+    const emit = (locked: boolean) => ctx.run.emit({ type: 'page_lock', at: this.clock.now(), runId: ctx.run.run.id, stepId: ctx.step.id, locked });
+    emit(true);
+    try {
+      return await body();
+    } finally {
+      // A release the host refused leaves the page locked: that errs toward the person's safety.
+      await lock(false).catch(() => undefined);
+      emit(false);
+    }
   }
 
   private act(ctx: StepCtx, description: string): void {

@@ -21,6 +21,7 @@ export type NativeErrorCode =
   | 'SCRIPT_ERROR'
   | 'BUSY'
   | 'CLOSED'
+  | 'NOT_LOCKED'
   | 'ISOLATION_UNAVAILABLE'
   | 'SESSION_FAILED'
   | 'SMS_UNAVAILABLE'
@@ -92,8 +93,10 @@ export interface BankWebViewPlugin {
   setScope(o: { origins: string[] }): Promise<void>;
   navigate(o: { url: string; guard?: NativeGuard }): Promise<void>;
   snapshot(): Promise<NativeSnapshot>;
+  /** Refused NOT_LOCKED, before anything is typed, unless the login lock is held (setLoginLock). */
   fill(o: { selector: string; value: string; guard: NativeGuard }): Promise<void>;
-  click(o: { selector: string; guard: NativeGuard }): Promise<void>;
+  /** With requireLock (a login's submit), refused NOT_LOCKED, before tapping, unless the login lock is held. */
+  click(o: { selector: string; guard: NativeGuard; requireLock?: boolean }): Promise<void>;
   waitIdle(o: { timeoutMs: number }): Promise<{ ok: boolean }>;
   waitSelector(o: { selector: string; timeoutMs: number }): Promise<{ ok: boolean }>;
   /** Until the text field holds at least minLength (1-64) characters; only ok crosses, never the value. */
@@ -112,6 +115,13 @@ export interface BankWebViewPlugin {
    * Watch-only is the default, and again after close().
    */
   setInteractive(o: { interactive: boolean }): Promise<void>;
+  /**
+   * The login lock. While it is held no touch, key or Back reaches the bank page, whatever
+   * setInteractive says (a touch in progress is cancelled, a bank field loses focus and the
+   * keyboard closes), and only while it is held does fill type. Taking it resolves once the page
+   * is closed to the person, after the keyboard's last text landed. Released by false and by close().
+   */
+  setLoginLock(o: { locked: boolean }): Promise<void>;
   viewInfo(): Promise<ViewInfo>;
   /**
    * Whether fill, click and a guarded navigate would act now: the bank page is

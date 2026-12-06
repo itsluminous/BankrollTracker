@@ -123,6 +123,8 @@ public class BankWebViewInstrumentedTest {
             c.setVisible(true);
         });
         assertNull(call(r -> c.setScope(Collections.singletonList(ORIGIN), r)).code);
+        // The app types only inside the login lock (see PageGate); these tests fill as the host does.
+        assertNull(call(r -> c.setLoginLock(true, r)).code);
     }
 
     @After
@@ -442,6 +444,7 @@ public class BankWebViewInstrumentedTest {
         waitFor("otp.html");
         open("touch.html");
         waitFor("touch.html");
+        assertNull(call(r -> c.setLoginLock(false, r)).code);
         onMain(() -> c.setInteractive(true));
         assertTrue(c.isInteractive());
         tapCss(20, 120, 300, 300);
@@ -449,6 +452,34 @@ public class BankWebViewInstrumentedTest {
         // A closed session starts the next one watch-only again.
         onMain(() -> c.close());
         assertFalse(c.isInteractive());
+    }
+
+    /**
+     * The shared page (the Refresh screen lets the person use it) closes while the app types a
+     * login: a tap does not reach it, a fill outside the lock is refused, and releasing the lock
+     * gives the page back.
+     */
+    @Test
+    public void theLoginLockClosesASharedPageAndTheAppTypesOnlyInsideIt() throws Exception {
+        open("touch.html");
+        waitFor("touch.html");
+        onMain(() -> c.setBounds(new int[] {20, 120, 300, 300}));
+        onMain(() -> c.setInteractive(true));
+        SystemClock.sleep(500);
+        assertTrue(onMainGet(() -> c.isLoginLocked()));
+        assertFalse(onMainGet(() -> c.touchesReachPage()));
+        tapCss(20, 120, 300, 300);
+        SystemClock.sleep(1500);
+        assertTrue("a tap while the login is typed must not reach the bank page",
+            String.valueOf(call(r -> c.snapshot(r)).data.get("url")).contains("touch.html"));
+        assertNull(call(r -> c.setLoginLock(false, r)).code);
+        Map<String, Object> snap = call(r -> c.snapshot(r)).data;
+        WindowState.Guard g = guardOf(snap, Collections.<String>emptyList());
+        assertEquals("no fill outside the lock", Codes.NOT_LOCKED, call(r -> c.fill("#anywhere", "x", g, r)).code);
+        assertEquals("no login submit outside the lock", Codes.NOT_LOCKED, call(r -> c.click("#anywhere", g, true, r)).code);
+        assertTrue(onMainGet(() -> c.touchesReachPage()));
+        tapCss(20, 120, 300, 300);
+        waitFor("otp.html");
     }
 
     private static String attr(String html, String name) {

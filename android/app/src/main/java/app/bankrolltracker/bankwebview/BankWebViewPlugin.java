@@ -150,7 +150,9 @@ public class BankWebViewPlugin extends Plugin {
             call.reject(Codes.BAD_ARGUMENT, Codes.BAD_ARGUMENT);
             return;
         }
-        onMain(call, () -> controller.click(selector, guard, reply(call)));
+        // A login's submit: refused NOT_LOCKED unless the login lock is held (the host sets it inside the lock).
+        final boolean requireLock = Boolean.TRUE.equals(call.getBoolean("requireLock", false));
+        onMain(call, () -> controller.click(selector, guard, requireLock, reply(call)));
     }
 
     @PluginMethod
@@ -244,6 +246,17 @@ public class BankWebViewPlugin extends Plugin {
             controller.setInteractive(on);
             call.resolve();
         });
+    }
+
+    /** The login lock: while held, nothing the person does reaches the bank page, and only then may the app type. */
+    @PluginMethod
+    public void setLoginLock(PluginCall call) {
+        final Boolean on = call.getBoolean("locked");
+        if (on == null) {
+            call.reject(Codes.BAD_ARGUMENT, Codes.BAD_ARGUMENT);
+            return;
+        }
+        onMain(call, () -> controller.setLoginLock(on, reply(call)));
     }
 
     @PluginMethod

@@ -40,6 +40,13 @@ export class FakeBankWebViewPlugin implements BankWebViewPlugin {
   visible = false;
   bounds: BankViewBounds | { reset: true } | null = null;
   interactive = false;
+  /** The login lock, as native holds it (setLoginLock; ended by close()). */
+  loginLocked = false;
+  /**
+   * Each fill and click that reached the page, with whether a touch of the person could have
+   * reached the page at that moment (native: shared and not locked). Values are never kept.
+   */
+  readonly acts: Array<{ method: 'fill' | 'click'; selector: string; touchesReachPage: boolean; requireLock: boolean }> = [];
   /** What onScreen() answers (native: shown and big enough to watch). */
   onScreenNow = true;
   /** How many times onScreen() was asked. Not in `calls`: it carries nothing. */
@@ -124,15 +131,30 @@ export class FakeBankWebViewPlugin implements BankWebViewPlugin {
     return s;
   }
 
+  /** Native PageGate: touches, keys and Back reach the page only when it is shared and no login is typed. */
+  touchesReachPage(): boolean {
+    return this.interactive && !this.loginLocked;
+  }
+
   async fill(o: { selector: string; value: string; guard: NativeGuard }): Promise<void> {
     this.rec('fill', o);
     if (typeof o.value !== 'string') throw new NativeError('BAD_ARGUMENT');
+    // Like native: the app types only while the login lock is held.
+    if (!this.loginLocked) throw new NativeError('NOT_LOCKED');
+    this.acts.push({ method: 'fill', selector: o.selector, touchesReachPage: this.touchesReachPage(), requireLock: true });
     await this.wrap(() => this.host.fill(o.selector, o.value, fromNative(o.guard)));
   }
 
-  async click(o: { selector: string; guard: NativeGuard }): Promise<void> {
+  async click(o: { selector: string; guard: NativeGuard; requireLock?: boolean }): Promise<void> {
     this.rec('click', o);
+    if (o.requireLock === true && !this.loginLocked) throw new NativeError('NOT_LOCKED');
+    this.acts.push({ method: 'click', selector: o.selector, touchesReachPage: this.touchesReachPage(), requireLock: o.requireLock === true });
     await this.wrap(() => this.host.click(o.selector, fromNative(o.guard)));
+  }
+
+  async setLoginLock(o: { locked: boolean }): Promise<void> {
+    this.rec('setLoginLock', o);
+    this.loginLocked = o.locked;
   }
 
   /**
@@ -218,6 +240,7 @@ export class FakeBankWebViewPlugin implements BankWebViewPlugin {
     this.rec('close');
     this.scope = [];
     this.interactive = false;
+    this.loginLocked = false;
   }
 
   startSmsConsent(): Promise<{ code: string }> {

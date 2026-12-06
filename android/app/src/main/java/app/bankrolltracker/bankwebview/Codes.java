@@ -20,6 +20,8 @@ public final class Codes {
     public static final String SCRIPT_ERROR = "SCRIPT_ERROR";
     public static final String BUSY = "BUSY";
     public static final String CLOSED = "CLOSED";
+    /** A fill, or a click marked as part of a login, while the login lock was not held: nothing was typed or tapped. */
+    public static final String NOT_LOCKED = "NOT_LOCKED";
     /** This WebView cannot give a login session its own cookies and storage (no MULTI_PROFILE), so no bank opens. */
     public static final String ISOLATION_UNAVAILABLE = "ISOLATION_UNAVAILABLE";
     /** The new login session's profile could not be created, so no bank opens. */

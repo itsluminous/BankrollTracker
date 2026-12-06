@@ -2,6 +2,7 @@ package app.bankrolltracker.bankwebview;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
@@ -11,9 +12,10 @@ import android.widget.FrameLayout;
  * The container of the bank windows. While the Refresh screen shows the bank
  * page watch-only, touches stop here: none reaches the bank page, and the
  * bank windows cannot take focus (so no keyboard opens on them). Watch-only is
- * the default; "Take over" (or a login the person types) lets touches through.
- * Automation types and taps through injected script, which this does not
- * affect. Accessibility actions are left alone, so a screen reader can still
+ * the default; the Refresh screen lets touches through while it shares the
+ * page with the person, except while the app types a login (the controller
+ * passes the combined state, see PageGate). Automation types and taps through
+ * injected script, which this does not affect. Accessibility actions are left alone, so a screen reader can still
  * read the page.
  */
 final class TouchGateLayout extends FrameLayout {
@@ -40,6 +42,12 @@ final class TouchGateLayout extends FrameLayout {
 
     boolean isInteractive() {
         return interactive;
+    }
+
+    /** Keys (a hardware keyboard, a key the IME sends late) are stopped too while closed. */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        return !interactive || super.dispatchKeyEvent(event);
     }
 
     @Override

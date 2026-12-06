@@ -52,6 +52,8 @@ export interface RunView {
   lowered: string[];
   savedAccounts: number;
   summary: RunSummary | null;
+  /** The app is typing a login, CAPTCHA or OTP and waiting for its submit: the bank page ignores the person. */
+  pageLocked: boolean;
 }
 
 export const emptyRunView = (): RunView | null => null;
@@ -125,6 +127,7 @@ export function reduceRunView(view: RunView | null, e: RefreshEvent): RunView | 
       lowered: [],
       savedAccounts: 0,
       summary: null,
+      pageLocked: false,
     };
   }
   if (!view || e.runId !== view.runId) return view;
@@ -170,12 +173,14 @@ export function reduceRunView(view: RunView | null, e: RefreshEvent): RunView | 
       const rows = view.rows.map((r) => (r.bankLoginId === step.bankLoginId ? { ...r, lastAction: e.description } : r));
       return { ...view, rows };
     }
+    case 'page_lock':
+      return view.pageLocked === e.locked ? view : { ...view, pageLocked: e.locked };
     case 'login_mode_lowered':
       return view.lowered.includes(e.bankLoginId) ? view : { ...view, lowered: [...view.lowered, e.bankLoginId] };
     case 'account_saved':
       return { ...view, savedAccounts: view.savedAccounts + 1 };
     case 'run_finished':
-      return { ...view, rows: buildRows(e.summary.steps, view.rows), prompt: null, summary: e.summary };
+      return { ...view, rows: buildRows(e.summary.steps, view.rows), prompt: null, summary: e.summary, pageLocked: false };
     case 'login_mode':
       return view;
     default:

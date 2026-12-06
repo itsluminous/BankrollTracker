@@ -94,6 +94,12 @@ public final class BankWebViewController {
     private static final int MAX_CAPTURE_PIXELS = 4_000_000;
     /** The bank page must be at least this big (dp) on screen before automation types or taps. */
     static final int MIN_VISIBLE_DP = 120;
+    /**
+     * After the login lock takes focus away from a bank field the person was typing in, the IME
+     * commits its unfinished text to that field. The lock resolves only after this long, so that
+     * text lands before the app's fill replaces the value, never after it.
+     */
+    static final long IME_SETTLE_MS = 250;
     private static final int SNAPSHOT_TRIES = 20;
 
     /** Set once a bank WebView exists in this process; web debugging stays off until the process ends. */
@@ -116,11 +122,11 @@ public final class BankWebViewController {
     private int seq;
     private boolean visible;
     /**
-     * False (the default, and again after close) while the Refresh screen shows the bank page
-     * watch-only: touches stop at the container. The Refresh screen sets it true on "Take over"
-     * and while the person types a login.
+     * Whether the person may use the bank page (the Refresh screen shares it with automation), and
+     * whether the app holds the login lock while it types a credential and taps Log In. Watch-only
+     * and unlocked by default, and again after close. See PageGate.
      */
-    private boolean interactive = false;
+    private final PageGate gate = new PageGate();
     /** Custom bounds in CSS px of the app WebView, or null for the default. */
     private int[] bounds;
     /**
@@ -156,6 +162,8 @@ public final class BankWebViewController {
             @Override
             public void handleOnBackPressed() {
                 // While the bank page shows, Back goes back in the bank page and never leaves the app.
+                // While the app types a login, Back does nothing: the form stays as the app fills it.
+                if (!gate.backNavigatesPage()) return;
                 Win w = focused();
                 if (w != null && w.view.canGoBack()) w.view.goBack();
             }
@@ -385,6 +393,12 @@ public final class BankWebViewController {
      * origin, no blocker, visible and enabled) before setting the value.
      */
     public void fill(String selector, String value, WindowState.Guard guard, Result r) {
+        // Never type while the person's touches or keys could reach the page: the host holds the
+        // login lock around every fill (checked here, on the thread that gates touches).
+        if (!gate.mayFill()) {
+            r.fail(Codes.NOT_LOCKED);
+            return;
+        }
         Win w = focused();
         if (w == null || !w.state.matches(guard, w.view.getUrl(), scope)) {
             r.fail(Codes.PAGE_CHANGED);
@@ -400,6 +414,15 @@ public final class BankWebViewController {
     }
 
     public void click(String selector, WindowState.Guard guard, Result r) {
+        click(selector, guard, false, r);
+    }
+
+    /** As click; with {@code requireLock} (a login's submit) it is refused NOT_LOCKED unless the login lock is held. */
+    public void click(String selector, WindowState.Guard guard, boolean requireLock, Result r) {
+        if (!gate.mayClick(requireLock)) {
+            r.fail(Codes.NOT_LOCKED);
+            return;
+        }
         Win w = focused();
         if (w == null || !w.state.matches(guard, w.view.getUrl(), scope)) {
             r.fail(Codes.PAGE_CHANGED);
@@ -629,14 +652,45 @@ public final class BankWebViewController {
         return visible;
     }
 
-    /** Watch-only (false) or the person's to use (true). Script-driven fill and click are unaffected. */
+    /**
+     * Watch-only (false) or the person's to use (true). Script-driven fill and click are unaffected.
+     * While the login lock is held the page stays closed to the person whatever this says.
+     */
     public void setInteractive(boolean on) {
-        interactive = on;
-        if (container != null) container.setInteractive(on);
+        gate.setPersonAllowed(on);
+        applyGate();
     }
 
+    /** Whether the person may use the page (the Refresh screen's choice; the login lock may still close it). */
     public boolean isInteractive() {
-        return interactive;
+        return gate.personAllowed();
+    }
+
+    /**
+     * Takes (true) or releases (false) the login lock. Taking it closes the page to the person at
+     * once, on this thread: touches stop at the container (a touch in progress is cancelled), keys
+     * and Back stop, and a bank field loses focus, which closes the keyboard. When a bank field had
+     * focus, the result comes IME_SETTLE_MS later so the keyboard's last text lands first.
+     */
+    public void setLoginLock(boolean on, Result r) {
+        boolean hadFocus = on && !gate.loginLocked() && container != null && container.findFocus() != null;
+        gate.setLoginLock(on);
+        applyGate();
+        if (hadFocus) main.postDelayed(() -> r.ok(null), IME_SETTLE_MS);
+        else r.ok(null);
+    }
+
+    public boolean isLoginLocked() {
+        return gate.loginLocked();
+    }
+
+    /** Whether a touch on the bank page reaches it now. */
+    public boolean touchesReachPage() {
+        return gate.touchesReachPage();
+    }
+
+    private void applyGate() {
+        if (container != null) container.setInteractive(gate.touchesReachPage());
     }
 
     /** Custom bounds in CSS px of the app WebView; null restores the default. */
@@ -668,7 +722,7 @@ public final class BankWebViewController {
         back.setEnabled(false);
         bounds = null;
         page = null;
-        interactive = false;
+        gate.reset();
     }
 
     /** Called when the activity goes away: nothing may run after this. */
@@ -684,7 +738,7 @@ public final class BankWebViewController {
     private void ensureContainer() {
         if (container != null) return;
         container = new TouchGateLayout(activity);
-        container.setInteractive(interactive);
+        container.setInteractive(gate.touchesReachPage());
         container.setBackgroundColor(Color.WHITE);
         container.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
         container.setElevation(8 * activity.getResources().getDisplayMetrics().density);

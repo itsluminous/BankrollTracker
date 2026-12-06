@@ -89,6 +89,11 @@ export type RefreshEvent =
       appFinishes?: boolean;
     }
   | { type: 'needs_user_cleared'; at: number; runId: string; stepId: string; outcome: 'answered' | 'page_moved_on' | 'timeout' | 'skipped' | 'cancelled' }
+  /**
+   * The bank page is locked to the person (true) while the app types a login, CAPTCHA or OTP and
+   * waits for the bank to answer its submit, and given back (false) after. Carries no value.
+   */
+  | { type: 'page_lock'; at: number; runId: string; stepId: string; locked: boolean }
   /** A plain description of what automation just did, for the silent observer view. Never carries a value. */
   | { type: 'action'; at: number; runId: string; stepId: string; description: string }
   | { type: 'login_mode_lowered'; at: number; runId: string; bankLoginId: string; to: LoginMode; raiseBlockedUntil: number }

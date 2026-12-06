@@ -25,6 +25,15 @@
  *   aborted during it, NotOnScreenError: nothing was sent.
  * - Missing or undrawn target: native refuses fill, click and captureRect with
  *   NOT_FOUND or NOT_ACTIONABLE before acting; the host reports TargetRefusedError.
+ * - Login lock: the person may use the bank page while automation runs (the
+ *   Refresh screen shares it), so nothing the app types may meet a keystroke
+ *   of theirs. The engine holds the lock (setPageLock) from before the first
+ *   credential, CAPTCHA or OTP it types until the page answered the submit.
+ *   Every fill also takes it itself for its own length (a no-op inside the
+ *   engine's), and native types only while it is held (NOT_LOCKED otherwise),
+ *   so no fill can ever run on an open page. A click made while the lock is
+ *   held (the submit) is marked requireLock, so native refuses it if the lock
+ *   was lost in between (a session closed).
  */
 import type { BankAdapter } from '../adapter';
 import { abortError, isAbortError, systemClock, type Clock } from '../clock';
@@ -39,8 +48,10 @@ export interface BankRefreshHost extends RefreshHost {
   viewInfo(): Promise<ViewInfo>;
   /** Places the bank page; null restores the default (bank page above a strip of the app). */
   setBounds(bounds: BankViewBounds | null): Promise<void>;
-  /** Watch-only (false) or the person's to use (true): "Take over" in the Refresh screen. */
+  /** Watch-only (false) or the person's to use (true): the Refresh screen shares the page with the person. */
   setInteractive(interactive: boolean): Promise<void>;
+  /** The login lock (RefreshHost.setPageLock); this host always has it. */
+  setPageLock(locked: boolean): Promise<void>;
   /**
    * Offers the SMS User Consent sheet. Resolves the code when the person
    * taps Allow, or null when SMS autofill is unavailable, declined, timed out
@@ -158,6 +169,8 @@ export class CapacitorRefreshHost implements BankRefreshHost {
   private readonly blankSince = new Map<string, number>();
   /** Origins of the bank currently open, set by navigate(url, null). */
   private scope: readonly string[] | null = null;
+  /** How many holders the login lock has (the engine's section, a fill's own); native holds it while above 0. */
+  private lockDepth = 0;
 
   constructor(o: CapacitorRefreshHostOptions) {
     this.plugin = o.plugin;
@@ -245,23 +258,51 @@ export class CapacitorRefreshHost implements BankRefreshHost {
   async fill(selector: string, value: string | SecretRef, guard: ActGuard, signal?: AbortSignal): Promise<void> {
     check(signal);
     if (!this.inScope(guard.origin)) throw new OutOfScopeError();
-    await this.whenOnScreen(async () => {
-      let plain: string | null = isSecretRef(value) ? await this.secrets.resolve(value, signal) : value;
-      try {
-        // Checked again after the vault answered: an abort in between never sends the value.
-        check(signal);
-        const v = plain;
-        plain = null;
-        await this.call(() => this.plugin.fill({ selector, value: v, guard: toNative(guard) }), signal);
-      } finally {
-        plain = null;
-      }
-    }, signal);
+    // The page is closed to the person before the value is resolved or typed, and stays closed
+    // until this fill is over (or, inside the engine's lock, until the submit was answered).
+    await this.setPageLock(true);
+    try {
+      await this.whenOnScreen(async () => {
+        let plain: string | null = isSecretRef(value) ? await this.secrets.resolve(value, signal) : value;
+        try {
+          // Checked again after the vault answered: an abort in between never sends the value.
+          check(signal);
+          const v = plain;
+          plain = null;
+          await this.call(() => this.plugin.fill({ selector, value: v, guard: toNative(guard) }), signal);
+        } finally {
+          plain = null;
+        }
+      }, signal);
+    } finally {
+      await this.setPageLock(false).catch(() => undefined);
+    }
   }
 
   async click(selector: string, guard: ActGuard, signal?: AbortSignal): Promise<void> {
     if (!this.inScope(guard.origin)) throw new OutOfScopeError();
-    await this.whenOnScreen(() => this.call(() => this.plugin.click({ selector, guard: toNative(guard) }), signal), signal);
+    await this.whenOnScreen(() => {
+      // Decided at the moment of the call: a click inside the lock (a login's submit) must still find it held.
+      const o = this.lockDepth > 0 ? { selector, guard: toNative(guard), requireLock: true } : { selector, guard: toNative(guard) };
+      return this.call(() => this.plugin.click(o), signal);
+    }, signal);
+  }
+
+  /**
+   * Takes (true) or releases (false) one hold of the login lock. Native is asked only on the
+   * first hold and the last release. A take that native refused leaves no hold and rejects, so
+   * the caller types nothing. A release native refused leaves the page locked, which errs toward
+   * the person's touches not reaching it; close() ends it.
+   */
+  async setPageLock(locked: boolean): Promise<void> {
+    if (locked) {
+      if (this.lockDepth === 0) await this.call(() => this.plugin.setLoginLock({ locked: true }));
+      this.lockDepth += 1;
+      return;
+    }
+    if (this.lockDepth === 0) return;
+    this.lockDepth -= 1;
+    if (this.lockDepth === 0) await this.call(() => this.plugin.setLoginLock({ locked: false }));
   }
 
   async navigate(url: string, guard: ActGuard | null, signal?: AbortSignal): Promise<void> {
@@ -410,6 +451,8 @@ export class CapacitorRefreshHost implements BankRefreshHost {
   async close(): Promise<void> {
     this.scope = null;
     this.blankSince.clear();
+    // Native ends the lock with the session.
+    this.lockDepth = 0;
     await this.call(() => this.plugin.close());
   }
 }
