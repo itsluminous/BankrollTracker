@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Creates or updates the GitHub Release for a v* tag and uploads the signed
-# APK, AAB and SHA256SUMS as its assets. Run only for a tag push; a manual
+# APK and SHA256SUMS as its assets. Run only for a tag push; a manual
 # run of the release workflow never publishes.
 #
 # Inputs (environment only, so no workflow expression is ever pasted into a
@@ -11,7 +11,7 @@
 #   GITHUB_REPOSITORY    owner/repo
 #   GITHUB_SHA           the commit the release files were built from
 #   RELEASE_VERSION      versionName from the build job; must equal the tag minus "v"
-#   RELEASE_DIR          directory holding bankrolltracker-<version>.apk/.aab and SHA256SUMS
+#   RELEASE_DIR          directory holding bankrolltracker-<version>.apk and SHA256SUMS
 #   EXPECTED_SUMS_SHA256 SHA-256 of SHA256SUMS as the build job computed it
 #   NOTES_DIR            release notes directory (default docs/release-notes)
 #   GH_TOKEN             token for gh (contents: write)
@@ -21,6 +21,9 @@
 # release keeps its notes; they are filled in only when they are empty.
 # A new release is created as a draft, gets its assets, then is published.
 # Assets with the same names are replaced (--clobber), so a re-run is safe.
+# Releases no longer carry an AAB. One that already has an .aab asset (from a
+# build before that change) keeps it: it is not deleted, and the run logs a
+# notice that the new SHA256SUMS does not list it.
 set -euo pipefail
 
 version_re='^[0-9]+(\.[0-9]+){0,3}([-+][0-9A-Za-z.-]+)?$'
@@ -49,18 +52,17 @@ notes_dir=${NOTES_DIR:-docs/release-notes}
 [ -n "$dir" ] && [ -d "$dir" ] || fail "release directory '$dir' does not exist"
 
 apk="bankrolltracker-$version.apk"
-aab="bankrolltracker-$version.aab"
-for f in "$apk" "$aab" SHA256SUMS; do
+for f in "$apk" SHA256SUMS; do
   [ -f "$dir/$f" ] && [ ! -L "$dir/$f" ] || fail "missing release file $f"
 done
 
-# SHA256SUMS must be the file the build job wrote, list exactly the APK and
-# AAB, and match them.
+# SHA256SUMS must be the file the build job wrote, list exactly the APK, and
+# match it.
 actual_sums=$(sha256sum "$dir/SHA256SUMS" | awk '{print $1}')
 [ "$actual_sums" = "$expected_sums" ] || fail "SHA256SUMS differs from the one the build job produced"
 listed=$(awk '{print $2}' "$dir/SHA256SUMS" | sed 's|^\*||; s|^\./||' | sort | tr '\n' ' ')
-want=$(printf '%s\n' "$apk" "$aab" | sort | tr '\n' ' ')
-[ "$listed" = "$want" ] || fail "SHA256SUMS must list exactly $apk and $aab"
+want="$apk "
+[ "$listed" = "$want" ] || fail "SHA256SUMS must list exactly $apk"
 (cd "$dir" && sha256sum --check --strict SHA256SUMS) || fail "release files do not match SHA256SUMS"
 
 # The tag must still point at the commit that was built, so a tag moved after
@@ -106,10 +108,13 @@ trap 'rm -f "$view_err" "$generated"' EXIT
 bot_login='github-actions[bot]'
 publish=0
 
-if state=$(gh release view "$tag" --repo "$repo" --json isDraft,body,author \
-      --jq '(.isDraft | tostring) + " " + ((.body // "") | gsub("\\s"; "") | length | tostring) + " " + (.author.login // "")' 2>"$view_err"); then
-  read -r is_draft body_len author <<<"$state"
+if state=$(gh release view "$tag" --repo "$repo" --json isDraft,body,author,assets \
+      --jq '(.isDraft | tostring) + " " + ((.body // "") | gsub("\\s"; "") | length | tostring) + " " + ([(.assets // [])[] | (.name // "") | select(endswith(".aab"))] | length | tostring) + " " + (.author.login // "")' 2>"$view_err"); then
+  read -r is_draft body_len old_aabs author <<<"$state"
   echo "Release $tag exists (draft: $is_draft); updating it."
+  if [ "$old_aabs" != "0" ]; then
+    echo "::notice::release $tag keeps its .aab asset from an earlier build; releases now ship the APK only, and the new SHA256SUMS lists only $apk"
+  fi
   # A pre-release version is always marked prerelease; otherwise the flag is
   # left as it is on a release someone made.
   edit_args=()
@@ -158,8 +163,8 @@ fi
 
 # Assets go on while a new release is still a draft, so it is never public
 # without its files (and an immutable-releases repository still accepts them).
-gh release upload "$tag" --repo "$repo" --clobber "$dir/$apk" "$dir/$aab" "$dir/SHA256SUMS"
-echo "Uploaded $apk, $aab and SHA256SUMS to release $tag."
+gh release upload "$tag" --repo "$repo" --clobber "$dir/$apk" "$dir/SHA256SUMS"
+echo "Uploaded $apk and SHA256SUMS to release $tag."
 if [ "$publish" -eq 1 ]; then
   gh release edit "$tag" --repo "$repo" --draft=false > /dev/null
   echo "Published release $tag."

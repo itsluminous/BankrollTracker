@@ -2,8 +2,7 @@
 # Checks that a release APK contains none of the debug-only bank probe
 # (android/app/src/debug), and no real Supabase project values in its web assets.
 #
-# Usage: check-release-gating.sh [--allow-real-supabase] [--aab <release.aab>] <release.apk> [<debug.apk>]
-# --aab also checks the release bundle's dex files for probe classes.
+# Usage: check-release-gating.sh [--allow-real-supabase] <release.apk> [<debug.apk>]
 # The optional debug APK is a positive control: it must contain the probe, so a
 # broken check (wrong package name, empty dex dump) cannot pass silently.
 # With placeholder Supabase values (CI without the repository secrets, as on a
@@ -23,18 +22,16 @@
 set -euo pipefail
 
 allow_real_supabase=0
-release_aab=
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --allow-real-supabase) allow_real_supabase=1; shift ;;
-    --aab) release_aab=${2-}; [ -n "$release_aab" ] || { echo "--aab needs a file" >&2; exit 2; }; shift 2 ;;
     --) shift; break ;;
     -*) echo "unknown option $1" >&2; exit 2 ;;
     *) break ;;
   esac
 done
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
-  echo "usage: $0 [--allow-real-supabase] [--aab <release.aab>] <release.apk> [<debug.apk>]" >&2
+  echo "usage: $0 [--allow-real-supabase] <release.apk> [<debug.apk>]" >&2
   exit 2
 fi
 release_apk=$1
@@ -64,7 +61,7 @@ done
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# Prints "<total classes> <probe classes>" for the dex files in an APK or AAB.
+# Prints "<total classes> <probe classes>" for the dex files in an APK.
 # Fails if any dex file cannot be dumped or has no classes, so a dexdump error
 # can never read as "no probe classes".
 dex_counts() {
@@ -167,14 +164,6 @@ if [ -n "${NEXT_PUBLIC_SUPABASE_URL-}" ]; then
   [ "$rel_expected" -gt 0 ] || fail "release assets do not contain the NEXT_PUBLIC_SUPABASE_URL host"
 elif [ "$allow_real_supabase" -eq 1 ]; then
   fail "--allow-real-supabase needs NEXT_PUBLIC_SUPABASE_URL set to check the build used it"
-fi
-
-if [ -n "$release_aab" ]; then
-  echo "=== release bundle: $release_aab ==="
-  [ -f "$release_aab" ] || { echo "no such file: $release_aab" >&2; exit 2; }
-  read -r aab_classes aab_probe < <(dex_counts "$release_aab" 'base/dex/*.dex') || { echo "could not read dex files in $release_aab" >&2; exit 2; }
-  echo "classes: $aab_classes, probe classes: $aab_probe"
-  [ "$aab_probe" -eq 0 ] || fail "release bundle contains $aab_probe probe classes"
 fi
 
 if [ -n "$debug_apk" ]; then

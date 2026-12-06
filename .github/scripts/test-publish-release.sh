@@ -31,7 +31,7 @@ case "$sub" in
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --repo) shift 2 ;;
-        --json) [[ "$2" =~ ^(isDraft|body|author)(,(isDraft|body|author))*$ ]] || die "bad --json $2"; shift 2 ;;
+        --json) [[ "$2" =~ ^(isDraft|body|author|assets)(,(isDraft|body|author|assets))*$ ]] || die "bad --json $2"; shift 2 ;;
         --jq) jq_prog=$2; shift 2 ;;
         *) die "release view: unknown flag $1" ;;
       esac
@@ -56,7 +56,10 @@ case "$sub" in
     need_tag "$1"; shift
     [ "$1" = --repo ] && [ "$3" = --clobber ] || die "release upload: expected --repo R --clobber"
     shift 3
-    for f in "$@"; do [ -f "$f" ] || die "upload: $f missing"; done ;;
+    for f in "$@"; do
+      [ -f "$f" ] || die "upload: $f missing"
+      [[ "$f" != *.aab ]] || die "upload: releases no longer carry an AAB, got $f"
+    done ;;
   "api repos/"*)
     path=${sub#api }
     case "$path" in
@@ -83,7 +86,6 @@ run_case() {
   case_dir=$(mktemp -d "$work/case.XXXXXX")
   mkdir -p "$case_dir/out" "$case_dir/docs/release-notes"
   printf 'apk %s\n' "$version" > "$case_dir/out/bankrolltracker-$version.apk"
-  printf 'aab %s\n' "$version" > "$case_dir/out/bankrolltracker-$version.aab"
   (cd "$case_dir/out" && sha256sum ./* > SHA256SUMS)
   [ -z "${SETUP-}" ] || (cd "$case_dir" && eval "$SETUP")
   # The hash the build job would pass on, taken after SETUP may have rewritten SHA256SUMS.
@@ -117,7 +119,12 @@ has() { grep -qF -- "$1" <<<"$log"; }
 lacks() { ! grep -qF -- "$1" <<<"$log"; }
 ok() { [ "$rc" -eq 0 ]; }
 failed() { [ "$rc" -ne 0 ]; }
-uploaded() { has "release upload v$1 --repo itsluminous/BankrollTracker --clobber out/bankrolltracker-$1.apk out/bankrolltracker-$1.aab out/SHA256SUMS"; }
+# Exactly one upload, of exactly the APK and SHA256SUMS (no .aab).
+uploaded() {
+  local uploads
+  uploads=$(grep -F "release upload" <<<"$log" || true)
+  [ "$uploads" = "release upload v$1 --repo itsluminous/BankrollTracker --clobber out/bankrolltracker-$1.apk out/SHA256SUMS" ]
+}
 said() { grep -qF -- "$1" "$case_dir/out.txt"; }
 line_of() { grep -nF -- "$1" <<<"$log" | head -1 | cut -d: -f1; }
 published_after_upload() {
@@ -131,7 +138,7 @@ human='{"isDraft":false,"body":"Notes kupraki wrote","author":{"login":"kupraki"
 # New release with a notes file in the tagged commit.
 SETUP='printf "Hand-written 0.1.1 notes\n" > docs/release-notes/0.1.1.md' run_case 0.1.1
 check "new release is a draft with docs/release-notes/<version>.md" eval 'ok && has "release create v0.1.1 --repo itsluminous/BankrollTracker --draft --verify-tag --title v0.1.1 --prerelease=false --notes-file docs/release-notes/0.1.1.md" && has "NOTES:Hand-written 0.1.1 notes"'
-check "new release uploads the three files with --clobber" eval 'ok && uploaded 0.1.1'
+check "new release uploads the APK and SHA256SUMS with --clobber" eval 'ok && uploaded 0.1.1'
 check "new release is published only after its files are uploaded" eval 'ok && published_after_upload 0.1.1'
 
 # New release without a notes file.
@@ -191,8 +198,8 @@ SETUP='' run_case 0.1.1 EXPECTED_SUMS_SHA256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 check "SHA256SUMS not from the build job is refused" eval 'failed && [ -z "$log" ]'
 SETUP='printf "tampered\n" > out/bankrolltracker-0.1.1.apk' run_case 0.1.1
 check "APK not matching SHA256SUMS is refused" eval 'failed && [ -z "$log" ]'
-SETUP='rm out/bankrolltracker-0.1.1.aab' run_case 0.1.1
-check "missing AAB is refused" eval 'failed && [ -z "$log" ]'
+SETUP='rm out/bankrolltracker-0.1.1.apk' run_case 0.1.1
+check "missing APK is refused" eval 'failed && [ -z "$log" ]'
 SETUP=': > docs/release-notes/target; ln -s target docs/release-notes/0.1.1.md' run_case 0.1.1
 check "symlinked notes file is refused" eval 'failed && untouched'
 SETUP='' run_case 0.1.1 FAKE_RELEASE_JSON=broken
@@ -204,9 +211,24 @@ check "symlinked release file is refused" eval 'failed && [ -z "$log" ]'
 SETUP='' run_case 0.1.1 GITHUB_REPOSITORY='a/b;touch pwned'
 check "malformed repository name is refused" eval 'failed && [ -z "$log" ]'
 
+# An existing release that already has an .aab from an earlier build: the run
+# does not fail, does not delete it, and says the new SHA256SUMS omits it.
+old_aab='{"isDraft":false,"body":"0.1.1 notes","author":{"login":"github-actions[bot]"},"assets":[{"name":"bankrolltracker-0.1.1.apk"},{"name":"bankrolltracker-0.1.1.aab"},{"name":"SHA256SUMS"}]}'
+SETUP='' run_case 0.1.1 FAKE_RELEASE_JSON="$old_aab"
+check "existing release with an old .aab is updated with the APK only" eval 'ok && uploaded 0.1.1 && lacks "release create" && lacks "delete"'
+check "existing release with an old .aab logs that SHA256SUMS omits it" said "keeps its .aab asset from an earlier build"
+SETUP='' run_case 0.1.1 FAKE_RELEASE_JSON="$human"
+check "existing release without an .aab logs no .aab notice" eval 'ok && ! said ".aab"'
+
 # A SHA256SUMS that also lists another file (its hash is still the one passed on).
 SETUP='printf x > out/extra; (cd out && sha256sum ./bankrolltracker-* ./extra > SHA256SUMS)' run_case 0.1.1
 check "SHA256SUMS listing another file is refused" eval 'failed && [ -z "$log" ] && said "must list exactly"'
+# A build in the old shape (APK and AAB) is refused rather than half-published.
+SETUP='printf "aab\n" > out/bankrolltracker-0.1.1.aab; (cd out && sha256sum ./bankrolltracker-* > SHA256SUMS)' run_case 0.1.1
+check "SHA256SUMS listing an .aab too is refused" eval 'failed && [ -z "$log" ] && said "must list exactly bankrolltracker-0.1.1.apk"'
+# A stray .aab next to the APK that SHA256SUMS does not list is never uploaded.
+SETUP='printf "aab\n" > out/bankrolltracker-0.1.1.aab' run_case 0.1.1
+check "an unlisted .aab in the release directory is not uploaded" eval 'ok && uploaded 0.1.1'
 
 echo "$pass passed, $failures failed"
 [ "$failures" -eq 0 ]

@@ -1,7 +1,7 @@
 # Android release
 
-The release workflow (`.github/workflows/release.yml`) builds a signed APK and AAB,
-and for a tag also publishes them on the GitHub Release (see
+The release workflow (`.github/workflows/release.yml`) builds a signed APK,
+and for a tag also publishes it on the GitHub Release (see
 [Release page](#release-page)). It runs on a pushed `v*` tag (from the tagged
 commit) or from **Actions > Release > Run workflow**, which GitHub shows only
 once `release.yml` is on `master`. Neither workflow runs until the change is
@@ -104,7 +104,7 @@ job, `publish-release`, which holds no signing secrets and is the only job whose
 
 - checks that the tag is `v<version>` for the version that was built, that the
   tag still points at the commit that was built, and that `SHA256SUMS` is the one
-  the build job wrote and matches the APK and AAB;
+  the build job wrote, lists only the APK and matches it;
 - creates the GitHub Release for the tag if there is none, titled with the tag,
   with the notes from `docs/release-notes/<version>.md` in the tagged commit, or
   GitHub's generated notes when that file does not exist
@@ -119,9 +119,15 @@ job, `publish-release`, which holds no signing secrets and is the only job whose
 - marks the release as a prerelease when the version has a pre-release part
   (`v1.2.3-rc.1`); for a version without one (`v1.2.3`) a new release is not a
   prerelease and an existing release keeps the flag it has;
-- uploads `bankrolltracker-<version>.apk`, `bankrolltracker-<version>.aab` and
-  `SHA256SUMS` as release assets, replacing assets of the same name, so
-  re-running a failed run is safe.
+- uploads `bankrolltracker-<version>.apk` and `SHA256SUMS` as release assets,
+  replacing assets of the same name, so re-running a failed run is safe.
+
+Releases carry the APK only; the workflow no longer builds an AAB. Releases
+published before that change (v0.1.1 and v0.1.2) keep their `.aab` files. A
+re-run of an old tag's run uses the workflow and scripts from that tag, so it
+still builds and uploads its AAB. If a newer run updates a release that already
+has an `.aab`, the `.aab` is left in place and the run logs a notice, because the
+new `SHA256SUMS` lists only the APK.
 
 A version with build metadata (`v1.2.3+build.1`) builds but is not published,
 because GitHub renames asset files that contain `+`. If the repository turns on
@@ -138,15 +144,14 @@ draft, which that run publishes again only if this workflow created it.
 ## Workflow artifact
 
 Every run also uploads an artifact `bankrolltracker-release-<version>` (kept 30 days)
-with the APK, the AAB and `SHA256SUMS`. If the repository is public, any signed-in
+with the APK and `SHA256SUMS`. If the repository is public, any signed-in
 GitHub user can download artifacts, so the APK is public too; it contains no
 secrets beyond the public Supabase values and no debug probe (the run checks
-both the APK and the AAB). To check a download:
+the APK). To check a download:
 
 ```bash
 shasum -a 256 -c SHA256SUMS
 $ANDROID_HOME/build-tools/<version>/apksigner verify --print-certs bankrolltracker-<version>.apk
-jarsigner -verify bankrolltracker-<version>.aab   # must print "jar verified."
 ```
 
 ## Local builds
@@ -159,7 +164,7 @@ unsigned `app-release-unsigned.apk`. To sign locally, set all four variables
 export ANDROID_SIGNING_STORE_FILE=~/keys/bankrolltracker.keystore ANDROID_SIGNING_KEY_ALIAS=bankrolltracker
 read -rs ANDROID_SIGNING_STORE_PASSWORD; export ANDROID_SIGNING_STORE_PASSWORD
 export ANDROID_SIGNING_KEY_PASSWORD="$ANDROID_SIGNING_STORE_PASSWORD"   # PKCS12
-./gradlew --no-daemon assembleRelease bundleRelease
+./gradlew --no-daemon assembleRelease
 ```
 
 `ANDROID_VERSION_NAME` and `ANDROID_VERSION_CODE` default to `1.0` and `1`.

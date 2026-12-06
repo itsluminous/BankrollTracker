@@ -1,6 +1,6 @@
 name: Release
 
-# Builds a signed release APK and AAB from a v* tag or a manual run.
+# Builds a signed release APK from a v* tag or a manual run.
 # Signing and Supabase values come only from Actions secrets (environment
 # android-release, or repository secrets); see
 # docs/android-release.md. The run fails if any of them is missing, so it never
@@ -104,7 +104,7 @@ jobs:
           printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
           test -s "$RUNNER_TEMP/release.keystore"
 
-      - name: Build signed APK and AAB
+      - name: Build signed APK
         working-directory: android
         env:
           REQUIRE_RELEASE_SIGNING: 'true'
@@ -112,7 +112,7 @@ jobs:
           ANDROID_SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
           ANDROID_SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           ANDROID_SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon assembleRelease bundleRelease assembleDebug
+        run: ./gradlew --no-daemon assembleRelease assembleDebug
 
       - name: Remove the keystore
         if: always()
@@ -124,36 +124,23 @@ jobs:
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
         run: >-
           .github/scripts/check-release-gating.sh --allow-real-supabase
-          --aab android/app/build/outputs/bundle/release/app-release.aab
           android/app/build/outputs/apk/release/app-release.apk
           android/app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Verify signatures and collect outputs
+      - name: Verify the APK signature and collect outputs
         id: collect
         run: |
           set -euo pipefail
           bt="$ANDROID_HOME/build-tools/$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort -V | tail -1)"
           apk=android/app/build/outputs/apk/release/app-release.apk
-          aab=android/app/build/outputs/bundle/release/app-release.aab
           certs=$("$bt/apksigner" verify --print-certs "$apk")
           grep -E 'certificate (DN|SHA-256 digest):' <<<"$certs"
           if grep -q 'CN=Android Debug' <<<"$certs"; then
             echo "::error::APK is signed with an Android debug certificate"
             exit 1
           fi
-          # jarsigner exits 0 for an unsigned file, so require its "verified" line.
-          jar_out=$(jarsigner -verify "$aab")
-          grep -q '^jar verified\.' <<<"$jar_out" || { echo "::error::AAB is not signed"; exit 1; }
-          # The AAB must be signed by the same certificate as the APK.
-          apk_digest=$(grep -m1 'certificate SHA-256 digest:' <<<"$certs" | awk '{print $NF}')
-          aab_digest=$(keytool -printcert -jarfile "$aab" | grep -m1 'SHA256:' | awk '{print $2}' | tr -d ':' | tr 'A-F' 'a-f')
-          if [ -z "$apk_digest" ] || [ "$apk_digest" != "$aab_digest" ]; then
-            echo "::error::AAB and APK are not signed by the same certificate"
-            exit 1
-          fi
           mkdir -p release-out
           cp "$apk" "release-out/bankrolltracker-${ANDROID_VERSION_NAME}.apk"
-          cp "$aab" "release-out/bankrolltracker-${ANDROID_VERSION_NAME}.aab"
           (cd release-out && sha256sum ./* > SHA256SUMS && cat SHA256SUMS)
           {
             echo "version=$ANDROID_VERSION_NAME"
