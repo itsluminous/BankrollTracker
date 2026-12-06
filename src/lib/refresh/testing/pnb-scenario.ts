@@ -56,11 +56,12 @@ export interface PnbScenario {
   /** Which summary page the Account Summary item opens (desktop). */
   summary?: 'summary' | 'summary-no-fds' | 'summary-no-table' | 'summary-dialog';
   /**
-   * The home page's Manage Accounts submenu is hidden by a style that only the host's layout check
-   * sees (inline opacity 0, standing in for a stylesheet :hover rule), not by markup the adapter
-   * reads, as the real logged-in page appears to do (task pnb-account-summary-fix).
+   * The home page's Manage Accounts submenu is hidden by a stylesheet :hover rule instead of the
+   * inline display:none the synthetic page uses, so a check that reads markup only sees the
+   * Account Summary item as showing. The real logged-in page is not seen yet; this is one way it
+   * may hide the menu (task pnb-account-summary-fix).
    */
-  menuHiddenByStyleOnly?: boolean;
+  menuHiddenByStylesheet?: boolean;
   /** Every menu also has a "Change Password" link (as Finacle menus often do). */
   changePasswordLink?: boolean;
   /** The password page's Log In always lands on PNB's "login is locked" page. */
@@ -138,9 +139,10 @@ export function pnbHost(clock: FakeClock, sc: PnbScenario = {}, loginIds: string
   for (const id of loginIds) secrets[id] = { username: sc.username ?? SENTINEL.username, password: sc.password ?? SENTINEL.password };
 
   const pages = fixturePages(loadFixtureSet(PNB_FIXTURES));
-  if (sc.menuHiddenByStyleOnly) {
+  if (sc.menuHiddenByStylesheet) {
     const k = U.home;
-    pages[k] = { ...pages[k], html: pages[k].html.replace('<ul style="display: none">', '<ul style="opacity: 0">') };
+    const css = '<style>#Manage_Accounts ul{display:none}#Manage_Accounts:hover ul{display:block}</style>';
+    pages[k] = { ...pages[k], html: pages[k].html.replace('<ul style="display: none">', '<ul>').replace('</head>', `${css}</head>`) };
   }
   if (sc.changePasswordLink) {
     for (const k of Object.keys(pages)) {
