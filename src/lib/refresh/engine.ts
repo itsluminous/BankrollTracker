@@ -1185,6 +1185,9 @@ export class RefreshEngine {
         await this.setStatus(ctx.run, ctx.step, { status: 'running' });
         state.attempts += 1;
         return { value: null, state: now.state };
+      } else {
+        // Full, but not yet seen empty: the wait answers at once, so pause before looking again.
+        await this.clock.sleep(Math.min(this.opts.pollMs, Math.max(0, deadline - this.clock.now())), ctx.run.signal);
       }
     }
   }
