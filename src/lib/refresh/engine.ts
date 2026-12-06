@@ -873,6 +873,10 @@ export class RefreshEngine {
     // re-submitting refused credentials avoids lockouts. A page with a field not yet filled is the
     // next page of a login spread over pages (PNB: User ID, then password).
     if (present.every((k) => ctx.credentialsFilled.has(k))) {
+      // The bank accepted this step's password already (its OTP or verification step showed) and
+      // then showed its sign-in form again (the person cancelled, the OTP expired): not a refusal,
+      // and the password is not filled again either.
+      if (ctx.accepted) fail('otp_timeout');
       if (!wrongCaptcha || !form.captcha) fail('login_rejected');
       if (ctx.mode === 'autofill') {
         // The user typed that CAPTCHA on the page; count it.

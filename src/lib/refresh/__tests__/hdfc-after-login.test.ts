@@ -245,6 +245,26 @@ describe("HDFC's real page after Login: the OTP step it draws over the sign-in f
     expect(r.prompter.requests.filter((q) => q.kind === 'otp')).toHaveLength(1);
     expect(await refusedSubmits(r, t.id)).toBe(0);
   });
+
+  it("after HDFC accepted the password its sign-in form coming back (Cancel, the OTP expired) is not a refusal; nothing is filled again", async () => {
+    const { r, t } = rig('auto', true, [{ value: CODE }], { otpSubmit: { morph: KEY.step2 } });
+    const summary = await r.run();
+    expect(stepCodes(summary)[0]).toBe('login=failed(otp_timeout)');
+    expect(fills(r.host)).toEqual([SEL_USER, SEL_PASS, SEL_OTP]);
+    expect(r.host.clicks().filter((x) => x === SEL_LOGIN)).toHaveLength(1);
+    expect(await refusedSubmits(r, t.id)).toBe(0);
+  });
+
+  it('autofill: a refusal after the person taps Login (its message showing) is a refusal; nothing is filled again', async () => {
+    const refusedPage = STEP2.replace('<div id="login-errors" class="d-none"></div>', '<div id="login-errors"><div role="alert">Invalid Customer ID or Password</div></div>');
+    const { r, t } = rig('autofill', false, [], { pages: { msg: refusedPage }, login: { morph: at('msg') } });
+    void r.clock.sleep(10_000).then(() => r.host.userClick(SEL_LOGIN));
+    const summary = await r.run();
+    expect(stepCodes(summary)[0]).toBe('login=failed(login_rejected)');
+    expect(fills(r.host)).toEqual([SEL_USER, SEL_PASS]);
+    expect(r.host.clicks()).toEqual([]);
+    expect(await refusedSubmits(r, t.id)).toBe(1);
+  });
 });
 
 describe("HDFC's messages: only one that is showing, and each on its own", () => {
