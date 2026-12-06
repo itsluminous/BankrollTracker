@@ -119,7 +119,10 @@ export const ERROR_CODES = [
   /** The saved username or password could not be decrypted (damaged or changed row, other key); nothing was filled. */
   'credentials_unreadable',
   'host_error',
-  /** The bank's page was still loading after the engine's bound (EngineOptions.pageLoadMs); nothing was typed on it. */
+  /**
+   * The bank's page was still loading after the step's bound (EngineOptions.pageLoadMs). Nothing was
+   * typed on that page, but the step may have submitted earlier (the attempt ledger counts it as any failure).
+   */
   'page_not_loaded',
   'no_adapter',
   'user_skipped',

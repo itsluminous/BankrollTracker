@@ -144,6 +144,12 @@ interface StepCtx {
   credentialsFilled: Set<'username' | 'password'>;
   /** One deadline per step for a login typed on the bank page. */
   loginDeadline: number | null;
+  /**
+   * Set once a page of this step stayed loading for pageLoadMs (snapshotLoaded failed it): a later
+   * read of a page still loading fails at once, so a caller that takes the failure for "the page
+   * moved on" and reads again does not start the wait over.
+   */
+  pageLoadTimedOut: boolean;
   otp: CodeState;
   captcha: CodeState;
   /** Set once the bank accepted the password in this step (attempts.ts). */
@@ -540,6 +546,7 @@ export class RefreshEngine {
       mode,
       credentialsFilled: new Set(),
       loginDeadline: null,
+      pageLoadTimedOut: false,
       otp: { deadline: null, attempts: 0, lastValue: null },
       captcha: { deadline: null, attempts: 0, lastValue: null },
       accepted: false,
@@ -1654,7 +1661,7 @@ export class RefreshEngine {
     let snap = await this.snapshotLoaded(ctx, signal);
     for (let i = 0; i < 3 && snap.url === 'about:blank'; i++) {
       await this.host.waitFor({ kind: 'idle' }, this.opts.settleMs, signal);
-      snap = await this.host.snapshot(signal);
+      snap = await this.snapshotLoaded(ctx, signal);
     }
     if (!this.isAllowedUrl(ctx.adapter, snap.url)) fail('unexpected_origin');
     const page: ParsedPage = { url: snap.url, title: snap.title, doc: this.parseHtml(snap.html) };
@@ -1674,19 +1681,23 @@ export class RefreshEngine {
    * that never arrives fails the step as page_not_loaded. Nothing is typed or tapped meanwhile.
    */
   private async snapshotLoaded(ctx: StepCtx, signal: AbortSignal): Promise<PageSnapshot> {
-    const end = this.clock.now() + this.opts.pageLoadMs;
-    let told = false;
+    // Timed from the host's first refusal (its own short wait before refusing is not counted).
+    let since: number | null = null;
     for (;;) {
       try {
         return await this.host.snapshot(signal);
       } catch (e) {
         if (!(e instanceof PageChangedError) || signal.aborted) throw e;
       }
-      const left = end - this.clock.now();
-      if (left <= 0) fail('page_not_loaded');
-      if (!told) {
+      if (ctx.pageLoadTimedOut) fail('page_not_loaded');
+      if (since === null) {
+        since = this.clock.now();
         this.act(ctx, `Wait for ${ctx.adapter.displayName}'s page to load`);
-        told = true;
+      }
+      const left = this.opts.pageLoadMs - (this.clock.now() - since);
+      if (left <= 0) {
+        ctx.pageLoadTimedOut = true;
+        fail('page_not_loaded');
       }
       await this.host.waitFor({ kind: 'idle' }, Math.min(left, this.opts.settleMs), signal);
     }
@@ -1707,7 +1718,7 @@ export class RefreshEngine {
       // Before leaving the current tab, make sure the bank did not put its security prompt there.
       const current = wins.find((w) => w.focused);
       if (current && this.isAllowedUrl(ctx.adapter, current.url)) {
-        const snap = await this.host.snapshot(signal);
+        const snap = await this.snapshotLoaded(ctx, signal);
         const c = ctx.adapter.classify({ url: snap.url, title: snap.title, doc: this.parseHtml(snap.html) });
         if (c.view === 'security_prompt') fail('security_prompt');
       }

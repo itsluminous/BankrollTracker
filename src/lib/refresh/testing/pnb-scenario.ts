@@ -90,6 +90,8 @@ export interface PnbScenario {
    * dganalytics.js, seen taking 30 s to over 90 s on 2026-12-06). Default: at once.
    */
   loginPageLoadMs?: number;
+  /** How long the password page takes to arrive after the User ID page's Continue (desktop). Default: at once. */
+  passwordPageLoadMs?: number;
   /** The resolver the host fills with (a production vault resolver); default: fixed test values. */
   secrets?: SecretResolver;
   /** What the vault returns. */
@@ -181,7 +183,10 @@ export function pnbHost(clock: FakeClock, sc: PnbScenario = {}, loginIds: string
     redirects,
     navigateLatencyMs: sc.navigateLatencyMs,
     singleUse: sc.singleUseLinks ? { urls: [PNB_SUMMARY_LINK], expired: PNB_EXPIRED } : undefined,
-    slowLoadsMs: sc.loginPageLoadMs ? { [pnbAdapter.loginUrl]: sc.loginPageLoadMs } : undefined,
+    slowLoadsMs:
+      sc.loginPageLoadMs || sc.passwordPageLoadMs
+        ? { ...(sc.loginPageLoadMs ? { [pnbAdapter.loginUrl]: sc.loginPageLoadMs } : {}), ...(sc.passwordPageLoadMs ? { [U.password]: sc.passwordPageLoadMs } : {}) }
+        : undefined,
     secrets: sc.secrets ?? fixedSecrets(secrets),
     clock,
   });

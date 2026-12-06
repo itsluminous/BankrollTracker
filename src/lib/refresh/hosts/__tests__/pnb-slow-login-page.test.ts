@@ -22,10 +22,10 @@ import { FakeBankWebViewPlugin } from '../testing/fake-plugin';
 
 blockNetwork();
 
-function slowPnb(loginPageLoadMs: number) {
+function slowPnb(loginPageLoadMs: number, passwordPageLoadMs?: number) {
   const clock = new FakeClock();
   const login = pnbLogin();
-  const fake = pnbHost(clock, { loginPageLoadMs }, [login.id]);
+  const fake = pnbHost(clock, { loginPageLoadMs, passwordPageLoadMs }, [login.id]);
   const plugin = new FakeBankWebViewPlugin(fake);
   plugin.refuseSnapshotWhileLoading = true;
   const host = new CapacitorRefreshHost({
@@ -39,22 +39,32 @@ function slowPnb(loginPageLoadMs: number) {
   const prompter = new ScriptedPrompter(clock, [{ value: SENTINEL.captcha }, { value: SENTINEL.otp }]);
   let n = 0;
   const engine = new RefreshEngine({ host, adapters: [pnbAdapter], store, sink, prompter, clock, newId: () => `sl-${++n}` });
+  // When each fill and click reached the page (fake-clock ms), to prove nothing was done before it loaded.
+  const acted: number[] = [];
+  for (const m of ['fill', 'click'] as const) {
+    const orig = plugin[m].bind(plugin) as (o: never) => Promise<void>;
+    (plugin as unknown as Record<string, (o: never) => Promise<void>>)[m] = (o: never) => {
+      acted.push(clock.now());
+      return orig(o);
+    };
+  }
   const events: RefreshEvent[] = [];
   const run = () => settle(clock, engine.run({ recordDate: '2026-12-06', mode: 'full', logins: [login], onEvent: (e) => void events.push(e) }));
   const actions = () => events.filter((e): e is Extract<RefreshEvent, { type: 'action' }> => e.type === 'action').map((e) => e.description);
-  return { clock, fake, plugin, sink, run, actions };
+  return { clock, fake, plugin, sink, run, actions, acted };
 }
 
 describe('PNB login page that is slow to arrive', () => {
   it('waits for a login page that takes 90 s, says so in the bar, and logs in', async () => {
     const r = slowPnb(90_000);
+    const started = r.clock.now();
     const summary = await r.run();
     expect(stepCodes(summary)[0]).toBe('login=done');
     expect(summary.status).toBe('done');
     expect(r.actions()).toContain("Wait for PNB's page to load");
-    // Nothing was typed or tapped before the page was there.
-    const firstFill = r.plugin.calls.findIndex((c) => c.method === 'fill');
-    expect(firstFill).toBeGreaterThan(0);
+    // Nothing was typed or tapped before the page was there (90 s after the run started).
+    expect(r.acted.length).toBeGreaterThan(0);
+    expect(Math.min(...r.acted) - started).toBeGreaterThanOrEqual(90_000);
   });
 
   it('ends the login as page_not_loaded when the page never arrives, without typing anything', async () => {
@@ -66,5 +76,24 @@ describe('PNB login page that is slow to arrive', () => {
     // Bounded: the wait ends after about the 3-minute bound, not the 5-minute login window or later.
     expect(r.clock.now() - started).toBeLessThan(4 * 60_000);
     expect(r.sink.saves).toHaveLength(0);
+  });
+
+  it('waits for each slow page in turn: two pages slow for 2 3/4 minutes each still log in', async () => {
+    const r = slowPnb(165_000, 165_000);
+    const summary = await r.run();
+    expect(stepCodes(summary)[0]).toBe('login=done');
+  });
+
+  it('does not start the wait over for a page that never arrives after a submit', async () => {
+    // The password page never arrives after the User ID page's Continue. The submit's own wait for
+    // the bank's answer takes the failed read for "the page moved on"; the read after it must not
+    // wait another 3 minutes.
+    const r = slowPnb(0, 30 * 60_000);
+    const summary = await r.run();
+    expect(stepCodes(summary)[0]).toBe('login=failed(page_not_loaded)');
+    expect(r.plugin.calls.filter((c) => c.method === 'fill')).toHaveLength(1);
+    const continueAt = Math.max(...r.acted);
+    // 3 minutes of waiting plus the settle and the host's own retry before it, about 4 minutes; not 7 (a second wait).
+    expect(r.clock.now() - continueAt).toBeLessThanOrEqual(4 * 60_000);
   });
 });

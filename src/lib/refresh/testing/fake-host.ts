@@ -50,8 +50,9 @@ export interface FakeHostConfig {
   /** Single-use links (PNB): a second load of any of `urls` lands on `expired` instead. */
   singleUse?: { urls: string[]; expired: string };
   /**
-   * URL to how long an unguarded navigate to it stays loading before its page is there (PNB's
-   * login page waits for a slow script of the bank's before it draws anything). Default: at once.
+   * URL to how long a navigation to it (an unguarded navigate, or a click's `goto` without
+   * `afterMs`) stays loading before its page is there (PNB's login page waits for a slow script of
+   * the bank's before it draws anything). Default: at once.
    */
   slowLoadsMs?: Record<string, number>;
 }
@@ -173,6 +174,11 @@ export class FakeHost implements RefreshHost {
       void this.cfg.clock.sleep(outcome.afterMs).then(() => {
         if (w.loadId === loadBefore) this.load(w, outcome.goto);
       });
+    } else if (this.cfg.slowLoadsMs?.[outcome.goto]) {
+      const slow = this.cfg.slowLoadsMs[outcome.goto];
+      w.navSeq += 1;
+      w.pending = { url: outcome.goto, at: this.cfg.clock.now() + slow };
+      void this.cfg.clock.sleep(slow).then(() => this.settlePending(w));
     } else {
       this.load(w, outcome.goto);
     }
