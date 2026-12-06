@@ -42,6 +42,12 @@
  * The names and selectors marked "from HDFC.py" come from that recording;
  * everything marked "guess" is invented and shared with the SYNTHETIC
  * fixtures, and is on the live-check list in the task's DECISIONS.md.
+ * The logged-in pages of the real site are read with REAL (below), from pages
+ * saved after a real login (__fixtures__/hdfc/real, see real.json): the
+ * dashboard, Accounts in the header (or the phone's sidebar), FD/RD > Fixed
+ * Deposit, and the header's logout icon and its confirmation. The Show Balance
+ * switch is never touched: balances come from the accounts list, not the
+ * dashboard's masked totals.
  * Selectors are data: the engine passes them to the host, never inside script.
  */
 import type { Action, BankAdapter, CaptchaForm, CodeForm, Goal, LoginForm, ParsedPage, Stage, UrlState } from '../adapter';
@@ -122,6 +128,38 @@ const SEL = {
   passwordUpdateForm: 'form#kc-passwd-update-form',
 } as const;
 
+/**
+ * HDFC's REAL logged-in app (a Backbase Angular app at /retail-app/), from pages saved after
+ * kupraki's own login (__fixtures__/hdfc/real/*-desktop.html, *-mobile.html; scrubbed). The SEL
+ * entries above for the logged-in pages were guesses that match nothing there; they still drive the
+ * SYNTHETIC fixtures. A page is the real app when it holds REAL.layout.
+ */
+const REAL_PAGES = 'bb-dashboard-wrapper, bb-multiple-account-product-tile-ui, bb-custom-accounts-list .bb-product-kind, bb-deposit-list-widget';
+const REAL = {
+  layout: 'bb-retail-layout .bb-layout',
+  // Desktop draws the header navigation; a phone (under 992 px) folds it into a sidebar that this
+  // class marks as open. Desktop carries both classes.
+  layoutDesktop: '.bb-layout.bb-layout--high-resolution-view',
+  navOpen: '.bb-layout.bb-layout--nav-expanded',
+  sidebarToggle: 'bb-retail-layout button.bb-layout__nav-expand-marker[aria-label="Toggle sidebar"]',
+  dashboard: 'bb-dashboard-wrapper',
+  accountsList: 'bb-custom-accounts-list',
+  fdList: 'bb-deposit-list-widget',
+  accountsLink: 'bb-mega-menu-nav-ui a.bb-layout__horizontal-nav-link[href="/retail-app/my-accounts"]',
+  // The FD/RD menu: one copy per layout (the phone's carries -mb).
+  fdRdDesktop: 'bb-mega-menu-nav-ui a#bb-menu-header-deposits-button',
+  fdRdMobile: 'bb-mega-menu-nav-ui a#bb-menu-header-deposits-button-mb',
+  fixedDepositDesktop: 'bb-mega-menu-nav-ui [aria-labelledby="bb-menu-header-deposits-button"] a[href="/retail-app/deposits/fixed-deposits"]',
+  fixedDepositMobile: 'bb-mega-menu-nav-ui #deposits-menu-dropdown-mb a[href="/retail-app/deposits/fixed-deposits"]',
+  // The header's logout icon, then its confirmation ("Are you sure you want to logout?").
+  logout: 'bb-header-additional div.logout-icon-container[role="button"][aria-label="Logout"]',
+  logoutConfirm: 'ngb-modal-window [role="alertdialog"] button.btn-primary',
+  // The buttons of an ng-bootstrap modal (Do It Later is one; its position differs between HDFC's
+  // two variants of that popup, so the selector is built from the button found: doItLaterSelector).
+  modalButtons: 'ngb-modal-window .bb-button-bar > button',
+  fdTitle: '.bb-product-kind__title',
+} as const;
+
 const NOT_HIDDEN = [
   ':not([hidden])',
   ':not([inert])',
@@ -131,6 +169,11 @@ const NOT_HIDDEN = [
   ':not([style*="visibility: hidden"])',
   ':not([style*="visibility:hidden"])',
 ].join('');
+/**
+ * HDFC's app keeps a "slow internet" banner (an ngb-alert with role alertdialog) in every page, shown
+ * by its container's visibility when the network is slow: a notice, not a dialog.
+ */
+const NETWORK_BANNER = '.network-alert-container';
 const SHOWING_DIALOGS = ['[role="dialog"]:not(dialog)', '[role="alertdialog"]:not(dialog)', '[aria-modal="true"]:not(dialog)', 'dialog[open]', '.bb-modal', '.modal.show'].map(
   (d) => `${d}${NOT_HIDDEN}`,
 );
@@ -139,7 +182,17 @@ const SHOWING_DIALOGS = ['[role="dialog"]:not(dialog)', '[role="alertdialog"]:no
  * HDFC's own OTP steps after Login (by id: the dialog itself is #bb-modal, so a selector that
  * starts at #bb-modal would never match inside it).
  */
-const OWN_DIALOG_BUTTONS = [SEL.doItLater, SEL.proceedHere, SEL.logoutConfirm, '#mfa-get-otp-btn', '#otp-submit-btn'];
+const OWN_DIALOG_BUTTONS = [
+  SEL.doItLater,
+  SEL.proceedHere,
+  SEL.logoutConfirm,
+  '#mfa-get-otp-btn',
+  '#otp-submit-btn',
+  // The real app's modals (its logout confirmation, the two-step-verification popup with Do It
+  // Later): their buttons sit in a .bb-button-bar. Which of those the app taps is decided at the read,
+  // by text (logout, dialogStep); any other dialog still stops the read there.
+  '.bb-button-bar > button',
+];
 /**
  * Sent with every action; the host refuses to act while one matches an element that is rendered,
  * so a prompt that appears between the engine's read and its click stops the click. (The sign-in
@@ -151,12 +204,13 @@ const OWN_DIALOG_BUTTONS = [SEL.doItLater, SEL.proceedHere, SEL.logoutConfirm, '
  * read anyway. (A dialog that does hold one of those buttons is judged by its text at the read.)
  */
 /** Inside an element its own markup hides: not showing, so not a blocker. */
-const HIDDEN_ANCESTOR = ':not(:is([hidden], [inert], [aria-hidden="true"], [style*="display: none"], [style*="display:none"]) *)';
+/** (HDFC's slow-internet banner counts as hidden here too: a notice, not a prompt; see NETWORK_BANNER.) */
+const HIDDEN_ANCESTOR = `:not(:is([hidden], [inert], [aria-hidden="true"], [style*="display: none"], [style*="display:none"], ${NETWORK_BANNER}) *)`;
 const BLOCKERS: readonly string[] = [
   `${SEL.passwordUpdateForm}${NOT_HIDDEN}${HIDDEN_ANCESTOR}`,
   ...SHOWING_DIALOGS.map((d) => `${d}${HIDDEN_ANCESTOR} ${SEL.resetPassword}`),
   ...SHOWING_DIALOGS.map(
-    (d) => `${d}${HIDDEN_ANCESTOR}${OWN_DIALOG_BUTTONS.map((b) => `:not(:has(${b}))`).join('')}`,
+    (d) => `${d}${HIDDEN_ANCESTOR}:not(:has(${OWN_DIALOG_BUTTONS.join(',')}))`,
   ),
 ];
 
@@ -254,13 +308,21 @@ export function parseDate(raw: string): string {
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
+/** The real app (HDFC's Backbase retail app), as opposed to a sign-in page or a synthetic fixture. */
+function realApp(doc: Document): boolean {
+  return !!doc.querySelector(REAL.layout);
+}
+
 function layoutOf(doc: Document): Layout {
+  if (realApp(doc)) return doc.querySelector(REAL.layoutDesktop) ? 'desktop' : 'mobile';
   return doc.querySelector(MOBILE_MARKER) ? 'mobile' : 'desktop';
 }
 
 /** Visible dialogs, outermost only. A dialog whose whole content its markup hides (HDFC's wrapper) is not one. */
 function visibleDialogs(doc: Document): Element[] {
-  const all = Array.from(doc.querySelectorAll(SEL.dialog)).filter((d) => isActionable(d) && !isHiddenShell(d) && !d.closest('dialog:not([open])'));
+  const all = Array.from(doc.querySelectorAll(SEL.dialog)).filter(
+    (d) => isActionable(d) && !isHiddenShell(d) && !d.closest('dialog:not([open])') && !d.closest(NETWORK_BANNER),
+  );
   return all.filter((d) => !all.some((o) => o !== d && o.contains(d)));
 }
 
@@ -352,9 +414,9 @@ function classifyView(page: ParsedPage): View {
   if (otp && isActionable(otp)) return 'otp';
   // Proceed Here, the OTP-method page and the select-context page are steps of the login.
   if (hasSignInStep(doc) || doc.querySelector(SEL.selectContext)) return 'login';
-  if (doc.querySelector(SEL.fdOverview)) return 'fds';
+  if (doc.querySelector(SEL.fdOverview) || (realApp(doc) && doc.querySelector(REAL.fdList))) return 'fds';
   if (doc.querySelector(SEL.accountsOverview) || doc.querySelector(SEL.multiTile) || doc.querySelector(SEL.singleTile)) return 'accounts';
-  if (doc.querySelector(SEL.mainNav)) return 'home';
+  if (doc.querySelector(SEL.mainNav) || (realApp(doc) && doc.querySelector(REAL.dashboard))) return 'home';
   // A sign-in or select-context page showing none of the above is still part of the login: in
   // autofill and auto the engine waits there for the person (login_timeout if it never moves on).
   if (onSignInPage(page.url)) return 'login';
@@ -422,6 +484,8 @@ function signInTap(doc: Document, tapped: readonly string[]): Action | null {
 function dialogStep(doc: Document): Action | Stage | null {
   const dialogs = visibleDialogs(doc);
   if (dialogs.length === 0) return null;
+  const later = realDoItLater(doc);
+  if (later && dialogs.every((d) => d.contains(later.el))) return { type: 'click', selector: later.selector, label: 'Do It Later' };
   const buttons = Array.from(doc.querySelectorAll(SEL.doItLater));
   const button = buttons.length === 1 ? buttons[0] : null;
   if (button && isActionable(button) && /^do it later$/i.test(text(button)) && dialogs.every((d) => d.contains(button))) {
@@ -430,13 +494,62 @@ function dialogStep(doc: Document): Action | Stage | null {
   return { type: 'blocked', reason: 'unknown_page' };
 }
 
+/**
+ * The real app's navigation links can be tapped: always on desktop; on a phone once its sidebar is
+ * open. Otherwise the sidebar toggle, when it is there (else null).
+ */
+function realNav(doc: Document): 'open' | Action | null {
+  if (doc.querySelector(REAL.navOpen)) return 'open';
+  if (shown(doc, REAL.sidebarToggle)) return { type: 'click', selector: REAL.sidebarToggle, label: 'Menu' };
+  return null;
+}
+
+/**
+ * The real app's "Do It Later" (HDFC's popup offering the two-step verification upgrade, from its
+ * public app code; the button's place in the bar differs between the popup's two variants): the one
+ * showing modal button with exactly that text, and a selector that matches it alone.
+ */
+function realDoItLater(doc: Document): { el: Element; selector: string } | null {
+  if (!realApp(doc)) return null;
+  const all = Array.from(doc.querySelectorAll(REAL.modalButtons)).filter((b) => /^do it later$/i.test(text(b)));
+  if (all.length !== 1 || !isActionable(all[0])) return null;
+  const el = all[0];
+  const index = Array.from(el.parentElement?.children ?? []).filter((c) => c.tagName === 'BUTTON').indexOf(el) + 1;
+  const selector = `${REAL.modalButtons}:nth-of-type(${index})`;
+  const hits = Array.from(doc.querySelectorAll(selector));
+  return hits.length === 1 && hits[0] === el ? { el, selector } : null;
+}
+
 function towardAccounts(doc: Document): Action | Stage {
+  if (realApp(doc)) {
+    // The header's Accounts link (/retail-app/my-accounts): every account, with no filter (the
+    // dashboard card's arrow opens the list filtered to one kind).
+    const nav = realNav(doc);
+    if (nav === 'open' && shown(doc, REAL.accountsLink, /^accounts$/i)) return { type: 'click', selector: REAL.accountsLink, label: 'Accounts' };
+    if (nav && nav !== 'open') return nav;
+    return { type: 'blocked', reason: 'unknown_page' };
+  }
   if (shown(doc, SEL.accountsLink, /^accounts$/i)) return { type: 'click', selector: SEL.accountsLink, label: 'Accounts' };
+  return { type: 'blocked', reason: 'unknown_page' };
+}
+
+/** The real app: Fixed Deposit in the FD/RD menu when it is open; else FD/RD; else the sidebar. */
+function towardRealFds(doc: Document): Action | Stage {
+  const nav = realNav(doc);
+  if (nav && nav !== 'open') return nav;
+  if (nav !== 'open') return { type: 'blocked', reason: 'unknown_page' };
+  const desktop = layoutOf(doc) === 'desktop';
+  const toggle = desktop ? REAL.fdRdDesktop : REAL.fdRdMobile;
+  const link = desktop ? REAL.fixedDepositDesktop : REAL.fixedDepositMobile;
+  const menuOpen = doc.querySelector(toggle)?.getAttribute('aria-expanded') === 'true';
+  if (menuOpen && shown(doc, link, /^fixed deposits?$/i)) return { type: 'click', selector: link, label: 'Fixed Deposit' };
+  if (!menuOpen && shown(doc, toggle, /^fd\s*\/\s*rd$/i)) return { type: 'click', selector: toggle, label: 'FD/RD' };
   return { type: 'blocked', reason: 'unknown_page' };
 }
 
 /** Fixed Deposit when the FD/RD menu is open; else FD/RD; else (mobile) the menu that holds it. */
 function towardFds(doc: Document): Action | Stage {
+  if (realApp(doc)) return towardRealFds(doc);
   if (shown(doc, SEL.fixedDeposit, /^fixed deposits?$/i)) return { type: 'click', selector: SEL.fixedDeposit, label: 'Fixed Deposit' };
   if (shown(doc, SEL.fdRd, /^fd\s*\/\s*rd$/i)) return { type: 'click', selector: SEL.fdRd, label: 'FD/RD' };
   if (shown(doc, SEL.mobileMenu)) return { type: 'click', selector: SEL.mobileMenu, label: 'Menu' };
@@ -469,8 +582,56 @@ function readFdCards(doc: Document): FdRead[] {
   });
 }
 
+/**
+ * The real app's Fixed Deposits list (bb-deposit-list-widget): one row per FD, each starting at the
+ * FD's own masked number. Desktop and phone lay a row out differently (desktop: principal, "@ rate on
+ * <start>", maturity amount, "Matures on <date>"; phone: the same with "Principal Amount" and
+ * "Maturity Amount" labels), so a row is read as the page text from its number to the next one: the
+ * first amount is the principal, and "Matures on <date>" the maturity. A row with no amount, or
+ * other than exactly one maturity date, is unreadable. Null while the list is not there.
+ */
+function realFdRows(doc: Document): FdRead[] | null {
+  const list = doc.querySelector(REAL.fdList);
+  if (!list) return null;
+  const marks = new Set(Array.from(list.querySelectorAll('bb-common-mask-account-number')));
+  if (marks.size === 0) return [];
+  const segments: string[] = [];
+  const walker = doc.createTreeWalker(list, 1 | 4); // elements and text, in document order
+  for (let n: Node | null = walker.nextNode(); n; n = walker.nextNode()) {
+    if (n.nodeType === 1 && marks.has(n as Element)) segments.push('');
+    else if (n.nodeType === 3 && segments.length > 0) segments[segments.length - 1] += ` ${n.textContent ?? ''}`;
+  }
+  return segments.map((raw) => {
+    const t = raw.replace(/\s+/g, ' ');
+    const amount = /\u20b9\s*([\d,]+(?:\.\d{1,2})?)/.exec(t);
+    const dates = Array.from(t.matchAll(/Matures on (\d{1,2} [A-Za-z]{3} \d{4})/g));
+    if (!amount || dates.length !== 1) return { principal: NaN, maturityDate: '' };
+    return { principal: parseAmount(amount[1]), maturityDate: parseDate(dates[0][1]) };
+  });
+}
+
+/**
+ * The real list's own count: "Fixed Deposits (N)" in its heading. A list showing fewer rows than
+ * that (still loading, or paged) is not read: a part of the FDs is never saved as all of them.
+ */
+function realFdCount(doc: Document): number | null {
+  for (const el of Array.from(doc.querySelectorAll(`${REAL.fdList} ${REAL.fdTitle}`))) {
+    const m = /^fixed deposits \((\d{1,3})\)$/i.exec(text(el));
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
+
+function realFdReadable(doc: Document): boolean {
+  const rows = realFdRows(doc);
+  const count = realFdCount(doc);
+  if (!rows || count === null || count === 0 || rows.length !== count) return false;
+  return rows.every((f) => Number.isFinite(f.principal) && f.principal >= 0 && f.maturityDate !== '');
+}
+
 /** The FD page can be read: not loading, and either readable FD cards or the bank's own "no deposits" line. */
 function fdReadable(doc: Document): boolean {
+  if (realApp(doc)) return realFdReadable(doc);
   if (fdLoading(doc)) return false;
   const cards = readFdCards(doc);
   const empty = doc.querySelector(`${SEL.fdOverview} ${SEL.fdEmpty}`);
@@ -496,8 +657,9 @@ function tileViews(doc: Document, layout: Layout): Element[] {
 
 function last4Of(tile: Element): string {
   for (const span of Array.from(tile.querySelectorAll(SEL.mask))) {
-    const m = /^\*{2,}\s*(\d{4})$/.exec(text(span));
-    if (m) return m[1];
+    // "****1234" (HDFC.py's) or "**** **** **12 34" (the real app: the last four split by a space).
+    const m = /^\*{2,}[*\s]*(\d{2})\s?(\d{2})$/.exec(text(span));
+    if (m) return m[1] + m[2];
   }
   return '';
 }
@@ -533,7 +695,7 @@ export function urlStateOf(url: string): UrlState {
   // Where sign-in hands over to the app: not logged in yet, so the engine keeps waiting.
   if (/^\/retail-app\/select-context\/?$/.test(p)) return 'unknown';
   // Only the logged-in pages the reads use; a logout, error or other app route is not proof of a login.
-  if (/^\/retail-app\/(dashboard|accounts|deposits)(\/|$)/.test(p)) return 'post_login';
+  if (/^\/retail-app\/(dashboard|accounts|my-accounts|deposits)(\/|$)/.test(p)) return 'post_login';
   return 'unknown';
 }
 
@@ -579,6 +741,10 @@ export const hdfcAdapter: BankAdapter = {
       case 'unknown':
         // A logged-in page still drawing itself (a single-page app shell with a spinner): wait, bounded.
         if (urlStateOf(page.url) === 'post_login' && loadingShown(doc)) return waitFor(SEL.mainNav, 'the page');
+        // The real app between two pages (its router has the new address, the page is not drawn
+        // yet): wait for a page this adapter knows, bounded; the engine reads again after each wait.
+        // A dialog over it is judged at the next read like anywhere else.
+        if (urlStateOf(page.url) === 'post_login' && realApp(doc) && visibleDialogs(doc).length === 0) return waitFor(REAL_PAGES, 'HDFC page');
         return { type: 'blocked', reason: 'unknown_page' };
       case 'otp':
         return { type: 'needs_user', kind: 'otp' };
@@ -615,6 +781,15 @@ export const hdfcAdapter: BankAdapter = {
       return towardAccounts(doc);
     }
     if (c.view === 'fds') {
+      if (realApp(doc)) {
+        if (realFdReadable(doc)) return { type: 'ready' };
+        // Still drawing its rows (fewer than its heading counts, or no heading yet): wait, bounded.
+        // The round cap ends a list that never matches its count as layout_changed.
+        const rows = realFdRows(doc) ?? [];
+        const count = realFdCount(doc);
+        if (count === null || rows.length < count) return waitFor(`${REAL.fdList} bb-common-mask-account-number`, 'Fixed Deposits');
+        return { type: 'blocked', reason: 'unknown_page' };
+      }
       if (fdLoading(doc)) return waitFor(`${SEL.fdOverview}[aria-busy="false"]`, 'Fixed Deposits');
       return fdReadable(doc) ? { type: 'ready' } : { type: 'blocked', reason: 'unknown_page' };
     }
@@ -672,6 +847,7 @@ export const hdfcAdapter: BankAdapter = {
   extractFds(page: ParsedPage, _account: AccountTarget): FdRead[] {
     void _account;
     if (!fdReadable(page.doc)) return [{ principal: NaN, maturityDate: '' }];
+    if (realApp(page.doc)) return realFdRows(page.doc) ?? [{ principal: NaN, maturityDate: '' }];
     return readFdCards(page.doc);
   },
 
@@ -689,6 +865,15 @@ export const hdfcAdapter: BankAdapter = {
     };
     if (confirm && dialogs.length === 1 && dialogs[0].contains(confirm) && asksToLogOut(dialogs[0])) {
       return { type: 'click', selector: SEL.logoutConfirm, label: 'Confirm logout' };
+    }
+    if (realApp(doc)) {
+      // The header's logout icon (it has no text, only its aria-label), then HDFC's confirmation.
+      const yes = shown(doc, REAL.logoutConfirm, /^log ?out$/i);
+      if (yes && dialogs.length === 1 && dialogs[0].contains(yes) && asksToLogOut(dialogs[0])) {
+        return { type: 'click', selector: REAL.logoutConfirm, label: 'Confirm logout' };
+      }
+      if (dialogs.length === 0 && shown(doc, REAL.logout)) return { type: 'click', selector: REAL.logout, label: 'Logout' };
+      return null;
     }
     // Never under another dialog.
     if (dialogs.length === 0 && shown(doc, SEL.logout, /^log ?out$/i)) return { type: 'click', selector: SEL.logout, label: 'Logout' };

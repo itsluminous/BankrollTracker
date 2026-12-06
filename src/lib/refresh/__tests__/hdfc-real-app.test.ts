@@ -1,0 +1,245 @@
+/**
+ * HDFC's REAL logged-in app (now.hdfc.bank.in/retail-app/), read and driven by the app.
+ *
+ * The pages in __fixtures__/hdfc/real/ (dashboard-*, accounts-*, fds-*, logout-confirm-mobile,
+ * logged-out) were saved from the owner's own HDFC login in desktop Chrome on 2026-12-07 (a guided
+ * capture: the owner logged in, the worker read and opened pages) and scrubbed before anything was read
+ * for content: names, account and FD numbers, amounts, dates, scripts and tokens replaced
+ * (real.json). The *-mobile pages are the same app at a phone's width (412 px), as the Android
+ * WebView draws it.
+ *
+ * v0.1.5 recognised none of these pages: its logged-in selectors were guesses ([data-role=...]) from
+ * HDFC.py, so the dashboard read as an unknown page and the login ended "page looked different" the
+ * moment it drew; the accounts list read no account ("**** **** **12 34" splits the last four).
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+import { hdfcAdapter } from '../adapters/hdfc';
+import type { ParsedPage } from '../adapter';
+import { adapterRig } from '../testing/adapter-rig';
+import { FakeHost, fixedSecrets, type FakePage, type Transition } from '../testing/fake-host';
+import { blockNetwork } from '../testing/network-guard';
+import { stepCodes } from '../testing/rig';
+import type { AccountTarget, Layout, LoginTarget } from '../types';
+
+blockNetwork();
+jest.setTimeout(60_000);
+
+const DIR = path.join(__dirname, '..', '__fixtures__', 'hdfc', 'real');
+const read = (f: string) => fs.readFileSync(path.join(DIR, f), 'utf8');
+const MANIFEST = JSON.parse(fs.readFileSync(path.join(DIR, '..', 'real.json'), 'utf8')) as { pages: { file: string; url: string; title: string }[] };
+const LOGIN_PAGE = MANIFEST.pages.find((p) => p.file === 'real/login.html') as { url: string; title: string };
+
+const ORIGIN = 'https://now.hdfc.bank.in';
+const URL = {
+  dashboard: `${ORIGIN}/retail-app/dashboard`,
+  accounts: `${ORIGIN}/retail-app/my-accounts/list`,
+  fds: `${ORIGIN}/retail-app/deposits/fixed-deposits`,
+  loggedOut: `${ORIGIN}/retail-app/logoutuser`,
+};
+
+const SEL = {
+  user: 'input[aria-label="Enter Customer ID/User ID"]',
+  login: 'input#kc-login',
+  getOtp: '#bb-modal #mfa-get-otp-btn',
+  otpSubmit: '#bb-modal #otp-submit-btn',
+  sidebar: 'bb-retail-layout button.bb-layout__nav-expand-marker[aria-label="Toggle sidebar"]',
+  accounts: 'bb-mega-menu-nav-ui a.bb-layout__horizontal-nav-link[href="/retail-app/my-accounts"]',
+  fdRd: 'bb-mega-menu-nav-ui a#bb-menu-header-deposits-button',
+  fdRdMb: 'bb-mega-menu-nav-ui a#bb-menu-header-deposits-button-mb',
+  fixedDeposit: 'bb-mega-menu-nav-ui [aria-labelledby="bb-menu-header-deposits-button"] a[href="/retail-app/deposits/fixed-deposits"]',
+  fixedDepositMb: 'bb-mega-menu-nav-ui #deposits-menu-dropdown-mb a[href="/retail-app/deposits/fixed-deposits"]',
+  logout: 'bb-header-additional div.logout-icon-container[role="button"][aria-label="Logout"]',
+  logoutConfirm: 'ngb-modal-window [role="alertdialog"] button.btn-primary',
+  showBalance: 'bb-switch-ui input',
+};
+
+const page = (url: string, html: string): ParsedPage => ({ url, title: 'HDFC', doc: new DOMParser().parseFromString(html, 'text/html') });
+const SAVINGS: AccountTarget = { id: 'acc-1234', kind: 'savings', last4: '1234', hasFds: true };
+
+/** What HDFC's sidebar toggle does on a phone (seen live on the accounts page): marks the layout open. */
+const sidebarOpen = (html: string) => html.replace('bb-layout bb-layout--horizontal-nav p-0"', 'bb-layout bb-layout--horizontal-nav p-0 bb-layout--nav-expanded"');
+/**
+ * HDFC's FD/RD menu opened on a phone. ng-bootstrap's dropdown marks its toggle aria-expanded and its
+ * menu .show (seen live on desktop; the phone's copy is the same directive).
+ */
+const fdMenuOpen = (html: string) =>
+  html
+    .replace(/(id="bb-menu-header-deposits-button-mb"[^>]*?)aria-expanded="false"/, '$1aria-expanded="true"')
+    .replace(/(id="deposits-menu-dropdown-mb"[^>]*?class="dropdown-menu)/, '$1 show');
+
+describe("HDFC's real logged-in pages: what the adapter reads", () => {
+  it.each(['desktop', 'mobile'] as const)('%s: dashboard, accounts list and FD list are recognised, in the right layout, with no notice', (layout) => {
+    for (const [file, url, view] of [
+      [`dashboard-${layout}.html`, URL.dashboard, 'home'],
+      [`accounts-${layout}.html`, URL.accounts, 'accounts'],
+      [`fds-${layout}.html`, URL.fds, 'fds'],
+    ] as const) {
+      const c = hdfcAdapter.classify(page(url, read(file)));
+      expect({ file, view: c.view, layout: c.layout, notice: c.notice }).toEqual({ file, view, layout: layout as Layout, notice: undefined });
+    }
+  });
+
+  it.each(['desktop', 'mobile'] as const)('%s: each account on the list with its last four, kind and balance', (layout) => {
+    const accounts = hdfcAdapter.extractAccounts(page(URL.accounts, read(`accounts-${layout}.html`)));
+    expect(accounts).toEqual([
+      { last4: '1234', kind: 'savings', balance: 50_000 },
+      { last4: '2345', kind: 'current', balance: 200_000 },
+    ]);
+  });
+
+  it.each(['desktop', 'mobile'] as const)('%s: each FD with its principal (not its maturity amount) and maturity date', (layout) => {
+    const p = page(URL.fds, read(`fds-${layout}.html`));
+    const c = hdfcAdapter.classify(p);
+    expect(hdfcAdapter.next({ kind: 'fds', account: SAVINGS }, p, c)).toEqual({ type: 'ready' });
+    expect(hdfcAdapter.extractFds(p, SAVINGS)).toEqual([
+      { principal: 50_000, maturityDate: '2028-03-05' },
+      { principal: 75_000, maturityDate: '2029-08-01' },
+    ]);
+  });
+
+  it('an FD list showing fewer rows than its heading counts is not read (waits, never a partial list)', () => {
+    const partial = read('fds-desktop.html').replace('Fixed Deposits (2)', 'Fixed Deposits (3)');
+    const p = page(URL.fds, partial);
+    const c = hdfcAdapter.classify(p);
+    expect(hdfcAdapter.next({ kind: 'fds', account: SAVINGS }, p, c)).toMatchObject({ type: 'waitFor' });
+    expect(hdfcAdapter.extractFds(p, SAVINGS)).toEqual([{ principal: NaN, maturityDate: '' }]);
+  });
+
+  it("the dashboard's masked totals are never read and the Show Balance switch is never a target", () => {
+    for (const layout of ['desktop', 'mobile'] as const) {
+      const p = page(URL.dashboard, read(`dashboard-${layout}.html`));
+      expect(hdfcAdapter.extractAccounts(p)).toEqual([]);
+      const c = hdfcAdapter.classify(p);
+      for (const goal of [{ kind: 'balance' as const, account: SAVINGS }, { kind: 'fds' as const, account: SAVINGS }]) {
+        const next = hdfcAdapter.next(goal, p, c);
+        expect(next.type).toBe('click');
+        expect((next as { selector: string }).selector).not.toMatch(/switch|balance/i);
+      }
+    }
+  });
+
+  it("HDFC's slow-internet banner (role alertdialog, shown by its container) is not a dialog that stops the read", () => {
+    const shown = read('accounts-desktop.html').replace('network-alert-container low-bandwidth" style="visibility: hidden;"', 'network-alert-container low-bandwidth" style="visibility: visible;"');
+    expect(shown).not.toBe(read('accounts-desktop.html'));
+    const p = page(URL.accounts, shown);
+    const c = hdfcAdapter.classify(p);
+    expect(c.view).toBe('accounts');
+    expect(hdfcAdapter.next({ kind: 'balance', account: SAVINGS }, p, c)).toEqual({ type: 'ready' });
+    for (const b of hdfcAdapter.blockers) {
+      for (const el of Array.from(p.doc.querySelectorAll(b))) expect(el.closest('.network-alert-container')).toBeNull();
+    }
+  });
+
+  it('a single savings account (most HDFC logins: the single-account view, from HDFC\'s public template) is read too', () => {
+    const p = page(URL.accounts, read('accounts-single-derived.html'));
+    expect(hdfcAdapter.classify(p).view).toBe('accounts');
+    expect(hdfcAdapter.extractAccounts(p)).toEqual([{ last4: '1234', kind: 'savings', balance: 50_000 }]);
+  });
+
+  it('logout: the header icon, then "Logout" in HDFC\'s own confirmation; nothing under any other dialog', () => {
+    const acc = page(URL.accounts, read('accounts-mobile.html'));
+    expect(hdfcAdapter.logout!(acc, hdfcAdapter.classify(acc))).toEqual({ type: 'click', selector: SEL.logout, label: 'Logout' });
+    const confirm = page(URL.accounts, read('logout-confirm-mobile.html'));
+    const cc = hdfcAdapter.classify(confirm);
+    expect(hdfcAdapter.logout!(confirm, cc)).toEqual({ type: 'click', selector: SEL.logoutConfirm, label: 'Confirm logout' });
+    // A read under that dialog stops: it is not one the read may tap through.
+    expect(hdfcAdapter.next({ kind: 'balance', account: SAVINGS }, confirm, cc)).toEqual({ type: 'blocked', reason: 'unknown_page' });
+    // A dialog that is not about logging out is never confirmed.
+    const other = page(URL.accounts, read('logout-confirm-mobile.html').replace('Are you sure you want to logout?', 'Your session is about to expire.'));
+    expect(hdfcAdapter.logout!(other, hdfcAdapter.classify(other))).toBeNull();
+  });
+
+  it('"Do It Later" on HDFC\'s two-step-verification popup is tapped by its own button, and nothing else on it', () => {
+    const popup = read('logout-confirm-mobile.html')
+      .replace('Are you sure you want to logout?', 'Make your transactions more secure. Upgrade your Two-Step Verification.')
+      .replace(/>\s*Logout\s*<\/button>/, '> Secure Now </button>')
+      .replace(/>\s*Cancel\s*<\/button>/, '> Do It Later </button>');
+    const p = page(URL.dashboard, popup);
+    const next = hdfcAdapter.next({ kind: 'balance', account: SAVINGS }, p, hdfcAdapter.classify(p));
+    expect(next).toMatchObject({ type: 'click', label: 'Do It Later' });
+    const target = p.doc.querySelectorAll((next as { selector: string }).selector);
+    expect(target).toHaveLength(1);
+    expect(target[0].textContent?.trim()).toBe('Do It Later');
+  });
+
+  it('the accounts list address is a logged-in page', () => {
+    expect(hdfcAdapter.urlState(URL.accounts)).toBe('post_login');
+    expect(hdfcAdapter.urlState(URL.loggedOut)).toBe('unknown');
+  });
+});
+
+/** The accepted sign-in on HDFC's real page, then its app, as HDFC navigates between them. */
+function realHost(clock: ConstructorParameters<typeof FakeHost>[0]['clock'], loginId: string, layout: Layout, accounts: 'two' | 'single'): FakeHost {
+  const at = (k: string) => `${LOGIN_PAGE.url}#${k}`;
+  const LOGIN = read('login.html');
+  const STEP2 = LOGIN.replace(/class="login-step-2([^"]*?) slide-collapsed"/g, 'class="login-step-2$1"');
+  const acc = accounts === 'single' ? read('accounts-single-derived.html') : read(`accounts-${layout}.html`);
+  const dash = read(`dashboard-${layout}.html`);
+  const fds = read(`fds-${layout}.html`);
+  const pages: Record<string, FakePage> = {
+    [LOGIN_PAGE.url]: { html: LOGIN, title: LOGIN_PAGE.title },
+    [at('step-2')]: { html: STEP2, title: LOGIN_PAGE.title },
+    [at('channel')]: { html: read('after-login-channel.html'), title: LOGIN_PAGE.title },
+    [at('otp')]: { html: read('after-login-otp.html'), title: LOGIN_PAGE.title },
+    [URL.loggedOut]: { html: read('logged-out.html'), title: 'HDFC Bank' },
+  };
+  const clicks: Record<string, Record<string, Transition>> = {
+    [LOGIN_PAGE.url]: { [SEL.login]: { morph: at('channel') }, [SEL.getOtp]: { morph: at('otp') }, [SEL.otpSubmit]: { goto: URL.dashboard } },
+  };
+  const add = (url: string, html: string, rules: Record<string, Transition>) => {
+    pages[url] = { html, title: 'HDFC Bank' };
+    clicks[url] = rules;
+  };
+  if (layout === 'desktop') {
+    add(URL.dashboard, dash, { [SEL.accounts]: { goto: URL.accounts } });
+    add(URL.accounts, acc, { [SEL.fdRd]: { goto: `${URL.accounts}#fd-menu` }, [SEL.logout]: { goto: URL.loggedOut } });
+    add(`${URL.accounts}#fd-menu`, read('accounts-desktop-fd-menu.html'), { [SEL.fixedDeposit]: { goto: URL.fds } });
+    add(URL.fds, fds, { [SEL.accounts]: { goto: URL.accounts } });
+  } else {
+    add(URL.dashboard, dash, { [SEL.sidebar]: { goto: `${URL.dashboard}#menu` } });
+    add(`${URL.dashboard}#menu`, sidebarOpen(dash), { [SEL.accounts]: { goto: URL.accounts } });
+    add(URL.accounts, acc, { [SEL.sidebar]: { goto: `${URL.accounts}#menu` }, [SEL.logout]: { goto: `${URL.accounts}#logout` } });
+    add(`${URL.accounts}#menu`, read('accounts-mobile-menu.html'), { [SEL.fdRdMb]: { goto: `${URL.accounts}#fd-menu` } });
+    add(`${URL.accounts}#fd-menu`, fdMenuOpen(read('accounts-mobile-menu.html')), { [SEL.fixedDepositMb]: { goto: URL.fds } });
+    add(URL.fds, fds, { [SEL.sidebar]: { goto: `${URL.fds}#menu` } });
+    add(`${URL.fds}#menu`, sidebarOpen(fds), { [SEL.accounts]: { goto: URL.accounts } });
+    add(`${URL.accounts}#logout`, read('logout-confirm-mobile.html'), { [SEL.logoutConfirm]: { goto: URL.loggedOut } });
+  }
+  return new FakeHost({
+    pages,
+    clicks,
+    fills: { [LOGIN_PAGE.url]: { [SEL.user]: { morph: at('step-2') } } },
+    redirects: { [hdfcAdapter.loginUrl]: LOGIN_PAGE.url },
+    clock,
+    secrets: fixedSecrets({ [loginId]: { username: 'SENTINEL-USER', password: 'SENTINEL-PASS' } }),
+  });
+}
+
+function target(id: string, accounts: AccountTarget[]): LoginTarget {
+  return { id, bank: 'HDFC', label: 'HDFC - real app', loginMode: 'auto', accounts };
+}
+
+describe("HDFC's real app through the engine (auto): login, every balance, the FDs, logout", () => {
+  it.each(['desktop', 'mobile'] as const)('%s: reads both accounts and both FDs, then logs out', async (layout) => {
+    const t = target(`hdfc-real-${layout}`, [SAVINGS, { id: 'acc-2345', kind: 'current', last4: '2345', hasFds: false }]);
+    const r = adapterRig({ adapter: hdfcAdapter, host: (c) => realHost(c, t.id, layout, 'two'), logins: [t], answers: [{ value: '123456' }], options: { userWaitMs: 60_000 } });
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual(['login=done', 'balance:1234=done', 'fds:1234=done', 'balance:2345=done']);
+    const saves = Object.fromEntries(r.sink.saves.map((s) => [s.accountId, s]));
+    expect(saves['acc-1234']).toMatchObject({ balance: 50_000, fds: [{ principal: 50_000, maturityDate: '2028-03-05' }, { principal: 75_000, maturityDate: '2029-08-01' }] });
+    expect(saves['acc-2345']).toMatchObject({ balance: 200_000 });
+    const clicks = r.host.clicks();
+    expect(clicks).not.toContain(SEL.showBalance);
+    expect(clicks.slice(-(layout === 'mobile' ? 2 : 1))).toEqual(layout === 'mobile' ? [SEL.logout, SEL.logoutConfirm] : [SEL.logout]);
+    expect((await r.host.windows()).find((w) => w.focused)?.url).toBe(URL.loggedOut);
+  });
+
+  it('a login with one savings account (the single-account view) reads it', async () => {
+    const t = target('hdfc-real-single', [{ ...SAVINGS, hasFds: false }]);
+    const r = adapterRig({ adapter: hdfcAdapter, host: (c) => realHost(c, t.id, 'desktop', 'single'), logins: [t], answers: [{ value: '123456' }], options: { userWaitMs: 60_000 } });
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual(['login=done', 'balance:1234=done']);
+    expect(r.sink.saves).toEqual([expect.objectContaining({ accountId: 'acc-1234', balance: 50_000 })]);
+  });
+});
