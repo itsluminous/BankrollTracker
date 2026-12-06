@@ -81,6 +81,12 @@ export type RefreshEvent =
       /** ms since epoch; drive the countdown from this. */
       deadline: number;
       image?: CapturedImage;
+      /**
+       * On the bank page only (inApp false): once this is typed there, the app types the rest of the
+       * form and taps the bank's button itself, so the person must not tap it (PNB's CAPTCHA when its
+       * picture could not be copied into the app).
+       */
+      appFinishes?: boolean;
     }
   | { type: 'needs_user_cleared'; at: number; runId: string; stepId: string; outcome: 'answered' | 'page_moved_on' | 'timeout' | 'skipped' | 'cancelled' }
   /** A plain description of what automation just did, for the silent observer view. Never carries a value. */

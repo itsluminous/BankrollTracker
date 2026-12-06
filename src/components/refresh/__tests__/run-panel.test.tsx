@@ -64,6 +64,24 @@ describe('RunPanel', () => {
     expect(screen.queryByLabelText('CAPTCHA')).toBeNull();
   });
 
+  it('when the app finishes the login itself (PNB CAPTCHA typed on the page), it says not to tap Log In and still hands the page over', () => {
+    const clock = new FakeClock();
+    const s = step({ status: 'needs_user' });
+    show(
+      viewOf([
+        ...started([s]),
+        { type: 'step_changed', at: 1, runId: RUN, step: s },
+        { type: 'needs_user', at: 1, runId: RUN, stepId: s.id, bankLoginId: LOGIN, kind: 'captcha', inApp: false, attempt: 1, maxAttempts: 2, deadline: clock.now() + 300_000, appFinishes: true },
+      ]),
+      clock,
+    );
+    const p = screen.getByTestId('on-page-prompt');
+    expect(p).toHaveTextContent('Type the CAPTCHA on the bank page. The app then types your password and taps Log In for you. Do not tap Log In yourself.');
+    expect(p).not.toHaveTextContent("tap the bank's own button");
+    expect(screen.getByTestId('bank-page')).toHaveAttribute('data-interactive', 'true');
+    expect(screen.queryByLabelText('CAPTCHA')).toBeNull();
+  });
+
   it('says automation keeps running after Take over, since Take over does not pause it', () => {
     show(viewOf(started([step({ status: 'running' })])));
     fireEvent.click(screen.getByRole('button', { name: 'Take over' }));

@@ -898,6 +898,7 @@ export class RefreshEngine {
     }
 
     let captchaValue: string | null = null;
+    let onPageCaptcha = false;
     let state = r.state;
     if (form.captcha && ctx.mode === 'auto') {
       // Each CAPTCHA try in the login form submits the password again, so it is bounded by the submits left too.
@@ -912,6 +913,7 @@ export class RefreshEngine {
       }
       // null: the person typed the CAPTCHA on the bank page, so the app types only the password.
       captchaValue = got.value;
+      onPageCaptcha = got.value === null;
       state = got.state;
     }
 
@@ -926,8 +928,16 @@ export class RefreshEngine {
       // A password the page draws only after the first step of its sign-in: wait for that step.
       if (key === 'password' && form.passwordStep && !(await this.awaitPasswordStep(ctx, form.passwordStep, state))) return;
       const opts = key === 'password' ? { countPassword: true, shown: form.passwordStep?.shown } : {};
+      const countedBefore = this.attemptsOf(ctx)?.ledger.refusedSubmits;
       const ok = await this.fillOnSamePage(ctx, state, selector, value, label, opts);
-      if (!ok) return; // the page changed under us; the next round looks at it again
+      if (!ok) {
+        // The page changed under us; the next round looks at it again. With the CAPTCHA typed on the
+        // bank page, the page was the person's to use, so the change may be their own submit with a
+        // password they typed there: count it, as askCode's caller does when the page moves on.
+        // (Not when fillOnSamePage already counted this try before the host refused it.)
+        if (key === 'password' && onPageCaptcha && this.attemptsOf(ctx)?.ledger.refusedSubmits === countedBefore) await this.countPasswordSubmit(ctx);
+        return;
+      }
     }
     // Marked only once every field of this page is in, as before: a page that changed mid-fill is filled again.
     for (const k of present) ctx.credentialsFilled.add(k);
@@ -1120,7 +1130,11 @@ export class RefreshEngine {
     max: number,
     deadline: number,
   ): Promise<{ value: null; state: PageState } | null> {
-    await this.needsUser(ctx, 'captcha', false, state.attempts + 1, max, deadline);
+    // The person must not tap Log In here: the password is not in yet, and each submit counts.
+    await this.needsUser(ctx, 'captcha', false, state.attempts + 1, max, deadline, undefined, true);
+    // A field already full when asked (a CAPTCHA the page kept from the last try) is not taken:
+    // it is accepted only after it was seen not full, so a new CAPTCHA was typed after this ask.
+    let seenNotFull = false;
     for (;;) {
       const left = deadline - this.clock.now();
       if (left <= 0) {
@@ -1165,7 +1179,8 @@ export class RefreshEngine {
         state.attempts += 1; // The person submitted on the bank page
         return null;
       }
-      if (filled) {
+      if (!filled) seenNotFull = true;
+      else if (seenNotFull) {
         this.cleared(ctx, 'answered');
         await this.setStatus(ctx.run, ctx.step, { status: 'running' });
         state.attempts += 1;
@@ -1659,6 +1674,8 @@ export class RefreshEngine {
     maxAttempts: number,
     deadline: number,
     image?: PromptRequest['image'],
+    /** On-page only: the app types the rest of the form and taps the bank's button itself once this is in. */
+    appFinishes?: boolean,
   ): Promise<void> {
     const rs = ctx.run;
     await this.setStatus(rs, ctx.step, { status: 'needs_user' });
@@ -1674,6 +1691,7 @@ export class RefreshEngine {
       maxAttempts,
       deadline,
       ...(image ? { image } : {}),
+      ...(appFinishes ? { appFinishes: true } : {}),
     });
   }
 

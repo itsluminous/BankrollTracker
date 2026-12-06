@@ -193,7 +193,8 @@ describe('PNB real password + CAPTCHA page through the engine (auto)', () => {
       });
       const summary = await r.run();
       const asks = r.events.filter((e) => e.type === 'needs_user');
-      expect(asks.some((e) => e.type === 'needs_user' && e.kind === 'captcha' && e.inApp === false)).toBe(true);
+      // The on-page prompt says the app finishes the login, so the person does not tap Log In.
+      expect(asks.some((e) => e.type === 'needs_user' && e.kind === 'captcha' && e.inApp === false && e.appFinishes === true)).toBe(true);
       expect(r.prompter.requests).toEqual([]);
       // Before the person typed the CAPTCHA, only the User ID was typed.
       expect(fillsWhenTyped).toEqual([SEL_USER]);
@@ -213,6 +214,18 @@ describe('PNB real password + CAPTCHA page through the engine (auto)', () => {
     });
   });
 
+  it('a CAPTCHA field that is already full when the app asks (kept from the last try) is not taken: nothing is typed until it was seen not full', async () => {
+    const r = setup({ capture: 'NOT_FOUND' });
+    // Full before the prompt (the bank kept the last value), and never changed afterwards.
+    r.fake.onSnapshot = () => {
+      if (r.fake.currentUrl === PASSWORD_URL && !r.fake.hasFilledFields()) r.fake.userType(SEL_CAPTCHA, 'OLD123');
+    };
+    const summary = await r.run();
+    expect(stepCodes(summary)[0]).toBe('login=failed(captcha_timeout)');
+    expect(r.fills()).toEqual([SEL_USER]);
+    expect(await r.refusedSubmits()).toBe(0);
+  });
+
   it('a CAPTCHA typed only partly on the page is not submitted', async () => {
     const r = setup({ capture: 'NOT_FOUND', personTypes: { afterMs: 20_000, typed: 'AB1' } });
     const summary = await r.run();
@@ -229,12 +242,12 @@ describe('PNB real password + CAPTCHA page through the engine (auto)', () => {
     expect(r.clicks()).toEqual([SEL_CONTINUE]);
   });
 
-  it('a password fill refused once on a page that changed counts one password submit, not two', async () => {
+  it('a password fill refused as PAGE_CHANGED keeps its count (the change may be the person submitting a password they typed)', async () => {
     const r = setup({ passwordFill: 'PAGE_CHANGED', passwordFillOnce: true, answers: [{ value: 'ABC123' }, { value: 'XYZ789' }] });
     await r.run();
     expect(r.plugin.calls.filter((c) => (c.method as string) === 'refusedFill')).toHaveLength(1);
     expect(r.fills().filter((sel) => sel === SEL_PASSWORD)).toHaveLength(1);
-    expect(await r.refusedSubmits()).toBe(1);
+    expect(await r.refusedSubmits()).toBe(2);
   });
 
   it('an adapter whose CAPTCHA length is not known stops as layout_changed (not host_error) when the picture cannot be read, before any password', async () => {

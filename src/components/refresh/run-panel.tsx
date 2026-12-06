@@ -99,7 +99,7 @@ function LoginRowCard({ row, view, clock, smsAutofill, onAnswer, onSkip, bankOf 
       )}
       {prompt && !prompt.inApp && (prompt.kind === 'otp' || prompt.kind === 'captcha') && (
         <div className="space-y-2 rounded-md border border-primary/40 bg-primary/5 p-3" data-testid="on-page-prompt">
-          <p className="text-sm font-medium">{t(`refresh.prompt.onPage_${prompt.kind}`)}</p>
+          <p className="text-sm font-medium">{t(prompt.appFinishes && prompt.kind === 'captcha' ? 'refresh.prompt.onPageAppFinishes_captcha' : `refresh.prompt.onPage_${prompt.kind}`)}</p>
           <Countdown deadline={prompt.deadline} clock={clock} />
         </div>
       )}

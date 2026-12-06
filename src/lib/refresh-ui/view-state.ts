@@ -19,6 +19,8 @@ export interface PromptView {
   maxAttempts: number;
   deadline: number;
   image?: CapturedImage;
+  /** On-page only: the app finishes the form and taps the bank's button; the person must not. */
+  appFinishes?: boolean;
 }
 
 /** stopped: halted by a security prompt. cancelled: the user pressed Stop; nothing failed. */
@@ -152,6 +154,7 @@ export function reduceRunView(view: RunView | null, e: RefreshEvent): RunView | 
           maxAttempts: e.maxAttempts,
           deadline: e.deadline,
           ...(e.image ? { image: e.image } : {}),
+          ...(e.appFinishes ? { appFinishes: true } : {}),
         },
       };
     case 'needs_user_cleared': {

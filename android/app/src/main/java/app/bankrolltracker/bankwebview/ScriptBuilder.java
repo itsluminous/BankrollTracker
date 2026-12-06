@@ -192,14 +192,16 @@ public final class ScriptBuilder {
 
     /**
      * Whether the text field holds at least A.n characters (a CAPTCHA the person typed on the bank
-     * page). Only true or false comes back: never the value or its length.
+     * page). Only true or false comes back: never the value or its length. A password field always
+     * answers false, so this cannot tell anything about a password.
      */
     public static String hasValue(String origin, String selector, int minLength) {
         String args = "{\"o\":" + Json.quote(origin) + ",\"s\":" + Json.quote(selector) + ",\"n\":" + minLength + "}";
         return wrap(args, false,
             "var el=document.querySelector(A.s);if(!el)return {f:false};"
                 + "var P=el instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:el instanceof HTMLInputElement?HTMLInputElement.prototype:null;"
-                + "if(!P)return {f:false};var v=Object.getOwnPropertyDescriptor(P,'value').get.call(el);"
+                + "if(!P||(P===HTMLInputElement.prototype&&String(Object.getOwnPropertyDescriptor(P,'type').get.call(el)).toLowerCase()==='password'))return {f:false};"
+                + "var v=Object.getOwnPropertyDescriptor(P,'value').get.call(el);"
                 + "return {f:typeof v==='string'&&v.length>=A.n};");
     }
 
