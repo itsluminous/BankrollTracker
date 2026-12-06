@@ -174,7 +174,11 @@ interface RunState {
   emit: (e: RefreshEvent) => void;
   signal: AbortSignal;
   knownWindows: Set<string>;
-  /** `${bankLoginId} ${url}` of every navigation the engine asked for, so no URL is loaded twice in a login's session. */
+  /**
+   * `${bankLoginId} ${url}` of every navigation an adapter's next() asked for, so no such URL is
+   * loaded twice in a login's session (the login page and recoverUrl addresses are not links from a
+   * page and are not recorded).
+   */
   navigated: Set<string>;
   accounts: Map<string, AccountProgress>;
   /** Set when a bank showed its security prompt: nothing else runs, the page stays as it is. */
@@ -765,8 +769,9 @@ export class RefreshEngine {
     let recovered = false;
     // The last click and the page it was made on, so a click that changes nothing is not repeated.
     let lastClick: { selector: string; state: PageState; waited: boolean } | null = null;
-    // Navigations the adapter asked for in this search for the goal's page (one per balance step,
-    // one per FD row in an FD step); recoverUrl's one is counted apart, by `recovered`.
+    // Navigations the adapter asked for in this search for the goal's page (capped per search;
+    // each URL is also loaded at most once per login, claimUrl); recoverUrl's one is counted apart,
+    // by `recovered`.
     let navigates = 0;
     for (let round = 0; round < this.opts.maxRoundsPerStep; round++) {
       // Let a navigation in flight (the user pressed Enter on the page) finish before judging the page.

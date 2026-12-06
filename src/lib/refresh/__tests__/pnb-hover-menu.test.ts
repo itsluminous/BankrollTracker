@@ -143,6 +143,10 @@ describe('PNB v0.1.4 phone report: "Your Session has expired" after Open Account
     const r = rig({ fdGoes: 'expired' });
     const summary = await r.run();
     expect(stepCodes(summary)).toEqual(['login=done', 'balance:1234=done', 'fds:1234=failed(session_lost)', 'balance:5678=skipped(login_failed)']);
+    // The balance read before the session ended is kept; nothing is loaded after the expired page.
+    expect(r.sink.saves.map((s) => [s.accountId, s.balance])).toContainEqual(['pnb-1-acc-1234', 123456.78]);
+    expect(navigations(r.host)).toHaveLength(2);
+    expect(r.host.log[r.host.log.length - 1]).not.toMatchObject({ op: 'navigate' });
   });
 
   it('the session-expired page is session_lost only during a read and only without a menu', () => {
