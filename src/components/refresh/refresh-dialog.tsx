@@ -121,7 +121,7 @@ export function RefreshDialog({ open, onOpenChange, controller, platform, clock,
         <DialogContent
           hideClose
           data-testid="refresh-screen"
-          className="inset-0 left-0 top-0 flex h-[100dvh] max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-0 p-0 sm:rounded-none data-[state=closed]:!animate-none data-[state=open]:!animate-none"
+          className="inset-0 left-0 top-0 flex h-[100dvh] outline-none focus:outline-none focus-visible:outline-none max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-0 p-0 sm:rounded-none data-[state=closed]:!animate-none data-[state=open]:!animate-none"
         >
           <DialogTitle className="sr-only">{title}</DialogTitle>
           <DialogDescription className="sr-only">{t('refresh.intro')}</DialogDescription>

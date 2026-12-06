@@ -115,6 +115,15 @@ describe('the page lock and the top bar, over real engine runs', () => {
     expect(shown.at(-1)!.pageLocked).toBe(false);
   });
 
+  it('after a security stop the bar is about the login whose bank showed it, not a later one', async () => {
+    const r = rig({ logins: [exampleLogin('login-1'), exampleLogin('login-2', { label: 'Example - Second' })], scenario: { captcha: false, otp: false, landing: '/app/welcome' } });
+    await r.run();
+    const view = replay(r.events)!;
+    expect(view.securityStop?.bankLoginId).toBe('login-1');
+    expect(currentRow(view)?.bankLoginId).toBe('login-1');
+    expect(barStep(view)).toEqual({ kind: 'security' });
+  });
+
   it('a page_lock of another run is ignored', () => {
     const start: RefreshEvent = { type: 'run_started', at: 0, runId: 'r1', recordDate: '2026-12-05', mode: 'full', parentRunId: null, steps: [] };
     const v = reduceRunView(reduceRunView(null, start), { type: 'page_lock', at: 1, runId: 'other', stepId: 's', locked: true });

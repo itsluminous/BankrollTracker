@@ -189,12 +189,16 @@ export function reduceRunView(view: RunView | null, e: RefreshEvent): RunView | 
 }
 
 /**
- * The login the Refresh screen's top bar is about: the one a prompt waits on, else the one
+ * The login the Refresh screen's top bar is about: the one whose bank showed a security prompt,
+ * else the one a prompt waits on, else the one
  * running or waiting for the person, else the last one that started, else the first. Null with
  * no logins.
  */
 export function currentRow(view: RunView): LoginRow | null {
   if (view.rows.length === 0) return null;
+  // After a security stop the bar is about the login whose bank showed it.
+  const halted = view.securityStop ? view.rows.find((r) => r.bankLoginId === view.securityStop?.bankLoginId) : undefined;
+  if (halted) return halted;
   const byPrompt = view.prompt ? view.rows.find((r) => r.bankLoginId === view.prompt?.bankLoginId) : undefined;
   if (byPrompt) return byPrompt;
   const active = view.rows.find((r) => r.status === 'running' || r.status === 'needs_user');
