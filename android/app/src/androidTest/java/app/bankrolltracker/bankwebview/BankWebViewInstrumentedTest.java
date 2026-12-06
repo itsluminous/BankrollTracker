@@ -450,15 +450,24 @@ public class BankWebViewInstrumentedTest {
         SystemClock.sleep(800);
         String html = (String) call(r -> c.snapshot(r)).data.get("html");
         String why = "page focus " + attr(html, "data-has-focus") + ", focus events " + attr(html, "data-focus-events") + ", slide '" + slideClass(html) + "'";
+        assertEquals("the watch-only view has no input focus (" + why + ")", "false", attr(html, "data-has-focus"));
         assertEquals("one focus event reached the Customer ID field (" + why + ")", "1", attr(html, "data-focus-events"));
         assertFalse("step 2 opened (" + why + ")", slideClass(html).contains("slide-collapsed"));
         assertNull("the password is drawn now and is typed", call(r -> c.fill("#password", SECRET, g, r)).code);
-        // A field that already holds focus gets no second focus event, as with a person's tap.
+        // Each fill delivers the focus a tap would: in an unfocused page even a field that already
+        // holds focus never had an event for it.
         assertNull(call(r -> c.fill("#username", "demo-user", g, r)).code);
         assertNull(call(r -> c.fill("#username", "demo-user", g, r)).code);
         SystemClock.sleep(300);
         html = (String) call(r -> c.snapshot(r)).data.get("html");
-        assertEquals("2", attr(html, "data-focus-events"));
+        assertEquals("3", attr(html, "data-focus-events"));
+        // A field the page focused by itself (no event in an unfocused page) still gets its focus event.
+        assertNull(call(r -> c.click("#focus-pre", g, r)).code);
+        SystemClock.sleep(200);
+        assertEquals("the page's own focus() fired no event", "0", attr((String) call(r -> c.snapshot(r)).data.get("html"), "data-pre-events"));
+        assertNull(call(r -> c.fill("#pre", "x", g, r)).code);
+        SystemClock.sleep(200);
+        assertEquals("1", attr((String) call(r -> c.snapshot(r)).data.get("html"), "data-pre-events"));
         // Nothing was submitted: still the sign-in page.
         assertTrue(String.valueOf(call(r -> c.snapshot(r)).data.get("url")).endsWith("two-step.html"));
         screenshot("plugin-two-step-opened");

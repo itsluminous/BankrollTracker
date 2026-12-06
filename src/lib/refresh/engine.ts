@@ -921,7 +921,7 @@ export class RefreshEngine {
     if (form.captcha && captchaValue !== null) fields.push([form.captcha.input, captchaValue, 'Fill CAPTCHA', 'captcha']);
     for (const [selector, value, label, key] of fields) {
       // A password the page draws only after the first step of its sign-in: wait for that step.
-      if (key === 'password' && form.passwordStep) await this.awaitPasswordStep(ctx, form.passwordStep);
+      if (key === 'password' && form.passwordStep && !(await this.awaitPasswordStep(ctx, form.passwordStep, state))) return;
       const opts = key === 'password' ? { countPassword: true, shown: form.passwordStep?.shown } : {};
       const ok = await this.fillOnSamePage(ctx, state, selector, value, label, opts);
       if (!ok) return; // the page changed under us; the next round looks at it again
@@ -939,16 +939,22 @@ export class RefreshEngine {
 
   /**
    * A sign-in whose password shows only after its first step (LoginForm.passwordStep): waits,
-   * bounded, until the step shows on the page, then for its opening animation. A step that never
-   * opens ends the login step as layout_changed before the password is counted or typed.
+   * bounded, until the step shows on the page, then for its opening animation. Returns false when
+   * the page moved on meanwhile (the next round looks at it). A step that never opens on the
+   * unchanged page ends the login step as layout_changed before the password is counted or typed.
    */
-  private async awaitPasswordStep(ctx: StepCtx, step: NonNullable<LoginForm['passwordStep']>): Promise<void> {
+  private async awaitPasswordStep(ctx: StepCtx, step: NonNullable<LoginForm['passwordStep']>, expect: PageState): Promise<boolean> {
     if (typeof step.shown !== 'string' || step.shown === '') fail('layout_changed');
     this.act(ctx, 'Wait for the password field');
     const open = await this.host.waitFor({ kind: 'selector', selector: step.shown }, Math.min(PASSWORD_STEP_WAIT_MS, this.opts.userWaitMs), ctx.run.signal);
-    if (!open) fail('layout_changed');
+    if (!open) {
+      await this.settle(ctx);
+      if (!SAME((await this.read(ctx)).state, expect)) return false;
+      fail('layout_changed');
+    }
     const settle = typeof step.settleMs === 'number' && Number.isFinite(step.settleMs) ? Math.min(Math.max(0, step.settleMs), MAX_PASSWORD_STEP_SETTLE_MS) : 0;
     if (settle > 0) await this.clock.sleep(settle, ctx.run.signal);
+    return true;
   }
 
   /** CAPTCHA tries per window: the engine's cap, lowered by the adapter when its bank needs fewer. */
@@ -1208,13 +1214,11 @@ export class RefreshEngine {
       await this.host.fill(selector, value, this.guard(ctx, now.state), ctx.run.signal);
     } catch (e) {
       // Refused before anything was typed: the vault could not give the password (locked, or the
-      // row unreadable), the bank page was not on screen, the field is missing or not drawn, or the
-      // page changed or a blocker showed. No password reached the page, so the count is taken back.
-      // Any other failure (a lost bridge, an abort while the host typed) keeps it.
-      if (
-        opts.countPassword &&
-        (e instanceof SecretUnavailableError || e instanceof NotOnScreenError || e instanceof TargetRefusedError || e instanceof PageChangedError)
-      ) {
+      // row unreadable), the bank page was not on screen, or the field is missing or not drawn. No
+      // password reached the page, so the count is taken back. Any other failure keeps it: a lost
+      // bridge or an abort while the host typed, and PageChangedError too, since native also
+      // reports a script result lost to a navigation that way, which can come after the typing.
+      if (opts.countPassword && (e instanceof SecretUnavailableError || e instanceof NotOnScreenError || e instanceof TargetRefusedError)) {
         await this.uncountPasswordSubmit(ctx, wasCounted);
       }
       if (!(e instanceof PageChangedError)) throw e;

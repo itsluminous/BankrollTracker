@@ -12,7 +12,7 @@ input{width:100%;box-sizing:border-box;padding:10px;font-size:16px;border:2px so
 .slide-grid>*{overflow:hidden}
 .note{font-size:12px;color:#555;margin-top:10px}
 </style></head>
-<body data-focus-events="0" data-has-focus="" data-trap-typed="0">
+<body data-focus-events="0" data-has-focus="" data-trap-typed="0" data-pre-events="0">
 <header>TEST BANK (local page, not a real bank)</header>
 <main>
 <form id="kc-form-login" action="otp.html" method="get">
@@ -23,6 +23,8 @@ input{width:100%;box-sizing:border-box;padding:10px;font-size:16px;border:2px so
   </div>
   <input id="kc-login" type="submit" value="Login">
 </form>
+<label for="pre">A field the page focuses by itself</label><input id="pre" name="pre" autocomplete="off">
+<button id="focus-pre" type="button" onclick="document.getElementById('pre').focus()">Page focuses the field</button>
 <label for="trap">A field whose focus shows a security prompt</label><input id="trap" name="trap" autocomplete="off">
 <div id="reset-modal" role="dialog" aria-modal="true" hidden><p>Please reset your password</p></div>
 <p class="note">Served from the test APK. The script below is HDFC's step-2 logic (loginController, global.min.js): focusing the
@@ -38,6 +40,8 @@ Customer ID field opens the password slide.</p>
     b = b && b.classList.contains('slide-grid') && b.classList.contains('slide-collapsed');
     a.classList.contains('login-username-field') && b && u(false);
   });
+  var pre = document.getElementById('pre');
+  pre.addEventListener('focus', function () { document.body.setAttribute('data-pre-events', String(Number(document.body.getAttribute('data-pre-events')) + 1)); });
   var t = document.getElementById('trap');
   t.addEventListener('focus', function () { document.getElementById('reset-modal').hidden = false; });
   t.addEventListener('input', function () { document.body.setAttribute('data-trap-typed', String(t.value.length)); });

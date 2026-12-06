@@ -212,8 +212,23 @@ describe('the engine pre-check refuses a target that is not drawn, as native doe
   it('a password whose step shows an inline opacity 0: layout_changed before the host is asked, nothing counted', async () => {
     const step1 = opened(RAW).replace('id="passwordGrp"', 'id="passwordGrp" style="opacity:0"');
     const t = target('auto');
-    const r = adapterRig({ adapter: hdfcAdapter, host: (c) => hdfcHost(c, t.id, { step1, opensOnFill: false, Host: FakeHost }), logins: [t], options: OPTIONS });
+    const asked: string[] = [];
+    const r = adapterRig({
+      adapter: hdfcAdapter,
+      host: (c) => {
+        const h = hdfcHost(c, t.id, { step1, opensOnFill: false, Host: FakeHost });
+        const fill = h.fill.bind(h);
+        h.fill = async (selector, value, guard, signal) => {
+          asked.push(selector);
+          return fill(selector, value, guard, signal);
+        };
+        return h;
+      },
+      logins: [t],
+      options: OPTIONS,
+    });
     const summary = await r.run();
+    expect(asked).toEqual([SEL_USER]);
     expect(stepCodes(summary)[0]).toBe('login=failed(layout_changed)');
     expect(fills(r.host)).toEqual([SEL_USER]);
     expect(await refused(r, t.id)).toBe(0);
@@ -248,13 +263,22 @@ describe('a native refusal before anything was typed is layout_changed and not a
       logins: [t],
       options: OPTIONS,
     });
+    const written: number[] = [];
+    const set = r.store.setLoginPolicy.bind(r.store);
+    r.store.setLoginPolicy = async (p) => {
+      if (p.bankLoginId === t.id && p.loginAttempts) written.push(p.loginAttempts.refusedSubmits);
+      return set(p);
+    };
     const summary = await r.run();
-    return { r, code: stepCodes(summary)[0], refused: await refused(r, t.id) };
+    return { r, code: stepCodes(summary)[0], refused: await refused(r, t.id), written };
   };
 
   it('NOT_ACTIONABLE on the password fill: layout_changed, the counted submit is taken back', async () => {
-    const { r, code, refused: n } = await run('auto', { op: 'fill', selector: SEL_PASS, error: () => new TargetRefusedError('NOT_ACTIONABLE') });
+    const { r, code, refused: n, written } = await run('auto', { op: 'fill', selector: SEL_PASS, error: () => new TargetRefusedError('NOT_ACTIONABLE') });
     expect(code).toBe('login=failed(layout_changed)');
+    // Counted (written) before the host was asked, then taken back; never above one.
+    expect(written.slice(-2)).toEqual([1, 0]);
+    expect(Math.max(...written)).toBe(1);
     expect(n).toBe(0);
     expect(r.host.clicks()).toEqual([]);
   });
@@ -272,12 +296,13 @@ describe('a native refusal before anything was typed is layout_changed and not a
     expect(n).toBe(1);
   });
 
-  it('a password fill the host refused on the unchanged page (PAGE_CHANGED: a blocker showed) stops and is not counted', async () => {
+  it('PAGE_CHANGED on the password fill keeps the count (native also reports a result lost after typing that way) and stops', async () => {
     const { r, code, refused: n } = await run('auto', { op: 'fill', selector: SEL_PASS, error: () => new PageChangedError() });
+    // The sign-in page's always-present session-alert wrapper matches the blockers: the engine stops, untried again.
     expect(code).toBe('login=failed(layout_changed)');
     expect(fills(r.host)).toEqual([SEL_USER]);
     expect(r.host.clicks()).toEqual([]);
-    expect(n).toBe(0);
+    expect(n).toBe(1);
   });
 });
 
