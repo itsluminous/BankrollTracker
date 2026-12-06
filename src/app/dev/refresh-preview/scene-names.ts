@@ -2,6 +2,10 @@
 export const SCENES = [
   'idle',
   'progress',
+  /** The run in progress with the Steps drawer open under the bar. */
+  'steps',
+  /** The app typing the login: the page is locked for that moment and the bar says so. */
+  'login-locked',
   'captcha',
   'otp-manual',
   'otp-autofill',

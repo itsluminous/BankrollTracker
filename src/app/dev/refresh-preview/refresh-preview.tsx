@@ -109,7 +109,7 @@ function makeDeps(scene: Scene, clock: FakeClock, store: MemoryRefreshStore, pag
   const sc: PreviewScenario =
     scene === 'security'
       ? { captcha: false, otp: false, landing: '/app/welcome' }
-      : scene === 'timeout' || scene === 'progress' || scene === 'unlocked-progress' || scene === 'vault-locked'
+      : scene === 'timeout' || scene === 'progress' || scene === 'steps' || scene === 'login-locked' || scene === 'unlocked-progress' || scene === 'vault-locked'
         ? { captcha: false }
         : locking
           ? { wrongPasswordFor: ['login-pnb'] }
@@ -123,6 +123,14 @@ function makeDeps(scene: Scene, clock: FakeClock, store: MemoryRefreshStore, pag
       const lockBefore =
         scene === 'vault-locked' && pv ? (ref: SecretRef) => ref.bankLoginId !== logins[0].id && pv.vault.current?.lock() : undefined;
       const h = previewHost(clock, pages, logins, sc, pv ? lockAware(secrets, lockBefore) : undefined);
+      if (scene === 'login-locked') {
+        // A bank slow to answer the Log In tap, so the locked moment holds for the screenshot.
+        const click = h.click.bind(h);
+        h.click = async (selector, guard, signal) => {
+          if (selector === '#login-btn') await clock.sleep(600_000, signal);
+          return click(selector, guard, signal);
+        };
+      }
       onHost(h);
       return h;
     },
@@ -211,7 +219,14 @@ async function drive(scene: Scene, clock: FakeClock, ctl: () => RefreshControlle
       );
       return;
     case 'progress':
+    case 'steps':
       await until(() => document.querySelector('iframe')?.getAttribute('srcdoc')?.includes('accounts-table') === true, answer(['login-hdfc'], ['otp']));
+      if (scene === 'steps') {
+        ([...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent?.trim() === 'Steps') as HTMLButtonElement | undefined)?.click();
+      }
+      return;
+    case 'login-locked':
+      await until(() => viewOf(c())?.pageLocked === true);
       return;
     case 'captcha':
       await until(() => viewOf(c())?.prompt?.kind === 'captcha');
