@@ -305,14 +305,20 @@ function dialogStep(doc: Document): Action | Stage | null {
 
 /**
  * The Account Summary item's own link as an absolute URL, or null. Only a link to PNB's menu
- * address on the Retail site counts (https, same origin, path /corp/Finacle), resolved against the
- * page's URL; there must be exactly one such item. Anything else (no href, javascript:, another
- * site or path, credentials in the URL, two items) is null and the item is clicked as before.
+ * address on the Retail site counts (https, same origin, path /corp/Finacle, a query), resolved
+ * against the page's URL, on an <a> whose markup does not hide it (hidden, inert, aria-hidden or an
+ * inline display:none on it or an ancestor; a CSS rule such as PNB's :hover panel is not markup).
+ * When the page holds the item more than once (a second copy of the menu), every copy must pass and
+ * the first is used. Anything else is null and the item is clicked as before.
  */
 export function summaryLink(doc: Document, pageUrl: string): string | null {
-  const items = doc.querySelectorAll(SEL.accountSummaryItem);
-  if (items.length !== 1 || items[0].tagName !== 'A') return null;
-  const href = items[0].getAttribute('href');
+  const items = Array.from(doc.querySelectorAll(SEL.accountSummaryItem));
+  if (items.length === 0) return null;
+  const links = items.map((el) => (el.tagName === 'A' && isActionable(el) ? menuLink(el.getAttribute('href'), pageUrl) : null));
+  return links.every((l) => l !== null) ? links[0] : null;
+}
+
+function menuLink(href: string | null, pageUrl: string): string | null {
   if (!href || !href.trim()) return null;
   let u: URL;
   try {

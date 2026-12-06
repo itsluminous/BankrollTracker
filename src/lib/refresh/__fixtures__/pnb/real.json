@@ -1,5 +1,5 @@
 {
-  "_real": "REAL pages of PNB, saved 2026-12-06 with scripts, comments, handlers, frame sources, field values and session tokens removed. landing and login-userid: load-only probe (nothing typed, clicked or submitted). login-password: reached by typing a User ID and pressing Continue once (no password, no CAPTCHA, nothing submitted after the User ID); the User ID shown, the personal security image and phrase, and the session's CAPTCHA picture are replaced. Unlike expected.json, which is synthetic, these are what PNB served. The OTP and logged-in pages have never been seen and are not here.",
+  "_real": "REAL pages of PNB, saved 2026-12-06 with scripts, comments, handlers, frame sources, field values and session tokens removed. landing and login-userid: load-only probe (nothing typed, clicked or submitted). login-password: reached by typing a User ID and pressing Continue once (no password, no CAPTCHA, nothing submitted after the User ID); the User ID shown, the personal security image and phrase, and the session's CAPTCHA picture are replaced. Unlike expected.json, which is synthetic, these are what PNB served. The OTP page and whole logged-in pages have never been seen and are not here; see `fragments` for the one logged-in piece.",
   "pages": [
     {
       "file": "real/landing.html",
@@ -15,6 +15,14 @@
       "file": "real/login-password.html",
       "url": "https://iretail.pnb.bank.in/corp/AuthenticationController",
       "title": "PNB E-Banking:Existing users login"
+    }
+  ],
+  "fragments": [
+    {
+      "file": "real/home-menu.html",
+      "source": "the menu bar element of PNB's logged-in dashboard, copied by kupraki from desktop Chrome on 2026-12-06 (Inspect, Copy outerHTML), plus three rules quoted from PNB's public L001/consumer/theme/new_style_HW.css",
+      "scrubbed": "every bwayparam session token replaced by SCRUBBED-<link id>; top items other than Manage Accounts cut to their link and an empty panel; the menu held no names or numbers",
+      "pageUrl": "not recorded; its links are relative (Finacle?bwayparam=...), so the page is taken to be under /corp/ like the login pages"
     }
   ]
 }

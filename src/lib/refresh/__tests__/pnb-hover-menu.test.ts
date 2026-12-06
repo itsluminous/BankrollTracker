@@ -144,10 +144,25 @@ describe('summaryLink: only PNB\'s own menu address', () => {
     expect(summaryLink(doc(href), page)).toBeNull();
   });
 
-  it('two items, or an item that is not a link: null', () => {
-    expect(summaryLink(doc('Finacle?a=1', '<li><a id="Account-Details_Account-Summary" href="Finacle?a=2">x</a></li>'), page)).toBeNull();
+  it('two copies of the menu: the first link when every copy is a menu link, else null', () => {
+    expect(summaryLink(doc('Finacle?a=1', '<li><a id="Account-Details_Account-Summary" href="Finacle?a=2">x</a></li>'), page)).toBe(`${PNB}/corp/Finacle?a=1`);
+    expect(summaryLink(doc('Finacle?a=1', '<li><a id="Account-Details_Account-Summary" href="https://evil.example/x?a=2">x</a></li>'), page)).toBeNull();
+  });
+
+  it('an item that is not a link: null', () => {
     const span = new DOMParser().parseFromString('<span id="Account-Details_Account-Summary">x</span>', 'text/html');
     expect(summaryLink(span, page)).toBeNull();
+  });
+
+  it.each([
+    ['hidden', '<li hidden>'],
+    ['inert', '<li inert>'],
+    ['aria-hidden', '<li aria-hidden="true">'],
+    ['inline display:none', '<li style="display: none">'],
+    ['inline visibility:hidden', '<li style="visibility:hidden">'],
+  ])('a link its markup hides (%s on an ancestor): null', (_n, li) => {
+    const d = new DOMParser().parseFromString(`<ul>${li}<a id="Account-Details_Account-Summary" href="Finacle?a=1">x</a></li></ul>`, 'text/html');
+    expect(summaryLink(d, page)).toBeNull();
   });
 
   it('on the real menu page: the summary link, so the adapter navigates instead of clicking', () => {
