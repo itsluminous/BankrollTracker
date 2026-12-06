@@ -482,6 +482,40 @@ public class BankWebViewInstrumentedTest {
         waitFor("otp.html");
     }
 
+    /** Whether the field holds at least n characters, waiting up to timeoutMs (the native check reads no value). */
+    private boolean holds(String selector, int n, long timeoutMs) throws Exception {
+        Res r = call(x -> c.waitFilled(selector, n, timeoutMs, x));
+        return r.data != null && Boolean.TRUE.equals(r.data.get("ok"));
+    }
+
+    /**
+     * Keys too: a person typing into a bank field on the shared page reaches it, but once the app
+     * takes the login lock their keys do not (the field loses focus and the keyboard closes), so
+     * nothing they type can mix into a value the app types.
+     */
+    @Test
+    public void theLoginLockKeepsThePersonsKeysOutOfTheBankPage() throws Exception {
+        assertNull(call(r -> c.setLoginLock(false, r)).code);
+        open("keys.html");
+        waitFor("keys.html");
+        onMain(() -> c.setBounds(new int[] {20, 120, 300, 300}));
+        onMain(() -> c.setInteractive(true));
+        SystemClock.sleep(500);
+        tapCss(20, 120, 300, 300);
+        SystemClock.sleep(800);
+        android.app.Instrumentation inst = InstrumentationRegistry.getInstrumentation();
+        inst.sendStringSync("ab");
+        assertTrue("shared: the person's keys reach the field", holds("#k", 2, 3000));
+        assertNull(call(r -> c.setLoginLock(true, r)).code);
+        inst.sendStringSync("cdef");
+        assertFalse("locked: none of the person's keys reach the field", holds("#k", 3, 1500));
+        assertNull(call(r -> c.setLoginLock(false, r)).code);
+        tapCss(20, 120, 300, 300);
+        SystemClock.sleep(800);
+        inst.sendStringSync("g");
+        assertTrue("released: the page is the person's again", holds("#k", 3, 3000));
+    }
+
     private static String attr(String html, String name) {
         java.util.regex.Matcher m = java.util.regex.Pattern.compile(name + "=\"([^\"]*)\"").matcher(html);
         return m.find() ? m.group(1) : null;
