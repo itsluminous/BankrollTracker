@@ -116,9 +116,30 @@ public final class ScriptBuilder {
     }
 
     /**
+     * Focuses the target as a person's tap would. The watch-only bank view never holds input focus
+     * (TouchGateLayout blocks it), and Chromium then moves document.activeElement on focus() but
+     * fires no focus event, so a page that reacts to focus never sees it (HDFC opens its password
+     * step from the Customer ID field's focus listener). Only while the page lacks focus, and only
+     * when focus really moved to the target, the script sends the events a tap sends: blur and
+     * focusout on the element that held focus, then focus and focusin on the target. A page that
+     * has focus gets the browser's own events, never a second set. Then the page is checked again
+     * (same document, no blocker showing, target still actionable): a focus listener that showed a
+     * prompt stops the fill before anything is typed.
+     */
+    static final String FOCUS =
+        "var pa=document.activeElement,hf=document.hasFocus();el.focus();"
+            + "if(!hf&&pa!==el&&document.activeElement===el){var pr=(pa&&pa!==document.body&&pa.nodeType===1)?pa:null;"
+            + "if(pr){pr.dispatchEvent(new FocusEvent('blur',{relatedTarget:el}));pr.dispatchEvent(new FocusEvent('focusout',{bubbles:true,relatedTarget:el}));}"
+            + "el.dispatchEvent(new FocusEvent('focus',{relatedTarget:pr}));el.dispatchEvent(new FocusEvent('focusin',{bubbles:true,relatedTarget:pr}));"
+            + "if(location.origin!==A.o||String(performance.timeOrigin)!==A.d)return {e:'PAGE_CHANGED'};"
+            + "for(var fi=0;fi<A.b.length;fi++){var fm=document.querySelectorAll(A.b[fi]);for(var fj=0;fj<fm.length;fj++){if(shows(fm[fj]))return {e:'PAGE_CHANGED'};}}"
+            + "if(!el.isConnected||!act(el))return {e:'NOT_ACTIONABLE'};}";
+
+    /**
      * Sets the value of one text field through the native setter and fires input, change and a
      * keyup with no key (pages that enable their submit button on a key release, as PNB's User ID
-     * page does, see it as typed; no Enter or other key is sent, so nothing is submitted).
+     * page does, see it as typed; no Enter or other key is sent, so nothing is submitted). The
+     * field is focused first as a tap would focus it ({@link #FOCUS}).
      */
     public static String fill(String origin, String docToken, String selector, String value, List<String> blockers,
                               List<String> allowedOrigins) {
@@ -133,7 +154,7 @@ public final class ScriptBuilder {
                 + "if(!formOk(el))return {e:'OUT_OF_SCOPE'};"
                 + "var p=tag==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;"
                 + "var set=Object.getOwnPropertyDescriptor(p,'value').set;"
-                + "el.focus();set.call(el,A.v);A.v=null;"
+                + FOCUS + "set.call(el,A.v);A.v=null;"
                 + "el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));"
                 + "el.dispatchEvent(new KeyboardEvent('keyup',{bubbles:true}));"
                 + "return {ok:true};";

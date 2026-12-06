@@ -423,6 +423,54 @@ public class BankWebViewInstrumentedTest {
         assertFalse(c.isInteractive());
     }
 
+    private static String attr(String html, String name) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(name + "=\"([^\"]*)\"").matcher(html);
+        return m.find() ? m.group(1) : null;
+    }
+
+    private static String slideClass(String html) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("class=\"([^\"]*)\" id=\"password-slide-wrapper\"").matcher(html);
+        return m.find() ? m.group(1) : null;
+    }
+
+    /**
+     * HDFC's sign-in is two-step: its page opens the password slide (opacity 0 until then) from the
+     * Customer ID field's focus event. The watch-only bank view never holds input focus, so the
+     * page's own focus() fires no event there; the fill must still deliver the focus a tap would,
+     * or the password stays undrawn and the next fill is refused NOT_ACTIONABLE.
+     */
+    @Test
+    public void fillDeliversTheFocusThatOpensATwoStepSignIn() throws Exception {
+        open("two-step.html");
+        Map<String, Object> snap = waitFor("two-step.html");
+        assertFalse(c.isInteractive());
+        WindowState.Guard g = guardOf(snap, Collections.<String>emptyList());
+        assertEquals("step 2 is closed at load: the password is not drawn", Codes.NOT_ACTIONABLE, call(r -> c.fill("#password", SECRET, g, r)).code);
+        assertNull(call(r -> c.fill("#username", "demo-user", g, r)).code);
+        SystemClock.sleep(800);
+        String html = (String) call(r -> c.snapshot(r)).data.get("html");
+        String why = "page focus " + attr(html, "data-has-focus") + ", focus events " + attr(html, "data-focus-events") + ", slide '" + slideClass(html) + "'";
+        assertEquals("one focus event reached the Customer ID field (" + why + ")", "1", attr(html, "data-focus-events"));
+        assertFalse("step 2 opened (" + why + ")", slideClass(html).contains("slide-collapsed"));
+        assertNull("the password is drawn now and is typed", call(r -> c.fill("#password", SECRET, g, r)).code);
+        // A field that already holds focus gets no second focus event, as with a person's tap.
+        assertNull(call(r -> c.fill("#username", "demo-user", g, r)).code);
+        assertNull(call(r -> c.fill("#username", "demo-user", g, r)).code);
+        SystemClock.sleep(300);
+        html = (String) call(r -> c.snapshot(r)).data.get("html");
+        assertEquals("2", attr(html, "data-focus-events"));
+        // Nothing was submitted: still the sign-in page.
+        assertTrue(String.valueOf(call(r -> c.snapshot(r)).data.get("url")).endsWith("two-step.html"));
+        screenshot("plugin-two-step-opened");
+        // A focus listener that shows a security prompt stops the fill before anything is typed.
+        WindowState.Guard reset = guardOf(snap, Collections.singletonList("#reset-modal"));
+        assertEquals(Codes.PAGE_CHANGED, call(r -> c.fill("#trap", SECRET, reset, r)).code);
+        SystemClock.sleep(300);
+        html = (String) call(r -> c.snapshot(r)).data.get("html");
+        assertEquals("the prompt showed, nothing was typed", "0", attr(html, "data-trap-typed"));
+        assertFalse(html.contains("<div id=\"reset-modal\" role=\"dialog\" aria-modal=\"true\" hidden"));
+    }
+
     @Test
     public void refusesToActWhileTheBankPageIsHiddenOrTiny() throws Exception {
         open("login.html");

@@ -206,6 +206,36 @@ public class BankWebViewCoreTest {
     }
 
     @Test
+    public void fillFocusesAsATapWouldOnlyWhileThePageLacksFocusAndChecksAgainBeforeTyping() {
+        List<String> b = Collections.singletonList(".modal");
+        String fill = ScriptBuilder.fill("https://bank.example", "1", "#a", "v", b, ORIGINS);
+        String focus = ScriptBuilder.FOCUS;
+        assertTrue(fill.contains(focus));
+        // The focus (and its events) come after every check and before the value is set.
+        assertTrue(fill.indexOf("if(!formOk(el))return {e:'OUT_OF_SCOPE'}") < fill.indexOf(focus));
+        assertTrue(fill.indexOf(focus) + focus.length() == fill.indexOf("set.call(el,A.v);A.v=null;"));
+        // Events are sent only when the page has no focus and focus really moved to the target.
+        assertTrue(focus.startsWith("var pa=document.activeElement,hf=document.hasFocus();el.focus();if(!hf&&pa!==el&&document.activeElement===el){"));
+        // A tap's order: blur and focusout on the old element, then focus and focusin on the target.
+        int blur = focus.indexOf("new FocusEvent('blur'");
+        int focusout = focus.indexOf("new FocusEvent('focusout',{bubbles:true");
+        int onFocus = focus.indexOf("new FocusEvent('focus',");
+        int focusin = focus.indexOf("new FocusEvent('focusin',{bubbles:true");
+        assertTrue(blur > 0 && focusout > blur && onFocus > focusout && focusin > onFocus);
+        // After the page's focus listeners ran: same document, no blocker showing, target still actionable.
+        int recheck = focus.indexOf("String(performance.timeOrigin)!==A.d");
+        assertTrue(recheck > focusin);
+        assertTrue(focus.indexOf("if(shows(fm[fj]))return {e:'PAGE_CHANGED'}") > recheck);
+        assertTrue(focus.endsWith("if(!el.isConnected||!act(el))return {e:'NOT_ACTIONABLE'};}"));
+        // Nothing is typed, clicked or submitted by the focus step, and no key is sent.
+        for (String banned : new String[] {"click(", "submit", "KeyboardEvent", "addEventListener", "A.v"}) {
+            assertFalse(banned, focus.contains(banned));
+        }
+        // Click is unchanged: it does not focus.
+        assertFalse(ScriptBuilder.click("https://bank.example", "1", "#a", b, ORIGINS).contains("FocusEvent"));
+    }
+
+    @Test
     public void snapshotStripsScriptsAndSensitiveValues() {
         String s = ScriptBuilder.snapshot("https://bank.example");
         assertTrue(s.contains("querySelectorAll('script')"));

@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Test Bank - Two-step sign-in</title>
+<style>
+body{font-family:sans-serif;margin:0;background:#f5f6fa;color:#1a237e}
+header{background:#1a237e;color:#fff;padding:14px 16px;font-weight:bold}
+main{padding:16px}
+label{display:block;margin-top:10px}
+input{width:100%;box-sizing:border-box;padding:10px;font-size:16px;border:2px solid #1a237e}
+/* HDFC's own rules for its two-step sign-in (global.min.css on now.hdfc.bank.in, public). */
+.slide-grid{display:grid;grid-template-rows:1fr;-webkit-transition:grid-template-rows .35s ease,opacity .35s ease;transition:grid-template-rows .35s ease,opacity .35s ease;opacity:1}
+.slide-grid.slide-collapsed{grid-template-rows:0fr;opacity:0}
+.slide-grid>*{overflow:hidden}
+.note{font-size:12px;color:#555;margin-top:10px}
+</style></head>
+<body data-focus-events="0" data-has-focus="" data-trap-typed="0">
+<header>TEST BANK (local page, not a real bank)</header>
+<main>
+<form id="kc-form-login" action="otp.html" method="get">
+  <label for="username">Customer ID</label>
+  <input id="username" class="login-username-field" name="username" aria-label="Enter Customer ID/User ID" autocomplete="off">
+  <div class="login-step-2 slide-grid slide-collapsed" id="password-slide-wrapper">
+    <div><label for="password">Password</label><input id="password" name="password" aria-label="Enter Password" type="password"></div>
+  </div>
+  <input id="kc-login" type="submit" value="Login">
+</form>
+<label for="trap">A field whose focus shows a security prompt</label><input id="trap" name="trap" autocomplete="off">
+<div id="reset-modal" role="dialog" aria-modal="true" hidden><p>Please reset your password</p></div>
+<p class="note">Served from the test APK. The script below is HDFC's step-2 logic (loginController, global.min.js): focusing the
+Customer ID field opens the password slide.</p>
+</main>
+<script>
+(function () {
+  function u(a) { document.querySelectorAll('.login-step-2').forEach(function (g) { g.classList.toggle('slide-collapsed', a); }); }
+  var a = document.getElementById('username');
+  a.addEventListener('focus', function () {
+    document.body.setAttribute('data-focus-events', String(Number(document.body.getAttribute('data-focus-events')) + 1));
+    var b = document.getElementById('password-slide-wrapper');
+    b = b && b.classList.contains('slide-grid') && b.classList.contains('slide-collapsed');
+    a.classList.contains('login-username-field') && b && u(false);
+  });
+  var t = document.getElementById('trap');
+  t.addEventListener('focus', function () { document.getElementById('reset-modal').hidden = false; });
+  t.addEventListener('input', function () { document.body.setAttribute('data-trap-typed', String(t.value.length)); });
+  setInterval(function () { document.body.setAttribute('data-has-focus', String(document.hasFocus())); }, 50);
+})();
+</script>
+</body></html>
