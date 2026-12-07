@@ -44,10 +44,10 @@ logger.lifecycle(releaseSigningConfigured
     : 'release signing: not configured (release build is unsigned)')
 
 android {
-    namespace = "app.bankrolltracker"
+    namespace = "com.itsluminous.bankroll"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "app.bankrolltracker"
+        applicationId "com.itsluminous.bankroll"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode appVersionCode

@@ -1,6 +1,6 @@
 /**
  * Keeps the phone's screen on while a refresh runs, through the app's own
- * ScreenAwake Capacitor plugin (android/app/src/main/java/app/bankrolltracker/
+ * ScreenAwake Capacitor plugin (android/app/src/main/java/com/itsluminous/bankroll/
  * screenawake). It sets the window flag FLAG_KEEP_SCREEN_ON, which needs no
  * permission and stops only the screen timeout: the power button still turns
  * the screen off.

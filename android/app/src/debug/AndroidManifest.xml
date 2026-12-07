@@ -12,7 +12,7 @@
             android:exported="false"
             android:label="@string/probe_label"
             android:process=":probe"
-            android:taskAffinity="app.bankrolltracker.probe"
+            android:taskAffinity="com.itsluminous.bankroll.probe"
             android:theme="@android:style/Theme.Material.Light.DarkActionBar"
             android:windowSoftInputMode="adjustResize" />
 

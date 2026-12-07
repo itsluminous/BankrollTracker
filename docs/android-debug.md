@@ -57,7 +57,13 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 signed with the debug key of the machine that built it (`~/.android/debug.keystore`),
 so Android refuses to install it over a release build or a debug build from
 another machine (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`): uninstall that first
-with `adb uninstall app.bankrolltracker`, which deletes the app's data.
+with `adb uninstall com.itsluminous.bankroll`, which deletes the app's data.
+
+Up to 0.1.8 the app id was `app.bankrolltracker`. From 0.1.9 it is
+`com.itsluminous.bankroll`, which Android treats as a different app: it
+installs next to the old one and starts empty (sign in and unlock the vault
+again). Once the new app works, remove the old one from the phone's settings
+or with `adb uninstall app.bankrolltracker`.
 
 ## From GitHub Actions
 

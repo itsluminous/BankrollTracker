@@ -2,6 +2,6 @@
 <resources>
     <string name="app_name">Balance Tracker</string>
     <string name="title_activity_main">Balance Tracker</string>
-    <string name="package_name">app.bankrolltracker</string>
-    <string name="custom_url_scheme">app.bankrolltracker</string>
+    <string name="package_name">com.itsluminous.bankroll</string>
+    <string name="custom_url_scheme">com.itsluminous.bankroll</string>
 </resources>

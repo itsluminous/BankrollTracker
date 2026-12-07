@@ -1,6 +1,6 @@
 /**
- * The native BankWebView Capacitor plugin (android/app/src/main/java/app/
- * bankrolltracker/bankwebview). Only CapacitorRefreshHost talks to it.
+ * The native BankWebView Capacitor plugin (android/app/src/main/java/com/
+ * itsluminous/bankroll/bankwebview). Only CapacitorRefreshHost talks to it.
  *
  * Every rejection carries a fixed `code` (see NativeErrorCode) and a message
  * equal to the code, never a value, URL or page text.

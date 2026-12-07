@@ -21,6 +21,6 @@ public class ExampleInstrumentedTest {
         // Context of the app under test.
         Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
 
-        assertEquals("app.bankrolltracker", appContext.getPackageName());
+        assertEquals("com.itsluminous.bankroll", appContext.getPackageName());
     }
 }

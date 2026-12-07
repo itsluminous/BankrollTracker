@@ -81,7 +81,7 @@ dex_counts() {
       return 1
     fi
     total=$((total + n))
-    probe=$((probe + $(grep -c "Class descriptor  : 'Lapp/bankrolltracker/probe/" "$dump" || true)))
+    probe=$((probe + $(grep -c "Class descriptor  : 'Lcom/itsluminous/bankroll/probe/" "$dump" || true)))
   done < <(find "$dir" -type f -name '*.dex')
   if [ "$files" -eq 0 ]; then
     echo "no dex files matching $pattern in $archive" >&2
@@ -109,7 +109,7 @@ read -r rel_classes rel_probe < <(dex_counts "$release_apk" 'classes*.dex') || {
 rel_launchers=$(grep -c 'android.intent.category.LAUNCHER' <<<"$rel_manifest" || true)
 rel_nsc=$(grep -c 'networkSecurityConfig' <<<"$rel_manifest" || true)
 rel_debuggable=$(grep -c 'debuggable' <<<"$rel_manifest" || true)
-rel_probe_components=$(grep -c -E 'BankProbe|app\.bankrolltracker\.probe' <<<"$rel_manifest" || true)
+rel_probe_components=$(grep -c -E 'BankProbe|com\.itsluminous\.bankroll\.probe' <<<"$rel_manifest" || true)
 assets_dir=$(mktemp -d "$work/assets.XXXXXX")
 unzip -q -o "$release_apk" 'assets/*' -d "$assets_dir" || true
 # grep exits 1 when nothing matches; that is the passing case, not an error.

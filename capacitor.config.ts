@@ -4,7 +4,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 // deliberately no `server` block (no server.url): a web deploy must never be
 // able to change the code that runs inside the Android app.
 const config: CapacitorConfig = {
-  appId: 'app.bankrolltracker',
+  appId: 'com.itsluminous.bankroll',
   appName: 'Balance Tracker',
   webDir: 'out',
   android: {
