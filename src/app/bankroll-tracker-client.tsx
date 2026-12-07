@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { format, isValid, parseISO } from "date-fns";
-import { Home, LineChart, Wallet } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -16,7 +15,6 @@ import { useSupabaseWatchdog } from "@/hooks/use-supabase-watchdog";
 import { DatabaseUnavailable } from "@/components/database-unavailable";
 import { useToast } from "@/hooks/use-toast";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
-import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { Button } from "@/components/ui/button";
@@ -34,6 +32,7 @@ import DataEntryForm from "@/components/data-entry-form";
 import type { Account, DailyRecord } from "@/lib/types";
 import { useTranslation } from "react-i18next";
 import { HeaderMenu } from "@/components/header-menu";
+import { DashboardHeader } from "@/components/dashboard-header";
 import { productionRefreshDeps } from "@/lib/refresh-ui/production-deps";
 import { useDeferredReload } from "@/hooks/use-deferred-reload";
 import { VaultContext } from "@/components/vault/vault-context";
@@ -190,38 +189,12 @@ export default function BankrollTrackerClient() {
 
   return (
     <div className="flex min-h-screen w-full flex-col bg-background">
-      <header className="sticky top-0 z-10 flex h-16 items-center justify-between gap-4 border-b bg-background/80 backdrop-blur-sm px-4 md:px-6">
-        <Link href="/" className="flex items-center gap-2 cursor-pointer">
-          <Wallet className="h-6 w-6 text-primary" />
-          <h1 className="text-xl font-semibold text-foreground">
-            {t('bankroll.balanceTracker')}
-          </h1>
-        </Link>
-        <div className="flex items-center gap-2 md:gap-4">
-          {view === "dashboard" ? (
-            <Button
-              variant="outline"
-              size={isMobile ? "icon" : "default"}
-              onClick={() => setView("trend")}
-              aria-label={isMobile ? t('bankroll.trend') : undefined}
-            >
-              <LineChart className={`h-4 w-4 ${isMobile ? '' : 'mr-2'}`} />
-              {!isMobile && <span>{t('bankroll.trend')}</span>}
-            </Button>
-          ) : (
-            <Button
-              variant="outline"
-              size={isMobile ? "icon" : "default"}
-              onClick={() => setView("dashboard")}
-              aria-label={isMobile ? t('bankroll.dashboard') : undefined}
-            >
-              <Home className={`h-4 w-4 ${isMobile ? '' : 'mr-2'}`} />
-              {!isMobile && <span>{t('bankroll.dashboard')}</span>}
-            </Button>
-          )}
-          <HeaderMenu deps={refreshDeps} onAddByHand={addTodayByHand} onLogout={handleLogout} />
-        </div>
-      </header>
+      <DashboardHeader
+        view={view}
+        onViewChange={setView}
+        isMobile={isMobile}
+        menu={<HeaderMenu deps={refreshDeps} onAddByHand={addTodayByHand} onLogout={handleLogout} />}
+      />
       <main className="flex flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
         {view === "dashboard" ? (
           <div className="grid gap-4 md:gap-8 lg:grid-cols-[1fr]">

@@ -38,7 +38,8 @@ export function HeaderMenu({ deps, onAddByHand, onLogout }: HeaderMenuProps) {
   );
 }
 
-function HeaderMenuButton({ badge, onRefresh, onLogout }: { badge: RefreshBadge; onRefresh: () => void; onLogout: () => void }) {
+/** The 3-dot button and its menu for a given refresh state; HeaderMenu wires it to a live refresh. */
+export function HeaderMenuButton({ badge, onRefresh, onLogout }: { badge: RefreshBadge; onRefresh: () => void; onLogout: () => void }) {
   const { t } = useTranslation();
   const trigger = useRef<HTMLButtonElement>(null);
   // Refresh opens its dialog once the menu has closed and handed focus back to the 3-dot button,
@@ -72,7 +73,7 @@ function HeaderMenuButton({ badge, onRefresh, onLogout }: { badge: RefreshBadge;
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
-        className="w-56"
+        className="min-w-56"
         onCloseAutoFocus={(event) => {
           if (!refreshChosen.current) return;
           refreshChosen.current = false;

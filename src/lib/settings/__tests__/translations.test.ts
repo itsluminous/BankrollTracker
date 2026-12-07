@@ -28,6 +28,7 @@ describe('settings and vault translations', () => {
     ...filesUnder(path.join(ROOT, 'components', 'settings')),
     ...filesUnder(path.join(ROOT, 'components', 'vault')),
     path.join(ROOT, 'app', 'bankroll-tracker-client.tsx'),
+    path.join(ROOT, 'components', 'header-menu.tsx'),
   ];
 
   it('has an English string for every literal key the screens use', () => {
