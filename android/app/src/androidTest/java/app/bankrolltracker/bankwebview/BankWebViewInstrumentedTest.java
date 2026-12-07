@@ -1069,8 +1069,8 @@ public class BankWebViewInstrumentedTest {
 
     @Test
     public void theBanksOwnNoticesAreNotAcceptedFromAnotherOrigin() throws Exception {
-        // Production table (PNB's origin only): the same text from the test origin is left to the person.
-        open("dialog.html?kind=alert&text=" + android.net.Uri.encode("Dear customer, click on OK to proceed."));
+        // Production table (PNB's origin only): text it accepts from PNB is left to the person here.
+        open("dialog.html?kind=alert&text=" + android.net.Uri.encode("1. Challenge Questions. 2. Debit Card. 3. Malware. Click on OK to proceed."));
         waitForEvent("pageDialog:");
         assertFalse(hasEvent("noticeAccepted:"));
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
@@ -1105,8 +1105,9 @@ public class BankWebViewInstrumentedTest {
         waitFor("kind=iframe");
         SystemClock.sleep(3000);
         assertFalse("a frame's alert was accepted as the page's notice", hasEvent("noticeAccepted:"));
-        if (hasEvent("pageDialog:")) InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
-        android.util.Log.i("BankWebViewAlert", "iframe alert: pageDialog=" + hasEvent("pageDialog:"));
+        // The frame's alert did fire, and was left to the person (so this test is not vacuous).
+        assertTrue("the frame's alert never reached the app", hasEvent("pageDialog:"));
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
     }
 
     /** Ending the session while Android shows a page's dialog leaves no dialog over the app. */

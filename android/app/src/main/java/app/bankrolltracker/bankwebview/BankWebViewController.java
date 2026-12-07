@@ -552,6 +552,11 @@ public final class BankWebViewController {
                 return;
             }
             Win w = focused();
+            if (w != null && w.pageDialog) {
+                // Checked before the load state: a dialog raised while the page loads ends the wait too.
+                r.fail(Codes.PAGE_DIALOG);
+                return;
+            }
             String url = w == null ? null : urlOf(w);
             if (w == null || w.state.pending() || !scope.allows(url)) {
                 retryOrTimeout(self[0], end, r);
@@ -887,11 +892,6 @@ public final class BankWebViewController {
         return m;
     }
 
-    /**
-     * Runs one ScriptBuilder script in the window. The script's own result
-     * object is decoded; `{e: code}` fails with that code. The script string
-     * is not kept after this call.
-     */
     /** Delivers at most one answer: the script's, or PAGE_DIALOG when a dialog cut it off. */
     private static final class Once implements Result {
         private final Result r;
@@ -916,6 +916,11 @@ public final class BankWebViewController {
         }
     }
 
+    /**
+     * Runs one ScriptBuilder script in the window. The script's own result
+     * object is decoded; `{e: code}` fails with that code. The script string
+     * is not kept after this call.
+     */
     private void run(Win w, String script, Result result) {
         if (w.pageDialog) {
             result.fail(Codes.PAGE_DIALOG);
@@ -1251,6 +1256,11 @@ public final class BankWebViewController {
             w.running.clear();
             if (w.dialogResult != null) {
                 // One dialog at a time per window; a second one is refused for the page.
+                result.cancel();
+                return true;
+            }
+            if (activity.isFinishing() || activity.isDestroyed()) {
+                // No window to show it in (the activity is going away): the page is answered Cancel.
                 result.cancel();
                 return true;
             }

@@ -61,11 +61,6 @@ export class TargetRefusedError extends Error {
 }
 
 /**
- * The host refused a fill (or a login submit) because the page lock was not held, or could not
- * be taken, at the moment of acting: nothing was typed or tapped, and a SecretRef was not typed.
- * The engine takes back a password submit it counted for that fill.
- */
-/**
  * The bank page showed a dialog the app does not accept by itself (native PAGE_DIALOG): it was left
  * to the person, and that window takes no more reads or actions. The login stops.
  */
@@ -76,6 +71,11 @@ export class PageDialogError extends Error {
   }
 }
 
+/**
+ * The host refused a fill (or a login submit) because the page lock was not held, or could not
+ * be taken, at the moment of acting: nothing was typed or tapped, and a SecretRef was not typed.
+ * The engine takes back a password submit it counted for that fill.
+ */
 export class PageLockError extends Error {
   /** The native code behind it (NOT_LOCKED, or why the lock could not be taken), for diagnosis. Never a value. */
   constructor(readonly code = 'NOT_LOCKED') {

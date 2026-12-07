@@ -48,7 +48,13 @@ final class PageDialogs {
         /** Every {@code required} phrase, plus at least {@code minTopics} of the {@code topics}. */
         static Notice phrases(List<String> required, List<String> topics, int minTopics) {
             if (required.isEmpty() && minTopics < 1) throw new IllegalArgumentException("a notice needs a phrase");
-            return new Notice(null, Collections.unmodifiableList(required), Collections.unmodifiableList(topics), minTopics);
+            return new Notice(null, normaliseAll(required), normaliseAll(topics), minTopics);
+        }
+
+        private static List<String> normaliseAll(List<String> in) {
+            List<String> out = new java.util.ArrayList<>();
+            for (String s : in) out.add(normalise(s));
+            return Collections.unmodifiableList(out);
         }
 
         boolean matches(String text) {
@@ -68,10 +74,11 @@ final class PageDialogs {
     /**
      * PNB Retail's two notices. The locker reminder is its whole text from the logged-in dashboard's
      * own script (2026-12-07 capture). The notice list was seen but not captured verbatim: its OK
-     * line plus two of the topics the capture notes name (challenge questions, debit card, malware).
+     * line plus all three topics the capture notes name (challenge questions, debit card, malware),
+     * so a warning that names one or two of them and ends in the same OK line is shown instead.
      */
     static final PageDialogs BANKS = new PageDialogs(Collections.singletonMap(PNB_RETAIL, Arrays.asList(
-        Notice.phrases(Collections.singletonList("click on ok to proceed"), Arrays.asList("challenge question", "debit card", "malware"), 2),
+        Notice.phrases(Collections.singletonList("click on ok to proceed"), Arrays.asList("challenge question", "debit card", "malware"), 3),
         Notice.exactly("If nomination is not registered in your locker Account, Please contact your branch to register nominee at the earliest: PNB"))));
 
     private final Map<String, List<Notice>> byOrigin;

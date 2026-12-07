@@ -21,8 +21,8 @@ public class PageDialogsTest {
         // The shape of PNB's notice list (capture notes): numbered notices on its topics, then the OK line.
         assertTrue(known("Dear Customer,\n1. Enroll for Challenge Questions.\n2. Block your Debit Card if lost.\n"
             + "3. Beware of malware.\n\nPlease click   on OK to proceed."));
-        // Two of the three topics are enough (the wording of one may differ).
-        assertTrue(known("Never share your debit card PIN. Beware of Malware. Click on OK to proceed."));
+        // Two of the three topics are not: a fraud warning can name two and end in the same OK line.
+        assertFalse(known("Malware detected on your device. Your Debit Card has been blocked. Click on OK to proceed."));
     }
 
     @Test
@@ -77,8 +77,9 @@ public class PageDialogsTest {
 
     @Test
     public void everyRequiredPhraseAndEnoughTopicsMustAppear() {
+        // Phrases are compared as normalised too, whatever case they are written in.
         PageDialogs d = new PageDialogs(Collections.singletonMap("https://a.example", Collections.singletonList(
-            PageDialogs.Notice.phrases(Collections.singletonList("first"), Arrays.asList("x", "y", "z"), 2))));
+            PageDialogs.Notice.phrases(Collections.singletonList("First"), Arrays.asList("x", "Y", "z"), 2))));
         assertTrue(d.isKnownNotice("https://a.example", "FIRST then y and z"));
         assertFalse(d.isKnownNotice("https://a.example", "first and y only"));
         assertFalse(d.isKnownNotice("https://a.example", "x y z without the other"));
