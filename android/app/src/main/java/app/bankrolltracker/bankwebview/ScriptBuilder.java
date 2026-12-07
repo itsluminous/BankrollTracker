@@ -225,13 +225,22 @@ public final class ScriptBuilder {
                 + "return {f:typeof v==='string'&&v.length>=A.n};");
     }
 
-    /** Scrolls the element into view and returns its rectangle in CSS pixels of the viewport. */
+    /**
+     * Scrolls the element into view and returns its rectangle in CSS pixels of the part of the
+     * page on screen (the visual viewport). getBoundingClientRect is relative to the layout
+     * viewport, which is the screen only on a page laid out for a phone: on a page without a
+     * viewport tag that is wider than the phone (PNB's password page), Chromium widens the layout
+     * viewport to the page (innerWidth 1300) and scrolls the visual viewport inside it, so both
+     * the offset and the width must come from window.visualViewport.
+     */
     public static String rect(String origin, String docToken, String selector) {
         String args = "{\"o\":" + Json.quote(origin) + ",\"d\":" + Json.quote(docToken) + ",\"s\":" + Json.quote(selector) + "}";
         String body =
             "var el=document.querySelector(A.s);if(!el)return {e:'NOT_FOUND'};"
                 + "el.scrollIntoView({block:'center',inline:'center',behavior:'instant'});"
                 + "var r=el.getBoundingClientRect();if(r.width<1||r.height<1)return {e:'NOT_ACTIONABLE'};"
+                + "var v=window.visualViewport;"
+                + "if(v&&v.width>0&&v.height>0)return {x:r.left-v.offsetLeft,y:r.top-v.offsetTop,w:r.width,h:r.height,vw:v.width,vh:v.height};"
                 + "return {x:r.left,y:r.top,w:r.width,h:r.height,vw:window.innerWidth,vh:window.innerHeight};";
         return wrap(args, true, body);
     }

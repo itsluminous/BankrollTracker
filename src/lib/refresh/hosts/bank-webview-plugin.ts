@@ -106,6 +106,11 @@ export interface BankWebViewPlugin {
   waitFilled(o: { selector: string; minLength: number; timeoutMs: number }): Promise<{ ok: boolean }>;
   /** Ends every running idle, selector or filled wait (each resolves {ok:false}), so an aborted wait stops scripting the page. */
   cancelWaits(): Promise<void>;
+  /**
+   * The element's part of the bank page as drawn on screen, as a PNG. Refused CAPTURE_FAILED when
+   * the copy is all one colour (nothing of the picture was drawn there), so it is never shown as a
+   * blank box; the engine then has the person read the CAPTCHA on the page.
+   */
   captureRect(o: { selector: string }): Promise<{ mime: string; base64: string; width: number; height: number }>;
   windows(): Promise<{ windows: NativeWindow[] }>;
   focusWindow(o: { windowId: string }): Promise<void>;

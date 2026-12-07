@@ -501,4 +501,53 @@ public class BankWebViewCoreTest {
         assertFalse(OtpExtractor.isSafeConsentIntent("com.google.android.gms", 0x40));
         assertFalse(OtpExtractor.isSafeConsentIntent("com.google.android.gms", 0x80));
     }
+
+    // ---- captureRect ---------------------------------------------------------------
+
+    @Test
+    public void captureRectMeasuresInThePartOfThePageOnScreen() {
+        String s = ScriptBuilder.rect("https://bank.example", "1", "#c");
+        // A page wider than the phone widens the layout viewport: offsets and width come from the visual viewport.
+        assertTrue(s.contains("x:r.left-v.offsetLeft,y:r.top-v.offsetTop,w:r.width,h:r.height,vw:v.width,vh:v.height"));
+        assertTrue(s.contains("vw:window.innerWidth"));
+    }
+
+    @Test
+    public void aCropOfOneColourIsUniform() {
+        ColourRange none = new ColourRange();
+        assertTrue("nothing drawn", none.isUniform());
+
+        // PNB's page background, with the slight shading a page or the drawing adds.
+        ColourRange flat = new ColourRange();
+        flat.add(new int[] {0xfff3f3f4, 0xfff3f3f4, 0xfff9f9f9, 0xfffafafa, 0xffeeeeee}, 5);
+        assertTrue(flat.isUniform());
+
+        ColourRange white = new ColourRange();
+        int[] row = new int[400];
+        Arrays.fill(row, 0xffffffff);
+        for (int y = 0; y < 140; y++) white.add(row, row.length);
+        assertTrue(white.isUniform());
+
+        // Dark characters on a light background, as every CAPTCHA has.
+        ColourRange text = new ColourRange();
+        text.add(new int[] {0xfff3f3f4, 0xfff3f3f4, 0xff3e2723, 0xfff3f3f4}, 4);
+        assertFalse(text.isUniform());
+
+        // One channel apart is enough (a red stroke on a grey ground).
+        ColourRange red = new ColourRange();
+        red.add(new int[] {0xffdddddd, 0xffdd2020}, 2);
+        assertFalse(red.isUniform());
+
+        // Only the first n pixels count.
+        ColourRange part = new ColourRange();
+        part.add(new int[] {0xffffffff, 0xff000000}, 1);
+        assertTrue(part.isUniform());
+
+        // Exactly the limit apart is still one colour; one more is not.
+        ColourRange edge = new ColourRange();
+        edge.add(new int[] {0xff808080, 0xff808080 + (ColourRange.MAX_SPREAD << 16)}, 2);
+        assertTrue(edge.isUniform());
+        edge.add(new int[] {0xff808080 + ((ColourRange.MAX_SPREAD + 1) << 16)}, 1);
+        assertFalse(edge.isUniform());
+    }
 }
