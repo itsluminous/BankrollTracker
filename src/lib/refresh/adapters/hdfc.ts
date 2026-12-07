@@ -51,7 +51,7 @@
  * dashboard's masked totals.
  * Selectors are data: the engine passes them to the host, never inside script.
  */
-import type { Action, BankAdapter, CaptchaForm, CodeForm, Goal, LoginForm, ParsedPage, Stage, UrlState } from '../adapter';
+import type { Action, BankAdapter, CaptchaForm, CodeForm, FdPagePosition, Goal, LoginForm, ParsedPage, Stage, UrlState } from '../adapter';
 import type { WaitCondition } from '../host';
 import { isActionable, isHiddenShell } from '../dom';
 import type { AccountKind, AccountRead, AccountTarget, Classification, FdRead, Layout, PageNotice, View } from '../types';
@@ -135,7 +135,7 @@ const SEL = {
  * entries above for the logged-in pages were guesses that match nothing there; they still drive the
  * SYNTHETIC fixtures. A page is the real app when it holds REAL.layout.
  */
-const REAL_PAGES = 'bb-dashboard-wrapper, bb-multiple-account-product-tile-ui, bb-custom-accounts-list .bb-product-kind, bb-deposit-list-widget';
+const REAL_PAGES = 'bb-dashboard-wrapper, bb-multiple-account-product-tile-ui, bb-custom-accounts-list .bb-product-kind, bb-deposit-list-widget, bb-fixed-deposit-wrapper';
 const REAL = {
   layout: 'bb-retail-layout .bb-layout',
   // Desktop draws the header navigation; a phone (under 992 px) folds it into a sidebar that this
@@ -146,6 +146,14 @@ const REAL = {
   dashboard: 'bb-dashboard-wrapper',
   accountsList: 'bb-custom-accounts-list',
   fdList: 'bb-deposit-list-widget',
+  // The Fixed Deposits tab's page; its list (fdList) is drawn only for a login with FDs.
+  fdPage: 'bb-fixed-deposit-wrapper',
+  fdBookTile: 'bb-fixed-deposit-wrapper .bb-book-deposit',
+  fdError: 'bb-fixed-deposit-wrapper bb-common-error-state-ui, bb-fixed-deposit-wrapper .bb-empty-state-ui',
+  // HDFC's app-wide loader: its overlay while a request runs, and a screen-reader line that reads
+  // "Loading complete" once one has finished.
+  loader: 'bb-loader',
+  loaderOverlay: 'bb-loader .app-loader',
   accountsLink: 'bb-mega-menu-nav-ui a.bb-layout__horizontal-nav-link[href="/retail-app/my-accounts"]',
   // The FD/RD menu: one copy per layout (the phone's carries -mb).
   fdRdDesktop: 'bb-mega-menu-nav-ui a#bb-menu-header-deposits-button',
@@ -156,6 +164,10 @@ const REAL = {
   logout: 'bb-header-additional div.logout-icon-container[role="button"][aria-label="Logout"]',
   logoutConfirm: 'ngb-modal-window [role="alertdialog"] button.btn-primary',
   fdTitle: '.bb-product-kind__title',
+  // A list of more than 5 FDs is paged: ng-bootstrap's pagination under the rows, and the line
+  // "Showing 1 - 5 of 12 Deposits" beside it (HDFC's public list template).
+  fdPager: 'bb-pagination-ui ngb-pagination',
+  fdNextPage: 'bb-pagination-ui ngb-pagination li.page-item:not(.disabled) > a.page-link[aria-label="Next"]',
 } as const;
 
 const NOT_HIDDEN = [
@@ -411,7 +423,7 @@ function classifyView(page: ParsedPage): View {
   if (otp && isActionable(otp)) return 'otp';
   // Proceed Here, the OTP-method page and the select-context page are steps of the login.
   if (hasSignInStep(doc) || doc.querySelector(SEL.selectContext)) return 'login';
-  if (doc.querySelector(SEL.fdOverview) || (realApp(doc) && doc.querySelector(REAL.fdList))) return 'fds';
+  if (doc.querySelector(SEL.fdOverview) || (realApp(doc) && (doc.querySelector(REAL.fdList) || doc.querySelector(REAL.fdPage)))) return 'fds';
   if (doc.querySelector(SEL.accountsOverview) || doc.querySelector(SEL.multiTile) || doc.querySelector(SEL.singleTile)) return 'accounts';
   if (doc.querySelector(SEL.mainNav) || (realApp(doc) && doc.querySelector(REAL.dashboard))) return 'home';
   // A sign-in or select-context page showing none of the above is still part of the login: in
@@ -569,17 +581,23 @@ function readFdCards(doc: Document): FdRead[] {
  * "Maturity Amount" labels), so a row is read as the page text from its number to the next one: the
  * first amount is the principal, and "Matures on <date>" the maturity. A row with no amount, or
  * other than exactly one maturity date, is unreadable. Null while the list is not there.
+ *
+ * The text is taken in document order from the list onwards, up to its pager or note: the desktop
+ * row nests a button in a button, so the page as the app receives it (serialized and parsed again)
+ * moves later rows out of the list element (seen on a saved 9-FD list).
  */
 function realFdRows(doc: Document): FdRead[] | null {
   const list = doc.querySelector(REAL.fdList);
   if (!list) return null;
-  const marks = new Set(Array.from(list.querySelectorAll('bb-common-mask-account-number')));
-  if (marks.size === 0) return [];
   const segments: string[] = [];
-  const walker = doc.createTreeWalker(list, 1 | 4); // elements and text, in document order
-  for (let n: Node | null = walker.nextNode(); n; n = walker.nextNode()) {
-    if (n.nodeType === 1 && marks.has(n as Element)) segments.push('');
-    else if (n.nodeType === 3 && segments.length > 0) segments[segments.length - 1] += ` ${n.textContent ?? ''}`;
+  const end = (el: Element) => el !== list && el.matches('bb-pagination-ui, ngb-pagination, bb-aem-notes, bb-common-dicgc-banner, bb-deposit-list-widget, footer');
+  const walker = doc.createTreeWalker(doc.body ?? doc.documentElement, 1 | 4); // elements and text, in document order
+  walker.currentNode = list;
+  for (let n: Node | null = list; n; n = walker.nextNode()) {
+    if (n.nodeType === 1) {
+      if (end(n as Element)) break;
+      if ((n as Element).matches('bb-common-mask-account-number')) segments.push('');
+    } else if (n.nodeType === 3 && segments.length > 0) segments[segments.length - 1] += ` ${n.textContent ?? ''}`;
   }
   return segments.map((raw) => {
     const t = raw.replace(/\s+/g, ' ');
@@ -589,6 +607,30 @@ function realFdRows(doc: Document): FdRead[] | null {
     if (!amount || dates.length !== 1) return { principal: NaN, maturityDate: '' };
     return { principal: parseAmount(amount[2] ? `${amount[1]}.${amount[2]}` : amount[1]), maturityDate: parseDate(dates[0][1]) };
   });
+}
+
+/**
+ * The Fixed Deposits tab of a login with no FDs, positively: HDFC drew its page (the "Book a new
+ * Deposit" tile) and no list, and its loader has finished ("Loading complete", no overlay). The page
+ * asks for its deposit summary as it opens, under that loader, and draws the list as soon as the
+ * summary shows any FD, so a finished loader with no list means none. The tile alone is not enough:
+ * it shows while the summary is still loading too (seen live). Only on the tab's own address.
+ */
+function realFdEmpty(page: ParsedPage): boolean {
+  const doc = page.doc;
+  if (!realApp(doc) || doc.querySelector(REAL.fdList) || doc.querySelector(REAL.fdError)) return false;
+  let path = '';
+  try {
+    path = new URL(page.url).pathname.replace(/\/+$/, '');
+  } catch {
+    return false;
+  }
+  if (path !== '/retail-app/deposits/fixed-deposits') return false;
+  const tile = doc.querySelector(REAL.fdBookTile);
+  const loaders = Array.from(doc.querySelectorAll(REAL.loader));
+  if (!tile || loaders.length !== 1 || doc.querySelector(REAL.loaderOverlay)) return false;
+  const status = loaders[0].querySelector('output');
+  return !!status && text(status) === 'Loading complete';
 }
 
 /**
@@ -603,16 +645,47 @@ function realFdCount(doc: Document): number | null {
   return null;
 }
 
+/**
+ * A paged list's place: "Showing <from> - <to> of <total> Deposits", the one such line in the list.
+ * Null when the list shows no such line (all its FDs on one page); 'unreadable' for two lines, or
+ * a pager with no line.
+ */
+function realFdPosition(doc: Document): FdPagePosition | null | 'unreadable' {
+  const list = doc.querySelector(REAL.fdList);
+  if (!list) return null;
+  // After the list in document order (see realFdRows: the reparsed page can move them out of it).
+  const after = (el: Element) => el === list || !!(list.compareDocumentPosition(el) & 4) || list.contains(el);
+  const lines = Array.from(doc.querySelectorAll('div, span'))
+    .filter(after)
+    .filter((el) => el.children.length === 0)
+    .map((el) => /^Showing (\d{1,3}) - (\d{1,3}) of (\d{1,3}) Deposits$/i.exec(text(el)))
+    .filter((m): m is RegExpExecArray => !!m);
+  if (lines.length === 0) return doc.querySelector(REAL.fdPager) ? 'unreadable' : null;
+  if (lines.length > 1) return 'unreadable';
+  return { from: Number(lines[0][1]), to: Number(lines[0][2]), total: Number(lines[0][3]) };
+}
+
+/** How many rows this page of the list should show: its pager's range, or the list's whole count. */
+function realFdExpected(doc: Document): number | null {
+  const count = realFdCount(doc);
+  const pos = realFdPosition(doc);
+  if (count === null || pos === 'unreadable') return null;
+  if (!pos) return count;
+  if (pos.total !== count || pos.from < 1 || pos.to < pos.from || pos.to > pos.total) return null;
+  return pos.to - pos.from + 1;
+}
+
 function realFdReadable(doc: Document): boolean {
   const rows = realFdRows(doc);
-  const count = realFdCount(doc);
-  if (!rows || count === null || count === 0 || rows.length !== count) return false;
+  const expected = realFdExpected(doc);
+  if (!rows || expected === null || expected === 0 || rows.length !== expected) return false;
   return rows.every((f) => Number.isFinite(f.principal) && f.principal >= 0 && f.maturityDate !== '');
 }
 
 /** The FD page can be read: not loading, and either readable FD cards or the bank's own "no deposits" line. */
-function fdReadable(doc: Document): boolean {
-  if (realApp(doc)) return realFdReadable(doc);
+function fdReadable(page: ParsedPage): boolean {
+  const doc = page.doc;
+  if (realApp(doc)) return realFdReadable(doc) || realFdEmpty(page);
   if (fdLoading(doc)) return false;
   const cards = readFdCards(doc);
   const empty = doc.querySelector(`${SEL.fdOverview} ${SEL.fdEmpty}`);
@@ -699,6 +772,21 @@ export const hdfcAdapter: BankAdapter = {
   waitsOnLoginSteps: true,
   // HDFC's FD page names no account; the engine gives the FDs to the one account marked as having them.
   fdsUnlinked: true,
+  // The real app's list shows 5 FDs per page.
+  fdPages: {
+    position(page: ParsedPage): FdPagePosition | null {
+      if (!realApp(page.doc)) return null;
+      const pos = realFdPosition(page.doc);
+      // An unreadable pager reads as a page out of place: the engine stops (layout_changed).
+      return pos === 'unreadable' ? { from: 0, to: 0, total: 0 } : pos;
+    },
+    next(page: ParsedPage): Action | null {
+      if (!realApp(page.doc)) return null;
+      const sel = REAL.fdNextPage;
+      const links = Array.from(page.doc.querySelectorAll(sel));
+      return links.length === 1 && isActionable(links[0]) ? { type: 'click', selector: sel, label: 'Next page' } : null;
+    },
+  },
   // HDFC's own lock count is not known from the synthetic pages. 3, as PNB: the engine keeps the
   // password submits since HDFC last accepted the password at 2 across runs, and a login HDFC
   // refused or locked is not run again until the person clears it (attempts.ts).
@@ -763,16 +851,20 @@ export const hdfcAdapter: BankAdapter = {
     }
     if (c.view === 'fds') {
       if (realApp(doc)) {
-        if (realFdReadable(doc)) return { type: 'ready' };
+        if (realFdReadable(doc) || realFdEmpty(page)) return { type: 'ready' };
+        // The tab still asking for its summary (no list, the loader showing): wait for the loader, bounded.
+        if (!doc.querySelector(REAL.fdList)) {
+          return doc.querySelector(REAL.fdError) ? { type: 'blocked', reason: 'unknown_page' } : waitFor(`${REAL.fdList}, ${REAL.loader}:not(:has(.app-loader))`, 'Fixed Deposits');
+        }
         // Still drawing its rows (fewer than its heading counts, or no heading yet): wait, bounded.
         // The round cap ends a list that never matches its count as layout_changed.
         const rows = realFdRows(doc) ?? [];
-        const count = realFdCount(doc);
-        if (count === null || rows.length < count) return waitFor(`${REAL.fdList} bb-common-mask-account-number`, 'Fixed Deposits');
+        const expected = realFdExpected(doc);
+        if (expected === null || rows.length < expected) return waitFor(`${REAL.fdList} bb-common-mask-account-number`, 'Fixed Deposits');
         return { type: 'blocked', reason: 'unknown_page' };
       }
       if (fdLoading(doc)) return waitFor(`${SEL.fdOverview}[aria-busy="false"]`, 'Fixed Deposits');
-      return fdReadable(doc) ? { type: 'ready' } : { type: 'blocked', reason: 'unknown_page' };
+      return fdReadable(page) ? { type: 'ready' } : { type: 'blocked', reason: 'unknown_page' };
     }
     return towardFds(doc);
   },
@@ -824,11 +916,11 @@ export const hdfcAdapter: BankAdapter = {
   },
 
   // All FDs on the page (they name no account; see fdsUnlinked). A page that is still loading or
-  // shows neither cards nor the bank's "no deposits" line gives an unreadable FD, never [].
+  // shows neither FDs nor the bank's own empty state gives an unreadable FD, never [].
   extractFds(page: ParsedPage, _account: AccountTarget): FdRead[] {
     void _account;
-    if (!fdReadable(page.doc)) return [{ principal: NaN, maturityDate: '' }];
-    if (realApp(page.doc)) return realFdRows(page.doc) ?? [{ principal: NaN, maturityDate: '' }];
+    if (!fdReadable(page)) return [{ principal: NaN, maturityDate: '' }];
+    if (realApp(page.doc)) return realFdEmpty(page) ? [] : (realFdRows(page.doc) ?? [{ principal: NaN, maturityDate: '' }]);
     return readFdCards(page.doc);
   },
 

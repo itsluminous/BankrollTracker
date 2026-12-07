@@ -7,7 +7,7 @@
       "title": "Sign in to HDFC Net Banking"
     }
   ],
-  "_loggedIn": "REAL logged-in pages of HDFC's retail app (/retail-app/), saved 2026-12-07 from the owner's own login in desktop Chrome (the owner logged in; a worker opened pages and saved each page's DOM), at desktop width and at a phone's width (412 px, as the Android WebView draws it). Scrubbed before anything was read for content: names, account and FD numbers (last four replaced by 1234 / 2345), amounts, rates, dates, the last-login time, scripts, styles' text, inline SVG paths, CSP nonces and URL tokens replaced or removed. Edited after scrubbing: the digit-free counts restored to this login's shape (Fixed Deposits (2), Savings A/c (1), Current A/c (1)). accounts-single-derived.html is DERIVED, not saved (see its first line). Read by hdfc-real-app.test.ts.",
+  "_loggedIn": "REAL logged-in pages of HDFC's retail app (/retail-app/), saved 2026-12-07 from the owner's own login in desktop Chrome (the owner logged in; a worker opened pages and saved each page's DOM), at desktop width and at a phone's width (412 px, as the Android WebView draws it). Scrubbed before anything was read for content: names, account and FD numbers (last four replaced by 1234 / 2345), amounts, rates, dates, the last-login time, scripts, styles' text, inline SVG paths, CSP nonces and URL tokens replaced or removed. Edited after scrubbing: the digit-free counts restored to this login's shape (Fixed Deposits (2), Savings A/c (1), Current A/c (1)). accounts-single-derived.html is DERIVED, not saved (see its first line). Read by hdfc-real-app.test.ts. fds-paged-desktop-p1/p2.html and fds-none-*.html were saved the same way the same day from two more logins in the owner's app (a 9-FD list over two pages of 5; a login with no FDs, once while HDFC was still loading and once loaded); their counts restored (Fixed Deposits (9), Showing 1 - 5 / 6 - 9 of 9 Deposits, page numbers), the avatar's initials replaced by TU, and the capture browser's extension element removed.",
   "loggedIn": [
     {
       "file": "real/dashboard-desktop.html",
@@ -56,6 +56,26 @@
     {
       "file": "real/logged-out.html",
       "url": "https://now.hdfc.bank.in/retail-app/logoutuser"
+    },
+    {
+      "file": "real/fds-paged-desktop-p1.html",
+      "url": "https://now.hdfc.bank.in/retail-app/deposits/fixed-deposits"
+    },
+    {
+      "file": "real/fds-paged-desktop-p2.html",
+      "url": "https://now.hdfc.bank.in/retail-app/deposits/fixed-deposits"
+    },
+    {
+      "file": "real/fds-none-desktop.html",
+      "url": "https://now.hdfc.bank.in/retail-app/deposits/fixed-deposits"
+    },
+    {
+      "file": "real/fds-none-loading-desktop.html",
+      "url": "https://now.hdfc.bank.in/retail-app/deposits/fixed-deposits"
+    },
+    {
+      "file": "real/fds-none-mobile.html",
+      "url": "https://now.hdfc.bank.in/retail-app/deposits/fixed-deposits"
     }
   ]
 }

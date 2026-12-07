@@ -52,6 +52,7 @@ const SEL = {
   logout: 'bb-header-additional div.logout-icon-container[role="button"][aria-label="Logout"]',
   logoutConfirm: 'ngb-modal-window [role="alertdialog"] button.btn-primary',
   showBalance: 'bb-switch-ui input',
+  nextPage: 'bb-pagination-ui ngb-pagination li.page-item:not(.disabled) > a.page-link[aria-label="Next"]',
 };
 
 const page = (url: string, html: string): ParsedPage => ({ url, title: 'HDFC', doc: new DOMParser().parseFromString(html, 'text/html') });
@@ -67,6 +68,36 @@ const fdMenuOpen = (html: string) =>
   html
     .replace(/(id="bb-menu-header-deposits-button-mb"[^>]*?)aria-expanded="false"/, '$1aria-expanded="true"')
     .replace(/(id="deposits-menu-dropdown-mb"[^>]*?class="dropdown-menu)/, '$1 show');
+
+/**
+ * A page of a paged FD list at a phone's width, DERIVED from the saved phone list (fds-mobile.html)
+ * and the pager saved live on the desktop list (fds-paged-desktop-p*.html: the same component at
+ * both widths). HDFC shows 5 FDs per page (perPageDepositList = 5 in its public app code), its heading
+ * counts them all ("Fixed Deposits (N)"), and under the rows sit ng-bootstrap's pagination and
+ * "Showing <from> - <to> of <N> Deposits". Row i's principal is 10,000 + i.
+ */
+function pagedFds(from: number, to: number, total: number, opts: { showing?: boolean } = {}): string {
+  const html = read('fds-mobile.html');
+  // The saved rows, as written in the page: two in a row, each from its own start to the next's.
+  const start = '<div class="bb-deposit--text bb-deposit-list-row';
+  const a = html.indexOf(start);
+  const b = html.indexOf(start, a + 1);
+  const end = html.indexOf('<div class="mt-4', b);
+  if (a < 0 || b < 0 || end < b) throw new Error('saved FD rows not found');
+  const row = html.slice(a, b);
+  const rows = Array.from({ length: to - from + 1 }, (_, k) => row.replace('<span class="integer">50,000</span>', `<span class="integer">10,${String(from + k).padStart(3, '0')}</span>`)).join('');
+  const pages = Math.ceil(total / 5);
+  const current = Math.ceil(to / 5);
+  const li = (label: string, enabled: boolean) =>
+    `<li class="page-item${enabled ? '' : ' disabled'}"><a aria-label="${label}" class="page-link" href=""${enabled ? '' : ' tabindex="-1" aria-disabled="true"'}><span aria-hidden="true"><bb-icon-ui data-role="pagination-icon-${label.toLowerCase()}"></bb-icon-ui></span></a></li>`;
+  const numbers = Array.from({ length: pages }, (_, k) => `<li class="page-item${k + 1 === current ? ' active' : ''}"><a class="page-link" href="">${k + 1}</a></li>`).join('');
+  const pager =
+    `<div class="mt-4 text-center"><bb-pagination-ui><ngb-pagination role="navigation" class="d-flex justify-content-center bb-pagination"><ul class="pagination">${li('First', current > 1)}${li('Previous', current > 1)}${numbers}${li('Next', current < pages)}${li('Last', current < pages)}</ul></ngb-pagination></bb-pagination-ui>` +
+    (opts.showing === false ? '' : `<div class="bb-subtitle fw-normal">Showing ${from} - ${to} of ${total} Deposits </div>`) +
+    '</div>';
+  const out = html.slice(0, a) + rows + pager + html.slice(end);
+  return out.replace(/Fixed Deposits \(\d+\)/g, `Fixed Deposits (${total})`);
+}
 
 describe("HDFC's real logged-in pages: what the adapter reads", () => {
   it.each(['desktop', 'mobile'] as const)('%s: dashboard, accounts list and FD list are recognised, in the right layout, with no notice', (layout) => {
@@ -184,13 +215,20 @@ describe("HDFC's real logged-in pages: what the adapter reads", () => {
 });
 
 /** The accepted sign-in on HDFC's real page, then its app, as HDFC navigates between them. */
-function realHost(clock: ConstructorParameters<typeof FakeHost>[0]['clock'], loginId: string, layout: Layout, accounts: 'two' | 'single'): FakeHost {
+function realHost(clock: ConstructorParameters<typeof FakeHost>[0]['clock'], loginId: string, layout: Layout, accounts: 'two' | 'single', fdPages?: string[]): FakeHost {
   const at = (k: string) => `${LOGIN_PAGE.url}#${k}`;
   const LOGIN = read('login.html');
   const STEP2 = LOGIN.replace(/class="login-step-2([^"]*?) slide-collapsed"/g, 'class="login-step-2$1"');
   const acc = accounts === 'single' ? read('accounts-single-derived.html') : read(`accounts-${layout}.html`);
   const dash = read(`dashboard-${layout}.html`);
-  const fds = read(`fds-${layout}.html`);
+  // fdPages replaces the saved FD list: its first page, then (Next) each following page drawn in
+  // place, at the same address and in the same document, as HDFC's app does.
+  const fds = fdPages ? fdPages[0] : read(`fds-${layout}.html`);
+  const pageKey = (k: number) => `${URL.fds}#page-${k + 1}`;
+  // The host keys a click by address, which stays the same: Next shows the page after the one shown.
+  let shown = 0;
+  const nextPage = (): Record<string, Transition> =>
+    fdPages && fdPages.length > 1 ? { [SEL.nextPage]: { decide: () => (shown + 1 < fdPages.length ? { morph: pageKey(++shown) } : null) } } : {};
   const pages: Record<string, FakePage> = {
     [LOGIN_PAGE.url]: { html: LOGIN, title: LOGIN_PAGE.title },
     [at('step-2')]: { html: STEP2, title: LOGIN_PAGE.title },
@@ -211,17 +249,20 @@ function realHost(clock: ConstructorParameters<typeof FakeHost>[0]['clock'], log
     add(URL.accounts, acc, { [SEL.fdRd]: { goto: `${URL.accounts}#fd-menu` }, [SEL.logout]: { goto: `${URL.accounts}#logout` } });
     add(`${URL.accounts}#logout`, read('logout-confirm-mobile.html'), { [SEL.logoutConfirm]: { goto: URL.loggedOut } });
     add(`${URL.accounts}#fd-menu`, read('accounts-desktop-fd-menu.html'), { [SEL.fixedDeposit]: { goto: URL.fds } });
-    add(URL.fds, fds, { [SEL.accounts]: { goto: URL.accounts } });
+    add(URL.fds, fds, { [SEL.accounts]: { goto: URL.accounts }, ...nextPage() });
   } else {
     add(URL.dashboard, dash, { [SEL.sidebar]: { goto: `${URL.dashboard}#menu` } });
     add(`${URL.dashboard}#menu`, sidebarOpen(dash), { [SEL.accounts]: { goto: URL.accounts } });
     add(URL.accounts, acc, { [SEL.sidebar]: { goto: `${URL.accounts}#menu` }, [SEL.logout]: { goto: `${URL.accounts}#logout` } });
     add(`${URL.accounts}#menu`, read('accounts-mobile-menu.html'), { [SEL.fdRdMb]: { goto: `${URL.accounts}#fd-menu` } });
     add(`${URL.accounts}#fd-menu`, fdMenuOpen(read('accounts-mobile-menu.html')), { [SEL.fixedDepositMb]: { goto: URL.fds } });
-    add(URL.fds, fds, { [SEL.sidebar]: { goto: `${URL.fds}#menu` } });
+    add(URL.fds, fds, { [SEL.sidebar]: { goto: `${URL.fds}#menu` }, ...nextPage() });
     add(`${URL.fds}#menu`, sidebarOpen(fds), { [SEL.accounts]: { goto: URL.accounts } });
     add(`${URL.accounts}#logout`, read('logout-confirm-mobile.html'), { [SEL.logoutConfirm]: { goto: URL.loggedOut } });
   }
+  (fdPages ?? []).forEach((html, k) => {
+    if (k > 0) pages[pageKey(k)] = { html, title: 'HDFC Bank' };
+  });
   return new FakeHost({
     pages,
     clicks,
@@ -259,3 +300,104 @@ describe("HDFC's real app through the engine (auto): login, every balance, the F
     expect(r.sink.saves).toEqual([expect.objectContaining({ accountId: 'acc-1234', balance: 50_000 })]);
   });
 });
+
+describe("HDFC's real FD list over several pages (more than 5 FDs)", () => {
+  const fd = (i: number) => ({ principal: 10_000 + i, maturityDate: '2028-03-05' });
+  const P1 = read('fds-paged-desktop-p1.html');
+  const P2 = read('fds-paged-desktop-p2.html');
+
+  it('desktop, saved live: each page is read with its own rows (5, then 4 of 9), not the whole count', () => {
+    const one = page(URL.fds, P1);
+    const two = page(URL.fds, P2);
+    for (const p of [one, two]) expect(hdfcAdapter.next({ kind: 'fds', account: SAVINGS }, p, hdfcAdapter.classify(p))).toEqual({ type: 'ready' });
+    expect(hdfcAdapter.extractFds(one, SAVINGS)).toHaveLength(5);
+    expect(hdfcAdapter.extractFds(two, SAVINGS)).toHaveLength(4);
+    for (const f of [...hdfcAdapter.extractFds(one, SAVINGS), ...hdfcAdapter.extractFds(two, SAVINGS)]) expect(f.maturityDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(hdfcAdapter.fdPages?.position(one)).toEqual({ from: 1, to: 5, total: 9 });
+    expect(hdfcAdapter.fdPages?.next(one)).toEqual({ type: 'click', selector: SEL.nextPage, label: 'Next page' });
+    expect(hdfcAdapter.fdPages?.position(two)).toEqual({ from: 6, to: 9, total: 9 });
+    expect(hdfcAdapter.fdPages?.next(two)).toBeNull();
+  });
+
+  it('phone: a page of the list is read when it shows its own rows', () => {
+    const p = page(URL.fds, pagedFds(1, 5, 7));
+    expect(hdfcAdapter.next({ kind: 'fds', account: SAVINGS }, p, hdfcAdapter.classify(p))).toEqual({ type: 'ready' });
+    expect(hdfcAdapter.extractFds(p, SAVINGS)).toEqual([1, 2, 3, 4, 5].map(fd));
+    expect(hdfcAdapter.fdPages?.position(p)).toEqual({ from: 1, to: 5, total: 7 });
+  });
+
+  it('the saved one-page lists are not paged', () => {
+    for (const l of ['desktop', 'mobile']) expect(hdfcAdapter.fdPages?.position(page(URL.fds, read(`fds-${l}.html`)))).toBeNull();
+  });
+
+  it('desktop through the engine: all 9 FDs over the 2 saved pages are saved', async () => {
+    const t = target('hdfc-real-paged-desktop', [SAVINGS]);
+    const r = adapterRig({ adapter: hdfcAdapter, host: (c) => realHost(c, t.id, 'desktop', 'two', [P1, P2]), logins: [t], answers: [{ value: '123456' }], options: { userWaitMs: 60_000 } });
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual(['login=done', 'balance:1234=done', 'fds:1234=done']);
+    const all = [...hdfcAdapter.extractFds(page(URL.fds, P1), SAVINGS), ...hdfcAdapter.extractFds(page(URL.fds, P2), SAVINGS)];
+    expect(r.sink.saves).toEqual([expect.objectContaining({ accountId: 'acc-1234', fds: all })]);
+    expect(r.host.clicks().filter((x) => x === SEL.nextPage)).toHaveLength(1);
+  });
+
+  it('phone through the engine: 12 FDs over 3 pages are saved', async () => {
+    const t = target('hdfc-real-paged-3', [SAVINGS]);
+    const pages = [pagedFds(1, 5, 12), pagedFds(6, 10, 12), pagedFds(11, 12, 12)];
+    const r = adapterRig({ adapter: hdfcAdapter, host: (c) => realHost(c, t.id, 'mobile', 'two', pages), logins: [t], answers: [{ value: '123456' }], options: { userWaitMs: 60_000 } });
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual(['login=done', 'balance:1234=done', 'fds:1234=done']);
+    expect(r.sink.saves[0].fds).toEqual(Array.from({ length: 12 }, (_, k) => fd(k + 1)));
+  });
+
+  it('a Next that does not move the list saves no FDs (a part is never saved as all)', async () => {
+    const t = target('hdfc-real-paged-stuck', [SAVINGS]);
+    const r = adapterRig({ adapter: hdfcAdapter, host: (c) => realHost(c, t.id, 'desktop', 'two', [P1, P1]), logins: [t], answers: [{ value: '123456' }], options: { userWaitMs: 60_000 } });
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual(['login=done', 'balance:1234=done', 'fds:1234=failed(layout_changed)']);
+    expect(r.sink.saves.every((x) => x.fds === undefined)).toBe(true);
+  });
+
+  it('a pager whose place cannot be read is not read', () => {
+    const p = page(URL.fds, P1.replace('Showing 1 - 5 of 9 Deposits', ''));
+    expect(hdfcAdapter.next({ kind: 'fds', account: SAVINGS }, p, hdfcAdapter.classify(p)).type).not.toBe('ready');
+  });
+});
+
+describe("HDFC's real Fixed Deposits tab of a login with no FDs (saved live)", () => {
+  const NONE = { desktop: read('fds-none-desktop.html'), mobile: read('fds-none-mobile.html') };
+  const LOADING = read('fds-none-loading-desktop.html');
+
+  it.each(['desktop', 'mobile'] as const)('%s: the tab with no list, once HDFC has finished loading, reads as no FDs', (layout) => {
+    const p = page(URL.fds, NONE[layout]);
+    const c = hdfcAdapter.classify(p);
+    expect(c.view).toBe('fds');
+    expect(hdfcAdapter.next({ kind: 'fds', account: SAVINGS }, p, c)).toEqual({ type: 'ready' });
+    expect(hdfcAdapter.extractFds(p, SAVINGS)).toEqual([]);
+  });
+
+  it('the same tab while HDFC is still loading (its "Book a new Deposit" tile already showing) is waited on, never read as none', () => {
+    const p = page(URL.fds, LOADING);
+    expect(p.doc.querySelector('bb-fixed-deposit-wrapper .bb-book-deposit')).not.toBeNull();
+    const next = hdfcAdapter.next({ kind: 'fds', account: SAVINGS }, p, hdfcAdapter.classify(p));
+    expect(next.type).toBe('waitFor');
+    expect(hdfcAdapter.extractFds(p, SAVINGS)).toEqual([{ principal: NaN, maturityDate: '' }]);
+  });
+
+  it('only on the Fixed Deposits address, and never with an error on the page or no finished loader', () => {
+    const at = (url: string, html: string) => hdfcAdapter.extractFds(page(url, html), SAVINGS);
+    expect(at(`${ORIGIN}/retail-app/deposits/fixed-deposits/fcnr`, NONE.desktop)).not.toEqual([]);
+    expect(at(URL.fds, NONE.desktop.replace('Loading complete', ''))).not.toEqual([]);
+    expect(at(URL.fds, NONE.desktop.replace('<div class="col-12 ng-star-inserted"></div>', '<div class="col-12"><bb-common-error-state-ui></bb-common-error-state-ui></div>'))).not.toEqual([]);
+  });
+
+  it.each(['desktop', 'mobile'] as const)('%s through the engine: the FD step is done with no FDs, quickly', async (layout) => {
+    const t = target(`hdfc-real-none-${layout}`, [SAVINGS]);
+    const r = adapterRig({ adapter: hdfcAdapter, host: (c) => realHost(c, t.id, layout, 'two', [NONE[layout]]), logins: [t], answers: [{ value: '123456' }], options: { userWaitMs: 60_000 } });
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual(['login=done', 'balance:1234=done', 'fds:1234=done']);
+    expect(r.sink.saves).toEqual([expect.objectContaining({ accountId: 'acc-1234', fds: [] })]);
+    // On the FD page the engine read once and did not wait (v0.1.6 waited there round after round).
+    expect(r.host.log.filter((x) => x.op === 'waitFor' && x.kind === 'selector' && x.url === URL.fds)).toEqual([]);
+  });
+});
+

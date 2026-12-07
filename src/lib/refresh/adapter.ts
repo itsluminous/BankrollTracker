@@ -172,6 +172,12 @@ export interface BankAdapter {
    */
   fdDetails?: FdDetailReader;
   /**
+   * For a bank whose FD list shows a few FDs per page (HDFC: 5): the engine
+   * reads the page where `next` said ready, then clicks `next` and reads again
+   * until the pages add up to the list's total. Unused with `fdDetails`.
+   */
+  fdPages?: FdPager;
+  /**
    * The bank's FDs name no account. The engine then gives them to the one
    * account of the login marked as having FDs, and fails the FD step as
    * `fd_owner_ambiguous` when more than one is marked, rather than guess.
@@ -215,6 +221,20 @@ export interface FdDetail {
    * row: `last4` confirms the row. When the reader returns it, it must be a readable amount.
    */
   depositAmount?: number;
+}
+
+/** Which FDs a page of a paged list shows: positions `from`..`to` (from 1) of `total`. */
+export interface FdPagePosition {
+  from: number;
+  to: number;
+  total: number;
+}
+
+export interface FdPager {
+  /** This page's place in the list, or null when the list is not paged (all its FDs are on this page). */
+  position(page: ParsedPage): FdPagePosition | null;
+  /** The click to the list's next page, or null when there is none on this page. */
+  next(page: ParsedPage): Action | null;
 }
 
 export interface FdDetailReader {

@@ -1,4 +1,4 @@
-import type { Action, BankAdapter, FdDetailReader, FdRow, Goal, LoginForm, ParsedPage } from './adapter';
+import type { Action, BankAdapter, FdDetailReader, FdPagePosition, FdPager, FdRow, Goal, LoginForm, ParsedPage } from './adapter';
 import { abortError, isAbortError, systemClock, type Clock } from './clock';
 import type { NeedsUserKind, RefreshEvent, RefreshEventListener, RunSummary, StepView, AccountResult } from './events';
 import { isActionable, isTargetActionable } from './dom';
@@ -1545,9 +1545,46 @@ export class RefreshEngine {
       progress.fds = await this.readFdDetails(ctx, goal, account, r);
     } else {
       // Rebuilt from known keys only, so nothing else an adapter returns (such as page text) reaches the sink.
-      progress.fds = ctx.adapter.extractFds(page, account).map(cleanFd);
+      progress.fds = ctx.adapter.fdPages ? await this.readFdPages(ctx, goal, account, r) : ctx.adapter.extractFds(page, account).map(cleanFd);
     }
     progress.stepIds.push(ctx.step.id);
+  }
+
+  /**
+   * A paged FD list: read each page in turn, from the first, until the pages add up to the list's
+   * total. Every page must start right after the last one and show exactly its own rows; anything
+   * else is layout_changed: a part of the FDs is never saved as all of them.
+   */
+  private async readFdPages(ctx: StepCtx, goal: Goal, account: AccountTarget, first: Read): Promise<FdRead[]> {
+    const pager = ctx.adapter.fdPages as FdPager;
+    const valid = (p: FdPagePosition | null, total?: number): p is FdPagePosition =>
+      !!p && [p.from, p.to, p.total].every((n) => Number.isInteger(n)) && p.from >= 1 && p.to >= p.from && p.to <= p.total &&
+      (total === undefined || p.total === total);
+    let at = first;
+    let pos = pager.position(at.page);
+    const fds = ctx.adapter.extractFds(at.page, account).map(cleanFd);
+    if (pos === null) return fds;
+    if (!valid(pos) || pos.from !== 1 || pos.total > MAX_FD_DETAILS || fds.length !== pos.to - pos.from + 1) fail('layout_changed');
+    const total = pos.total;
+    while (pos.to < total) {
+      const want = pos.to + 1;
+      const click = pager.next(at.page);
+      if (!click || click.type !== 'click') return fail('layout_changed');
+      const el = at.page.doc.querySelector(click.selector);
+      if (!el || !isTargetActionable(el)) fail('layout_changed');
+      await this.perform(ctx, click, at.state);
+      // The next page is drawn in place (same document and view): wait, bounded, for its rows.
+      await this.awaitResponse(ctx, at.state, (x) => pager.position(x.page)?.from === want);
+      at = await this.driveRead(ctx, goal);
+      const p = pager.position(at.page);
+      if (!valid(p, total) || p.from !== want) return fail('layout_changed');
+      const more = ctx.adapter.extractFds(at.page, account).map(cleanFd);
+      if (more.length !== p.to - p.from + 1) fail('layout_changed');
+      fds.push(...more);
+      pos = p;
+    }
+    if (fds.length !== total) fail('layout_changed');
+    return fds;
   }
 
   /**
