@@ -150,8 +150,9 @@ const REAL = {
   fdPage: 'bb-fixed-deposit-wrapper',
   fdBookTile: 'bb-fixed-deposit-wrapper .bb-book-deposit',
   // The tab's summary card ("Total Principal Amount (N Fixed Deposits)"): drawn from the deposit
-  // summary for a login with deposits, before the list is asked for, so it stays if the list fails.
-  fdSummary: 'bb-fixed-deposit-resident-summary, bb-deposit-summary .bb-deposit-card',
+  // summary for a resident login with deposits, before the list is asked for, so it stays if the list
+  // fails. (NRE/NRO and FCNR logins are sent to another tab's address, which is never read as empty.)
+  fdSummary: 'bb-fixed-deposit-resident-summary, bb-deposit-summary',
   // HDFC's error state (every failed deposits request draws it: public app code). Anywhere on the
   // page, not only in the wrapper: the reparsed page can move content out of it (see realFdRows).
   fdError: 'bb-common-error-state-ui, .bb-empty-state-ui',
