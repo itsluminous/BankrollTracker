@@ -169,7 +169,7 @@ async function persistManualDayLocked(input: PersistDayInput): Promise<{ result:
 
         const kept = new Set<string>();
         const snapshot: SnapshotAccountInput[] = [];
-        const prefilled = new Set<SnapshotAccountInput>();
+        const prefilled = new Map<SnapshotAccountInput, Account>();
         for (const acc of accounts) {
             const item: SnapshotAccountInput = {
                 bankAccountId: byId.get(acc.id)?.bankAccountId ?? acc.bankAccountId ?? null,
@@ -195,19 +195,26 @@ async function persistManualDayLocked(input: PersistDayInput): Promise<{ result:
                 throw new AmountError('negative', 'The amount cannot be negative');
             }
             snapshot.push(item);
-            // Filled from another day and left unchanged (the entry form's prefill): if a refresh
-            // stored this account on the day since the data was loaded, its newer value stays.
-            if (!loaded && stored && sameAccount(stored, item)) prefilled.add(item);
+            // Filled from another day (the entry form's prefill): what the person left as filled
+            // must not overwrite what a refresh stored on this day since the data was loaded.
+            if (!loaded && stored) prefilled.set(item, stored);
         }
 
         if (prefilled.size > 0) {
             const newer = await rowsAddedSinceLoad(client, userId, date, dayRows);
-            for (const item of [...prefilled]) {
+            for (const [item, from] of prefilled) {
                 const row = newer.find((r) =>
                     item.bankAccountId ? r.bank_account_id === item.bankAccountId : matchKey(r.bank_name, r.account_number) === matchKey(item.bankName, item.accountNumber));
                 if (!row) continue;
-                kept.add(row.id);
-                snapshot.splice(snapshot.indexOf(item), 1);
+                if (sameAccount(from, item)) {
+                    snapshot.splice(snapshot.indexOf(item), 1);
+                    continue;
+                }
+                // Changed in part: keep the refreshed balance and FDs the person did not change.
+                if (item.balancePaise === toPaise(from.balance, { allowNegative: true })) {
+                    item.balancePaise = row.balance_paise != null ? Number(row.balance_paise) : toPaise(Number(row.balance), { allowNegative: true });
+                }
+                if (sameFds(from, item)) delete item.fds;
             }
         }
 
@@ -261,6 +268,18 @@ async function rowsAddedSinceLoad(client: SupabaseClient, userId: string, date: 
     if (error) throw error;
     const seen = new Set(dayRows.map((r) => r.id));
     return (((data as any)?.accounts ?? []) as any[]).filter((r) => !seen.has(r.id));
+}
+
+function sameFds(loaded: Account, item: SnapshotAccountInput): boolean {
+    const fds = item.fds ?? [];
+    if (loaded.fds.length !== fds.length) return false;
+    return loaded.fds.every((fd, i) => {
+        try {
+            return toPaise(fd.principal) === fds[i].principalPaise && fd.maturityDate === fds[i].maturityDate;
+        } catch {
+            return false;
+        }
+    });
 }
 
 function sameAccount(loaded: Account, item: SnapshotAccountInput): boolean {

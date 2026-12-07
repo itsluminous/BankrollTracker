@@ -39,7 +39,7 @@ const BANK_NAME: Record<Bank, RegExp> = {
 const normalize = (s: unknown) => String(s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 
 /** Titles dropped before holder names are compared. */
-const TITLES = new Set(['mr', 'mrs', 'ms', 'miss', 'dr', 'smt', 'shri', 'sri', 'shrimati', 'kumari', 'km', 'prof', 'master']);
+const TITLES = new Set(['mr', 'mrs', 'ms', 'miss', 'dr', 'smt', 'shri', 'shrimati', 'prof']);
 
 /** A holder name as words: Unicode-normalised, lower-case, punctuation and titles removed. */
 function holderTokens(name: unknown): string[] {
@@ -52,14 +52,17 @@ function holderTokens(name: unknown): string[] {
 
 /**
  * Same holder: every word of the shorter name matches its own word of the
- * longer one, a single letter matching a word it starts. So "Asha", "A. Rao",
- * "Rao Asha" and "Mrs. Asha Rao" are all "Asha Rao", and "Arun Rao" is not.
+ * longer one, a single letter matching a word it starts. A one-word name must
+ * be the longer name's first word, so "Asha" finds "Asha Rao" but a bare
+ * surname ("Rao") finds no one. So "A. Rao", "Rao Asha" and "Mrs. Asha Rao"
+ * are all "Asha Rao", and "Arun Rao" is not.
  */
 function sameHolder(a: unknown, b: unknown): boolean {
   const x = holderTokens(a);
   const y = holderTokens(b);
   if (x.length === 0 || y.length === 0) return false;
   const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  if (short.length === 1) return short[0].length > 1 && short[0] === long[0];
   const pool = [...long];
   return short.every((t) => {
     const i = pool.findIndex((u) => u === t || (t.length === 1 && u.startsWith(t)) || (u.length === 1 && t.startsWith(u)));
@@ -166,43 +169,53 @@ export class SupabaseResultSink implements ResultSink {
     // Set when the write was sent: a save_failed after it may have landed, so the dashboard reloads.
     let sent = false;
     const timeoutMs = this.o.timeoutMs ?? DAY_WRITE_HOLD_MS;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       // Read the day and write it under the app's day lock, so a manual save cannot land in between.
-      const work = withDayWriteLock(async () => {
-        const days = await this.days(date);
-        // A day that exists with no accounts (all removed) is filled like a new day.
-        const today = days.find((d) => d.date === date && d.accounts.length > 0) ?? null;
-        const found = this.findRow(days, save.accountId, bank, holder, last4);
-        const item = this.readItem(save, found.row, found.day === today);
-        const items = [item];
-        if (!today) {
-          const last = days.find((d) => d.date < date && d.accounts.length > 0);
-          items.push(...this.carryable(date, last?.accounts ?? [], found.row, item));
-        }
+      await withDayWriteLock(async () => {
+        // The time runs from holding the lock, the same span the lock allows its holder.
+        let timedOut = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const deadline = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            reject(new SaveError('save_failed'));
+          }, timeoutMs);
+        });
+        const work = (async () => {
+          const days = await this.days(date);
+          // A day that exists with no accounts (all removed) is filled like a new day.
+          const today = days.find((d) => d.date === date && d.accounts.length > 0) ?? null;
+          const found = this.findRow(days, save.accountId, bank, holder, last4);
+          const item = this.readItem(save, found.row, found.day === today);
+          const items = [item];
+          if (!today) {
+            const last = days.find((d) => d.date < date && d.accounts.length > 0);
+            items.push(...this.carryable(date, last?.accounts ?? [], found.row, item));
+          }
+          try {
+            validateSnapshotInput(date, items);
+          } catch {
+            refuse('save_refused');
+          }
+          // Past the deadline the lock may be someone else's: send nothing.
+          if (timedOut) refuse('save_failed');
+          sent = true;
+          try {
+            await upsertDailySnapshot(this.o.client, date, items);
+          } catch (e) {
+            refuse(answered(e) ? 'save_refused' : 'save_failed');
+          }
+        })();
+        work.catch(() => undefined);
         try {
-          validateSnapshotInput(date, items);
-        } catch {
-          refuse('save_refused');
-        }
-        sent = true;
-        try {
-          await upsertDailySnapshot(this.o.client, date, items);
-        } catch (e) {
-          refuse(answered(e) ? 'save_refused' : 'save_failed');
+          await Promise.race([work, deadline]);
+        } finally {
+          clearTimeout(timer);
         }
       }, timeoutMs);
-      // A request that never answers: give up waiting, as for a lost answer.
-      const deadline = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new SaveError('save_failed')), timeoutMs);
-      });
-      work.catch(() => undefined);
-      await Promise.race([work, deadline]);
     } catch (e) {
       if (sent && e instanceof SaveError && e.code === 'save_failed') this.notify();
       throw e;
-    } finally {
-      clearTimeout(timer);
     }
     this.notify();
   }
@@ -249,9 +262,11 @@ export class SupabaseResultSink implements ResultSink {
     const out: SnapshotAccountInput[] = [];
     // The array's brackets and commas, then each account.
     let bytes = 2 + rpcBytes(read);
-    for (const r of rows) {
+    // In id order, so which copy of an account listed twice is carried does not depend on the read's row order.
+    const ordered = [...rows].sort((a, b) => (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0));
+    for (const r of ordered) {
       if (r === found || out.length >= MAX_SNAPSHOT_ACCOUNTS - 1) continue;
-      // An account listed twice is carried once (the first copy the database accepts).
+      // An account listed twice is carried once: the first copy, by id, the database accepts.
       const k = matchKey(r.bank_name, r.account_number);
       const link = r.bank_account_id ?? null;
       if (seenKeys.has(k) || (link !== null && seenLinks.has(link))) continue;
