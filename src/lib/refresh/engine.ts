@@ -521,9 +521,9 @@ export class RefreshEngine {
       try {
         // perform() settled after the previous click: later rounds do not wait a second time.
         if (round === 0) await this.settle(ctx);
-        // Only a logged-in page is read: a sign-in or signed-out page the bank sent us to is left unread.
-        // The URL (native, no script) is checked even on a page still loading, so a security prompt
-        // the bank sends the window to is still seen.
+        // Only a page whose URL is a logged-in one is read (PNB's logged-out page has one; its hook
+        // clicks nothing there). The URL (native, no script) is checked even on a page still loading,
+        // so a security prompt the bank sends the window to is still seen.
         const url = await this.focusedUrl(ctx);
         const st = url && this.isAllowedUrl(adapter, url) ? adapter.urlState(url) : 'unknown';
         if (st === 'security_prompt') fail('security_prompt');

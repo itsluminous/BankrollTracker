@@ -89,6 +89,18 @@ describe('E2: logout after the reads', () => {
     expect(r.host.log.slice(logoutAt).some((a) => a.op === 'snapshot')).toBe(false);
   });
 
+  it('a new bank tab Logout opens is read even while the old tab keeps loading (idle is asked of the tab that is read)', async () => {
+    const { r } = logoutRig({ logoutTo: '/app/confirm', logoutLoadMs: 30 * 60_000 });
+    const click = r.host.click.bind(r.host);
+    r.host.click = async (selector, guard, signal) => {
+      await click(selector, guard, signal);
+      if (selector === STUB_SEL.logout) r.host.pageOpensWindow(`${STUB}/app/confirm`);
+    };
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual(DONE);
+    expect(r.host.clicks()).toEqual([STUB_SEL.accounts, STUB_SEL.logout, STUB_SEL.logoutYes]);
+  });
+
   it('still sees a security prompt the window is sent to while that page is loading (by its URL, unread)', async () => {
     const { r } = logoutRig({ logoutTo: '/app/reset', logoutLoadMs: 30 * 60_000 }, {
       // The fake shows the old URL while loading; the bank's URL for the prompt is what native would report.
