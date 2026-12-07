@@ -309,6 +309,7 @@ describe("HDFC's real FD list over several pages (more than 5 FDs)", () => {
   const fd = (i: number) => ({ principal: 10_000 + i, maturityDate: '2028-03-05' });
   const P1 = read('fds-paged-desktop-p1.html');
   const P2 = read('fds-paged-desktop-p2.html');
+  const P2_PRINCIPALS = Array.from(P2.matchAll(/<button class="bb-stack[\s\S]*?<span class="integer">([\d,]+)<\/span>/g)).map((m) => Number(m[1].replace(/,/g, '')));
 
   it('desktop, saved live: each page is read with its own rows (5, then 4 of 9), not the whole count', () => {
     const one = page(URL.fds, P1);
@@ -318,6 +319,7 @@ describe("HDFC's real FD list over several pages (more than 5 FDs)", () => {
     expect(hdfcAdapter.extractFds(two, SAVINGS)).toHaveLength(4);
     // Each row's principal (its first amount), in the list's order, as the scrubbed pages show them.
     expect(hdfcAdapter.extractFds(one, SAVINGS).map((f) => f.principal)).toEqual([50_000, 75_000, 75_000, 345_678, 50_000]);
+    expect(hdfcAdapter.extractFds(two, SAVINGS).map((f) => f.principal)).toEqual(P2_PRINCIPALS);
     for (const f of [...hdfcAdapter.extractFds(one, SAVINGS), ...hdfcAdapter.extractFds(two, SAVINGS)]) expect(f.maturityDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(hdfcAdapter.fdPages?.position(one)).toEqual({ from: 1, to: 5, total: 9 });
     expect(hdfcAdapter.fdPages?.next(one)).toEqual({ type: 'click', selector: SEL.nextPage, label: 'Next page' });
@@ -432,4 +434,18 @@ describe("HDFC's real Fixed Deposits tab of a login with no FDs (saved live)", (
     const noStatus = page(URL.fds, NONE.desktop.replace('Loading complete', ''));
     expect(hdfcAdapter.next({ kind: 'fds', account: SAVINGS }, noStatus, hdfcAdapter.classify(noStatus))).toEqual({ type: 'blocked', reason: 'unknown_page' });
   });
+
+  it("a login with FDs whose list request failed (HDFC shows its summary card, no list, no error) is not read as none", () => {
+    // DERIVED: the saved one-page list with its list removed, as HDFC's template draws it when the list
+    // request fails (its catchError leaves the list unset and draws no error state; public app code).
+    const html = read('fds-desktop.html');
+    const a = html.indexOf('<bb-deposit-list-widget');
+    const b = html.indexOf('</bb-deposit-list-widget>') + '</bb-deposit-list-widget>'.length;
+    const failed = page(URL.fds, html.slice(0, a) + html.slice(b));
+    expect(failed.doc.querySelector('bb-deposit-list-widget')).toBeNull();
+    expect(failed.doc.querySelector('bb-fixed-deposit-resident-summary')).not.toBeNull();
+    expect(hdfcAdapter.extractFds(failed, SAVINGS)).toEqual([{ principal: NaN, maturityDate: '' }]);
+    expect(hdfcAdapter.next({ kind: 'fds', account: SAVINGS }, failed, hdfcAdapter.classify(failed)).type).not.toBe('ready');
+  });
 });
+

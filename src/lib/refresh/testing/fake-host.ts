@@ -18,8 +18,9 @@ export interface FakePage {
 /** What a click does. `fields` holds what was filled on the page since it loaded. */
 export type Transition =
   /**
-   * `afterMs`: the page stays as it is (idle, like an XHR check) and then navigates. `thenMorph`: once
-   * loaded, the page changes in place after `afterMs` (a single-page app finishing a request).
+   * `afterMs`: the page stays as it is (idle, like an XHR check) and then navigates. `thenMorph` (only
+   * without `afterMs`): once loaded, the page changes in place after its own `afterMs` (a single-page
+   * app finishing a request).
    */
   | { goto: string; afterMs?: number; thenMorph?: { page: string; afterMs: number } }
   /** `delayMs`: the tab starts on about:blank and loads later, like window.open. */
@@ -172,7 +173,10 @@ export class FakeHost implements RefreshHost {
       this.load(w, outcome.goto);
       const loaded = w.loadId;
       void this.cfg.clock.sleep(later.afterMs).then(() => {
-        if (w.loadId === loaded) w.content = later.page;
+        if (w.loadId === loaded) {
+          w.content = later.page;
+          w.overlay = '';
+        }
       });
       return;
     }

@@ -149,6 +149,9 @@ const REAL = {
   // The Fixed Deposits tab's page; its list (fdList) is drawn only for a login with FDs.
   fdPage: 'bb-fixed-deposit-wrapper',
   fdBookTile: 'bb-fixed-deposit-wrapper .bb-book-deposit',
+  // The tab's summary card ("Total Principal Amount (N Fixed Deposits)"): drawn from the deposit
+  // summary for a login with deposits, before the list is asked for, so it stays if the list fails.
+  fdSummary: 'bb-fixed-deposit-resident-summary, bb-deposit-summary .bb-deposit-card',
   // HDFC's error state (every failed deposits request draws it: public app code). Anywhere on the
   // page, not only in the wrapper: the reparsed page can move content out of it (see realFdRows).
   fdError: 'bb-common-error-state-ui, .bb-empty-state-ui',
@@ -616,13 +619,15 @@ function realFdRows(doc: Document): FdRead[] | null {
  * Deposit" tile) and no list, and its loader has finished ("Loading complete", no overlay). HDFC's
  * public code: the tab shows the app loader in ngOnInit (before its page is drawn), keeps it up
  * through the deposit summary and the list request, and hides it once the list request ends, by when
- * a login with FDs has its list drawn; every failed request draws HDFC's error state instead (fdError).
- * So a finished loader with no list and no error means none. The tile alone is not enough: it shows
+ * a login with FDs has its list drawn. A failed request draws HDFC's error state (fdError), except the
+ * list request, which fails silently; its summary card (fdSummary) is drawn before it, so the card's
+ * presence tells that case apart. So a finished loader with no list, no error and no summary card
+ * means none. The tile alone is not enough: it shows
  * while the summary is still loading too (seen live). Only on the tab's own address.
  */
 function realFdEmpty(page: ParsedPage): boolean {
   const doc = page.doc;
-  if (!realApp(doc) || doc.querySelector(REAL.fdList) || doc.querySelector(REAL.fdError)) return false;
+  if (!realApp(doc) || doc.querySelector(REAL.fdList) || doc.querySelector(REAL.fdError) || doc.querySelector(REAL.fdSummary)) return false;
   let path = '';
   try {
     path = new URL(page.url).pathname.replace(/\/+$/, '');
