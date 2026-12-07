@@ -20,6 +20,10 @@ import '@/lib/i18n';
 import { RefreshDialog } from '../refresh-dialog';
 
 blockNetwork();
+// For the test that waits out the CAPTCHA timeout through the dialog: pump() re-renders it after
+// every timer of the fake clock. About 2.5 s on a developer machine and near 5 s on a slow CI
+// runner, Jest's default timeout.
+const CAPTCHA_TIMEOUT_RUN_MS = 20_000;
 
 beforeAll(() => {
   jest.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -160,5 +164,5 @@ describe('Refresh dialog: a refused PNB login is not retried automatically', () 
     await pump(deps.clock, () => !!screen.queryByTestId('summary'));
     expect(screen.queryByTestId(/^block-/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Retry failed only' })).toBeInTheDocument();
-  });
+  }, CAPTCHA_TIMEOUT_RUN_MS);
 });

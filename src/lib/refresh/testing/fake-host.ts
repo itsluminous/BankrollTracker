@@ -419,7 +419,7 @@ export class FakeHost implements RefreshHost {
     } catch {
       origin = null;
     }
-    const doc = new DOMParser().parseFromString(this.htmlOf(w), 'text/html');
+    const doc = this.docOf(w);
     // As the phone host does: a blocker counts only while rendered (here judged on markup alone).
     const blocked = guard.blockers.some((b) => Array.from(doc.querySelectorAll(b)).some(isRendered));
     if (w.loadId !== guard.loadId || w.navSeq !== guard.navSeq || origin !== guard.origin || blocked) {
@@ -432,6 +432,22 @@ export class FakeHost implements RefreshHost {
     const page = this.cfg.pages[w.content ?? w.url];
     const html = page?.html ?? '<html><body></body></html>';
     return w.overlay ? html.replace('</body>', `${w.overlay}</body>`) : html;
+  }
+
+  /** The last markup parsed, and its document. */
+  private parsed: { html: string; doc: Document } | null = null;
+
+  /**
+   * The window's markup as a document, parsed again only when the markup changed. waitFor asks
+   * every 250 ms of fake time, so a wait of minutes on a real 80 KB bank page parsed it a
+   * thousand times: seconds of CPU per test, which a slow CI runner turned into timeouts.
+   * Callers only read the document (querySelector, attributes, inline styles), so sharing it
+   * between calls cannot change an answer.
+   */
+  private docOf(w: FakeWindow): Document {
+    const html = this.htmlOf(w);
+    if (this.parsed?.html !== html) this.parsed = { html, doc: new DOMParser().parseFromString(html, 'text/html') };
+    return this.parsed.doc;
   }
 
   private newWindow(url: string): FakeWindow {
@@ -452,12 +468,12 @@ export class FakeHost implements RefreshHost {
 
   private hasElement(w: FakeWindow, selector: string): boolean {
     if (!this.cfg.pages[w.content ?? w.url]) return false;
-    return new DOMParser().parseFromString(this.htmlOf(w), 'text/html').querySelector(selector) !== null;
+    return this.docOf(w).querySelector(selector) !== null;
   }
 
   /** Like a real host: the target must exist and be showing and enabled, or it is refused before acting. */
   private requireElement(w: FakeWindow, selector: string): void {
-    const el = this.cfg.pages[w.content ?? w.url] ? new DOMParser().parseFromString(this.htmlOf(w), 'text/html').querySelector(selector) : null;
+    const el = this.cfg.pages[w.content ?? w.url] ? this.docOf(w).querySelector(selector) : null;
     if (!el) throw new TargetRefusedError('NOT_FOUND');
     if (!isTargetActionable(el)) throw new TargetRefusedError('NOT_ACTIONABLE');
   }

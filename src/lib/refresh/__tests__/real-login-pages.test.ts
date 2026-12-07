@@ -24,6 +24,10 @@ import { stepCodes } from '../testing/rig';
 import type { LoginMode, LoginTarget } from '../types';
 
 blockNetwork();
+// For the HDFC logins run through the engine: each of its reads of the real 80 KB page is a fresh
+// parse and classify, as on the phone. About 1.5 s on a developer machine and over 5 s on a slow
+// CI runner, past Jest's default 5 s.
+const ENGINE_ON_REAL_PAGE_MS = 30_000;
 
 interface RealPage {
   file: string;
@@ -175,7 +179,7 @@ describe('HDFC on its real sign-in page', () => {
     expect(r.host.log.filter((a) => a.op === 'refused')).toEqual([]);
     expect(r.host.clicks()).toEqual([]);
     expect(stepCodes(summary)[0]).toBe('login=failed(login_timeout)');
-  });
+  }, ENGINE_ON_REAL_PAGE_MS);
 
   it('auto through the engine: the app taps the real Login input after typing', async () => {
     const t = target('HDFC', 'auto');
@@ -184,7 +188,7 @@ describe('HDFC on its real sign-in page', () => {
     expect(fills(r.host)).toEqual([SEL_USER, SEL_PASS]);
     expect(r.host.log.filter((a) => a.op === 'refused')).toEqual([]);
     expect(r.host.clicks()).toEqual(['input#kc-login']);
-  });
+  }, ENGINE_ON_REAL_PAGE_MS);
 
   it('a refusal on the unchanged page stops at once: the host saw a blocker showing, so nothing is typed or retried', async () => {
     const t = target('HDFC', 'autofill');

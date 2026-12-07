@@ -7,6 +7,11 @@ import { useRefreshController } from '@/hooks/use-refresh-controller';
 import '@/lib/i18n';
 import { RefreshDialog } from '../refresh-dialog';
 
+// For the tests that wait out a bank's 5:00 OTP timeout through the dialog: pump() re-renders it
+// after every timer of the fake clock, hundreds of renders. About 2.5 s on a developer machine and
+// over 5 s on a slow CI runner, past Jest's default 5 s.
+const OTP_TIMEOUT_RUN_MS = 20_000;
+
 beforeAll(() => {
   jest.spyOn(console, 'log').mockImplementation(() => undefined);
 });
@@ -159,7 +164,7 @@ describe('RefreshDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Back to summary' }));
     await press(screen.getByRole('button', { name: 'Retry failed only' }));
     await pump(deps.clock, () => has('Refreshing · retry failed only')());
-  });
+  }, OTP_TIMEOUT_RUN_MS);
 
   it('stops at the security prompt, says so plainly and clicks nothing more', async () => {
     const deps = testDeps({ scenario: { captcha: false, otp: false, landing: '/app/welcome' } });
@@ -237,7 +242,7 @@ describe('RefreshDialog', () => {
     expect(screen.getByText('Refreshing · full refresh')).toBeInTheDocument();
     await press(screen.getByRole('button', { name: 'Stop' }));
     await pump(deps.clock, () => !!screen.queryByTestId('summary'));
-  });
+  }, OTP_TIMEOUT_RUN_MS);
 
   it('says the vault stayed locked and the refresh did not start', async () => {
     const deps = testDeps({ locked: true });
@@ -267,7 +272,7 @@ describe('RefreshDialog', () => {
     expect(screen.queryByRole('button', { name: 'Start' })).toBeNull();
     await press(screen.getByRole('button', { name: 'Add today by hand' }));
     expect(onAdd).toHaveBeenCalledTimes(1);
-  });
+  }, OTP_TIMEOUT_RUN_MS);
 
   it('promises the 7-day cap only for a login the engine lowered', async () => {
     const deps = testDeps({ scenario: { captcha: false, otp: false, landing: '/app/welcome' } });
@@ -288,7 +293,7 @@ describe('RefreshDialog', () => {
     expect(screen.getByTestId('vault-locked')).toBeInTheDocument();
     expect(screen.getByTestId('offer')).toHaveTextContent('4 steps did not finish:');
     expect(screen.getByTestId('offer')).toHaveTextContent('Example - Ravi · Login (No OTP was entered within 5 minutes.)');
-  });
+  }, OTP_TIMEOUT_RUN_MS);
 
   it('starts no run when the dialog goes away while the vault is being unlocked', async () => {
     const deps = testDeps();

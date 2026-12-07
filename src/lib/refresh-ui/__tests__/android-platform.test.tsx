@@ -3,9 +3,19 @@
  * how its bank page places, shows, hides and gates the native view, and that
  * the session ends when the dialog of a finished run closes.
  */
-import { act, render } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { FakeClock } from '@/lib/refresh';
 import { CapacitorRefreshHost, type BankWebViewPlugin } from '@/lib/refresh/hosts';
+import { exampleLogin, SENTINEL } from '@/lib/refresh/testing/scenario';
+// The screens are imported here, not inside the tests: on a cold Jest cache transforming them
+// takes seconds, which inside a test counted against its 5 s timeout. A test that times out
+// keeps running, and its later act() calls overlapping the next test's left React's act scope
+// open, so every later render in this file stayed empty.
+import { RefreshButton } from '@/components/refresh/refresh-button';
+import { RunScreen } from '@/components/refresh/run-screen';
+import { pump, testDeps } from '@/lib/refresh-ui/testing/test-deps';
 import { createAndroidRefreshPlatform, defaultRefreshPlatform, PlacedBankHost, visibleRect } from '../android-platform';
+import { reduceRunView } from '../view-state';
 import '@/lib/i18n';
 
 type Call = { method: string; args: unknown };
@@ -50,6 +60,14 @@ function box(el: Element, r: { left: number; top: number; width: number; height:
   (el as HTMLElement).getBoundingClientRect = () =>
     ({ ...r, x: r.left, y: r.top, right: r.left + r.width, bottom: r.top + r.height, toJSON: () => r }) as DOMRect;
 }
+
+// The window size the full-screen test changes, put back after every test (even one that
+// failed part-way), so no later test runs in a 390 x 780 window.
+const viewport = { innerWidth: window.innerWidth, innerHeight: window.innerHeight };
+afterEach(() => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: viewport.innerWidth });
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: viewport.innerHeight });
+});
 
 const frame = () =>
   act(async () => {
@@ -142,10 +160,6 @@ describe('Android refresh platform', () => {
   });
 
   it('full screen: the native page gets exactly the box under the bar, shared, and the Steps drawer only shrinks it', async () => {
-    const { fireEvent, screen } = await import('@testing-library/react');
-    const { FakeClock } = await import('@/lib/refresh');
-    const { reduceRunView } = await import('../view-state');
-    const { RunScreen } = await import('@/components/refresh/run-screen');
     jest.spyOn(console, 'log').mockImplementation(() => undefined);
     const plugin = recordingPlugin();
     const p = createAndroidRefreshPlatform({ plugin });
@@ -161,7 +175,6 @@ describe('Android refresh platform', () => {
     const { rerender } = render(<RunScreen view={view} {...props} />);
     const page = () => document.querySelector('[data-testid="android-bank-page"]')!;
     // A 390 x 780 phone: the bar takes the top 132 px, the page the rest.
-    const [w0, h0] = [window.innerWidth, window.innerHeight];
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
     Object.defineProperty(window, 'innerHeight', { configurable: true, value: 780 });
     box(page(), { left: 0, top: 132, width: 390, height: 648 });
@@ -195,8 +208,6 @@ describe('Android refresh platform', () => {
     box(page(), { left: 0, top: 100, width: 390, height: 680 });
     await frame();
     expect(bounds().at(-1)).toEqual({ x: 0, y: 100, width: 390, height: 680, page: { offsetX: 0, offsetY: 0, width: 390, height: 680 } });
-    Object.defineProperty(window, 'innerWidth', { configurable: true, value: w0 });
-    Object.defineProperty(window, 'innerHeight', { configurable: true, value: h0 });
   });
 
   it('passes the engine\'s login lock straight to native', async () => {
@@ -263,10 +274,6 @@ describe('Android refresh platform', () => {
 
 describe('bank session end', () => {
   it('ends the session when a finished run is closed, never while one runs, and on unmount', async () => {
-    const { fireEvent, screen } = await import('@testing-library/react');
-    const { RefreshButton } = await import('@/components/refresh/refresh-button');
-    const { pump, testDeps } = await import('@/lib/refresh-ui/testing/test-deps');
-    const { SENTINEL } = await import('@/lib/refresh/testing/scenario');
     jest.spyOn(console, 'log').mockImplementation(() => undefined);
     const deps = testDeps();
     const endSession = jest.fn(async () => undefined);
@@ -299,11 +306,7 @@ describe('bank session end', () => {
   });
 
   it('ends the session when a run finishes while the dialog is closed', async () => {
-    const { fireEvent, screen } = await import('@testing-library/react');
-    const { RefreshButton } = await import('@/components/refresh/refresh-button');
-    const { pump, testDeps } = await import('@/lib/refresh-ui/testing/test-deps');
     jest.spyOn(console, 'log').mockImplementation(() => undefined);
-    const { exampleLogin } = await import('@/lib/refresh/testing/scenario');
     // Two logins: the pause between banks keeps the run going while the dialog closes.
     const logins = [exampleLogin('login-1'), exampleLogin('login-2', { label: 'Example - Second' })];
     const deps = testDeps({ logins, scenario: { captcha: false, otp: false } });
@@ -327,11 +330,7 @@ describe('bank session end', () => {
   });
 
   it('keeps the session of a run stopped by a security prompt while the dialog is closed, for the hand-over', async () => {
-    const { fireEvent, screen } = await import('@testing-library/react');
-    const { RefreshButton } = await import('@/components/refresh/refresh-button');
-    const { pump, testDeps } = await import('@/lib/refresh-ui/testing/test-deps');
     jest.spyOn(console, 'log').mockImplementation(() => undefined);
-    const { exampleLogin } = await import('@/lib/refresh/testing/scenario');
     const logins = [exampleLogin('login-1'), exampleLogin('login-2', { label: 'Example - Second' })];
     const deps = testDeps({ logins, scenario: { captcha: false, otp: false, landing: '/app/welcome', newTabAfterLogin: true, newTabDelayMs: 5000 } });
     const endSession = jest.fn(async () => undefined);
