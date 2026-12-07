@@ -42,3 +42,42 @@ it('N2: a refresh save whose request never answers fails as save_failed and free
   const outcome = await Promise.race([manual.then((r) => r.result.ok), new Promise((r) => setTimeout(() => r('still waiting'), 2000))]);
   expect(outcome).toBe(true);
 });
+
+it('R3-1: a refresh save past its deadline sends nothing once its read finally answers', async () => {
+  const db = new FakeDayStore(USER);
+  db.tables.refresh_runs.push({ id: RUN, user_id: USER, record_date: '2026-12-07', mode: 'full', parent_run_id: null, device: 'x', status: 'running', started_at: '2026-12-07T02:00:00.000Z', finished_at: null });
+  db.tables.bank_logins.push({ id: LOGIN, user_id: USER, bank: 'HDFC', holder_name: 'Asha Rao' });
+  db.tables.bank_accounts.push({ id: SAVINGS, user_id: USER, bank_login_id: LOGIN, kind: 'savings', account_last4: '5678', has_fds: false });
+  db.seedAccount('2026-12-06', { holder_name: 'Asha Rao', bank_name: 'HDFC', account_number: '50100012345678', balance_paise: 1 });
+  const real = db.client;
+  let answerRead!: () => void;
+  const gate = new Promise<void>((ok) => { answerRead = ok; });
+  // The day read answers only after the deadline.
+  const slow = {
+    rpc: real.rpc.bind(real),
+    from: (table: string) => {
+      const q = real.from(table);
+      if (table !== 'daily_records') return q;
+      const then = (q as unknown as PromiseLike<unknown>).then.bind(q);
+      return Object.assign(q, { then: (ok: never, bad: never) => gate.then(() => then(ok, bad)) });
+    },
+  } as unknown as typeof real;
+  await expect(new SupabaseResultSink({ client: slow, timeoutMs: 40 }).saveAccount({ runId: RUN, bankLoginId: LOGIN, accountId: SAVINGS, balance: 2 }))
+    .rejects.toMatchObject({ code: 'save_failed' });
+  answerRead();
+  await new Promise((r) => setTimeout(r, 30));
+  expect(db.calls.some((c) => c.op === 'rpc')).toBe(false);
+});
+
+it('R3-2: a refresh save queued behind a hung writer gets its full time once it holds the lock', async () => {
+  const db = new FakeDayStore(USER);
+  db.tables.refresh_runs.push({ id: RUN, user_id: USER, record_date: '2026-12-07', mode: 'full', parent_run_id: null, device: 'x', status: 'running', started_at: '2026-12-07T02:00:00.000Z', finished_at: null });
+  db.tables.bank_logins.push({ id: LOGIN, user_id: USER, bank: 'HDFC', holder_name: 'Asha Rao' });
+  db.tables.bank_accounts.push({ id: SAVINGS, user_id: USER, bank_login_id: LOGIN, kind: 'savings', account_last4: '5678', has_fds: false });
+  db.seedAccount('2026-12-06', { holder_name: 'Asha Rao', bank_name: 'HDFC', account_number: '50100012345678', balance_paise: 1 });
+  db.delayMs = 30;
+  // Another writer holds the lock until its bound (200 ms): longer than the sink's own 110 ms, counted from its call.
+  void withDayWriteLock(() => new Promise(() => {}), 200);
+  await new SupabaseResultSink({ client: db.client, timeoutMs: 110 }).saveAccount({ runId: RUN, bankLoginId: LOGIN, accountId: SAVINGS, balance: 2 });
+  expect(db.accountsOn('2026-12-07').find((a) => a.account_number === '50100012345678')!.balance_paise).toBe(200);
+});
