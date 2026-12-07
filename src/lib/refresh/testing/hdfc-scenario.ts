@@ -67,6 +67,9 @@ export interface HdfcScenario {
   splitLogin?: boolean;
   /** /retail-app/ lands on a logged-in dashboard: a session is still open. 'late': via select-context, after a moment. */
   sessionOpen?: boolean | 'late';
+  /** How long the logout confirmation page, and the page after it, stay loading. Default: at once. */
+  logoutConfirmLoadMs?: number;
+  loggedOutLoadMs?: number;
 }
 
 export function hdfcHost(clock: FakeClock, sc: HdfcScenario = {}, loginIds: string[] = ['hdfc-1']): FakeHost {
@@ -191,6 +194,10 @@ export function hdfcHost(clock: FakeClock, sc: HdfcScenario = {}, loginIds: stri
     // /retail-app/ sends the browser to the Keycloak sign-in page.
     redirects: {
       [`${HDFC}/retail-app/`]: sc.sessionOpen === 'late' ? selectContext : sc.sessionOpen ? dashboard : sc.splitLogin ? splitLoginUrl : urlOf('login'),
+    },
+    slowLoadsMs: {
+      ...(sc.logoutConfirmLoadMs ? { [urlOf('logout-confirm')]: sc.logoutConfirmLoadMs } : {}),
+      ...(sc.loggedOutLoadMs ? { [urlOf('logged-out', 'desktop')]: sc.loggedOutLoadMs } : {}),
     },
     secrets: sc.secrets ?? fixedSecrets(secrets),
     clock,

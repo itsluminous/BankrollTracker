@@ -98,6 +98,8 @@ export interface PnbScenario {
   passwordPageLoadMs?: number;
   /** How long the OTP page takes to arrive after the password page's Log In. Default: at once. */
   otpPageLoadMs?: number;
+  /** With realLoggedIn: how long the page after Logout stays loading (native refuses to read it meanwhile). Default: at once. */
+  loggedOutPageLoadMs?: number;
   /**
    * PNB's REAL logged-in pages (__fixtures__/pnb/real/logged-in-*.html, scrubbed): the dashboard,
    * Account Summary (operative rows and two Term Deposit rows, refs 2 and 3), the Term Deposit
@@ -213,11 +215,12 @@ export function pnbHost(clock: FakeClock, sc: PnbScenario = {}, loginIds: string
     navigateLatencyMs: sc.navigateLatencyMs,
     singleUse: sc.singleUseLinks ? { urls: [PNB_SUMMARY_LINK], expired: PNB_EXPIRED } : undefined,
     slowLoadsMs:
-      sc.loginPageLoadMs || sc.passwordPageLoadMs || sc.otpPageLoadMs
+      sc.loginPageLoadMs || sc.passwordPageLoadMs || sc.otpPageLoadMs || sc.loggedOutPageLoadMs
         ? {
             ...(sc.loginPageLoadMs ? { [pnbAdapter.loginUrl]: sc.loginPageLoadMs } : {}),
             ...(sc.passwordPageLoadMs ? { [U.password]: sc.passwordPageLoadMs } : {}),
             ...(sc.otpPageLoadMs ? { [U.otp]: sc.otpPageLoadMs } : {}),
+            ...(sc.loggedOutPageLoadMs ? { [PNB_LOGGED_OUT]: sc.loggedOutPageLoadMs } : {}),
           }
         : undefined,
     secrets: sc.secrets ?? fixedSecrets(secrets),

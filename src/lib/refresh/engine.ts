@@ -144,6 +144,8 @@ interface StepCtx {
   credentialsFilled: Set<'username' | 'password'>;
   /** One deadline per step for a login typed on the bank page. */
   loginDeadline: number | null;
+  /** How long snapshotLoaded waits for a page still loading (opts.pageLoadMs; 0 in a logout: no wait). */
+  pageLoadMs: number;
   /**
    * Set once a page of this step stayed loading for pageLoadMs (snapshotLoaded failed it): a later
    * read of that page still loading fails at once, so a caller that takes the failure for "the page
@@ -505,14 +507,21 @@ export class RefreshEngine {
    * MAX_LOGOUT_CLICKS, each on a page read just before it and guarded like any click. A logout
    * that goes wrong changes no step and no run outcome. A security prompt seen here is handled
    * as anywhere else: nothing on it is clicked, the run halts and the login is capped.
+   * A page still loading once the settle is over is left alone, unread: the run does not wait
+   * pageLoadMs (meant for a slow login page) for a page the bank shows after a logout click
+   * (PNB's logged-out page kept the v0.1.7 run waiting for minutes after its last step).
    */
   private async logout(rs: RunState, login: LoginTarget, adapter: BankAdapter, step: RefreshStep): Promise<void> {
     if (!adapter.logout || rs.halted || rs.signal.aborted) return;
     const ctx = this.newCtx(rs, step, login, adapter, 'auto');
+    // A read here never waits for a loading page: the host's refusal ends the logout at once.
+    ctx.pageLoadMs = 0;
     let last: { selector: string; state: PageState } | null = null;
     for (let round = 0; round < MAX_LOGOUT_CLICKS; round++) {
       try {
-        await this.settle(ctx);
+        // perform() settled after the previous click: look again without waiting a second time.
+        const idle = round === 0 ? await this.settle(ctx) : await this.host.waitFor({ kind: 'idle' }, 0, ctx.run.signal);
+        if (!idle) return;
         // Only a logged-in page is read: a sign-in or signed-out page the bank sent us to is left unread.
         const url = await this.focusedUrl(ctx);
         const st = url && this.isAllowedUrl(adapter, url) ? adapter.urlState(url) : 'unknown';
@@ -548,6 +557,7 @@ export class RefreshEngine {
       mode,
       credentialsFilled: new Set(),
       loginDeadline: null,
+      pageLoadMs: this.opts.pageLoadMs,
       pageLoadTimedOut: false,
       otp: { deadline: null, attempts: 0, lastValue: null },
       captcha: { deadline: null, attempts: 0, lastValue: null },
@@ -1736,12 +1746,12 @@ export class RefreshEngine {
       } catch (e) {
         if (!(e instanceof PageChangedError) || signal.aborted) throw e;
       }
-      if (ctx.pageLoadTimedOut) fail('page_not_loaded');
+      if (ctx.pageLoadTimedOut || ctx.pageLoadMs <= 0) fail('page_not_loaded');
       if (since === null) {
         since = this.clock.now();
         this.act(ctx, `Wait for ${ctx.adapter.displayName}'s page to load`);
       }
-      const left = this.opts.pageLoadMs - (this.clock.now() - since);
+      const left = ctx.pageLoadMs - (this.clock.now() - since);
       if (left <= 0) {
         ctx.pageLoadTimedOut = true;
         fail('page_not_loaded');
@@ -1801,11 +1811,11 @@ export class RefreshEngine {
     return back.url;
   }
 
-  /** Native wait until no navigation is in flight (see the host contract). */
-  private async settle(ctx: StepCtx): Promise<void> {
+  /** Native wait until no navigation is in flight (see the host contract). False: still loading after settleMs. */
+  private async settle(ctx: StepCtx): Promise<boolean> {
     const wins = await this.host.windows(ctx.run.signal);
     if (wins.length && !wins.some((w) => w.focused)) await this.refocus(ctx, wins, ctx.run.signal);
-    await this.host.waitFor({ kind: 'idle' }, this.opts.settleMs, ctx.run.signal);
+    return this.host.waitFor({ kind: 'idle' }, this.opts.settleMs, ctx.run.signal);
   }
 
   private isAllowedUrl(adapter: BankAdapter, url: string): boolean {
