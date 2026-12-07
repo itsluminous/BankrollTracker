@@ -91,7 +91,7 @@ describe('a slow page after the logout click', () => {
     expect(r.fake.clicks().at(-1)).toBe(PNB_SEL.logout);
   });
 
-  it('PNB: a logged-out page reported idle whose read the host still refuses (a navigation began in between) ends the logout at once', async () => {
+  it('PNB: a logged-out page reported idle whose every read the host refuses ends the logout at once (no page-load wait in a logout)', async () => {
     const r = pnbRig();
     const snapshot = r.plugin.snapshot.bind(r.plugin);
     // Native's own short retries take time before it refuses.

@@ -519,14 +519,16 @@ export class RefreshEngine {
     let last: { selector: string; state: PageState } | null = null;
     for (let round = 0; round < MAX_LOGOUT_CLICKS; round++) {
       try {
-        // perform() settled after the previous click: look again without waiting a second time.
-        const idle = round === 0 ? await this.settle(ctx) : await this.host.waitFor({ kind: 'idle' }, 0, ctx.run.signal);
+        // perform() settled after the previous click: later rounds do not wait a second time.
+        if (round === 0) await this.settle(ctx);
         // Only a logged-in page is read: a sign-in or signed-out page the bank sent us to is left unread.
         // The URL (native, no script) is checked even on a page still loading, so a security prompt
-        // the bank sends the window to is still seen; a page still loading is never read.
+        // the bank sends the window to is still seen.
         const url = await this.focusedUrl(ctx);
         const st = url && this.isAllowedUrl(adapter, url) ? adapter.urlState(url) : 'unknown';
         if (st === 'security_prompt') fail('security_prompt');
+        // A page still loading (in the window focusedUrl left focused) is never read.
+        const idle = await this.host.waitFor({ kind: 'idle' }, 0, ctx.run.signal);
         if (!idle || st !== 'post_login') return;
         const r = await this.read(ctx);
         if (r.c.view === 'security_prompt') fail('security_prompt');
@@ -1812,11 +1814,11 @@ export class RefreshEngine {
     return back.url;
   }
 
-  /** Native wait until no navigation is in flight (see the host contract). False: still loading after settleMs. */
-  private async settle(ctx: StepCtx): Promise<boolean> {
+  /** Native wait until no navigation is in flight (see the host contract). */
+  private async settle(ctx: StepCtx): Promise<void> {
     const wins = await this.host.windows(ctx.run.signal);
     if (wins.length && !wins.some((w) => w.focused)) await this.refocus(ctx, wins, ctx.run.signal);
-    return this.host.waitFor({ kind: 'idle' }, this.opts.settleMs, ctx.run.signal);
+    await this.host.waitFor({ kind: 'idle' }, this.opts.settleMs, ctx.run.signal);
   }
 
   private isAllowedUrl(adapter: BankAdapter, url: string): boolean {
