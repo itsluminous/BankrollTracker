@@ -4,7 +4,8 @@
  * upsert_daily_snapshot contract (paise, match by link then bank and number).
  */
 import { FakeDayStore } from '@/hooks/testing/fake-day-store';
-import { persistManualDay } from '@/lib/manual-save';
+import { persistManualDay, toAccount } from '@/lib/manual-save';
+import type { DailyRecord } from '@/lib/types';
 import { productionRefreshDeps } from '../production-deps';
 import { SupabaseResultSink } from '../supabase-sink';
 
@@ -216,6 +217,78 @@ describe('production refresh sink', () => {
       await expect(new SupabaseResultSink({ client: db.client, onSaved }).saveAccount({ runId: RUN, bankLoginId: HDFC_LOGIN, accountId: HDFC_SAVINGS, balance: 2 }))
         .rejects.toMatchObject({ code: 'save_refused' });
       expect(onSaved).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('second independent review round', () => {
+    const loaded = (db: FakeDayStore, date: string): DailyRecord => ({
+      date,
+      accounts: db.accountsOn(date).map((a) => toAccount({ ...a, fixed_deposits: db.fdsOf(a.id as string) })),
+    });
+
+    it('N1: a form prefilled before a refresh keeps the refreshed balance of an account it did not change', async () => {
+      const db = store();
+      const known: Record<string, DailyRecord> = { [YESTERDAY]: loaded(db, YESTERDAY) };
+      const prefill = JSON.parse(JSON.stringify(known[YESTERDAY].accounts));
+      await sinkOf(db).saveAccount({ runId: RUN, bankLoginId: HDFC_LOGIN, accountId: HDFC_SAVINGS, balance: 2000 });
+      prefill.find((a: { accountNumber: string }) => a.accountNumber === '11112222').balance = 800;
+      const { result } = await persistManualDay({ client: db.client, userId: USER, date: TODAY, accounts: prefill, previousIds: [], known });
+      expect(result.ok).toBe(true);
+      expect(row(db, TODAY, '50100012345678').balance_paise).toBe(200000);
+      expect(row(db, TODAY, '11112222').balance_paise).toBe(80000);
+      expect(db.accountsOn(TODAY)).toHaveLength(4);
+    });
+
+    it('N1: an account the person did change in the stale form still takes the typed value', async () => {
+      const db = store();
+      const known: Record<string, DailyRecord> = { [YESTERDAY]: loaded(db, YESTERDAY) };
+      const prefill = JSON.parse(JSON.stringify(known[YESTERDAY].accounts));
+      await sinkOf(db).saveAccount({ runId: RUN, bankLoginId: HDFC_LOGIN, accountId: HDFC_SAVINGS, balance: 2000 });
+      prefill.find((a: { accountNumber: string }) => a.accountNumber === '50100012345678').balance = 3000;
+      await persistManualDay({ client: db.client, userId: USER, date: TODAY, accounts: prefill, previousIds: [], known });
+      expect(row(db, TODAY, '50100012345678').balance_paise).toBe(300000);
+    });
+
+    it('N3: an account listed twice on the previous day is carried once', async () => {
+      const db = store();
+      db.seedAccount(YESTERDAY, { holder_name: 'Ravi Rao', bank_name: 'sbi ', account_number: '11112222', balance_paise: 70000 });
+      await sinkOf(db).saveAccount({ runId: RUN, bankLoginId: HDFC_LOGIN, accountId: HDFC_SAVINGS, balance: 2 });
+      expect(db.accountsOn(TODAY).filter((a) => a.account_number === '11112222')).toHaveLength(1);
+      expect(row(db, TODAY, '11112222').balance_paise).toBe(70000);
+    });
+
+    it('N4: a shared title does not make another person match, and the refusal names the holder', async () => {
+      const db = store();
+      db.tables.bank_logins.find((l) => l.id === HDFC_LOGIN)!.holder_name = 'Mr Asha Rao';
+      db.tables.accounts = db.tables.accounts.filter((a) => a.account_number !== '50100012345678');
+      db.seedAccount(YESTERDAY, { holder_name: 'Mr Arun Rao', bank_name: 'HDFC Bank', account_number: '50100099995678', balance_paise: 1 });
+      await expect(sinkOf(db).saveAccount({ runId: RUN, bankLoginId: HDFC_LOGIN, accountId: HDFC_SAVINGS, balance: 2000 }))
+        .rejects.toMatchObject({ code: 'save_holder_differs' });
+      expect(db.calls.some((c) => c.op === 'rpc')).toBe(false);
+    });
+
+    it.each([
+      ['Mr Asha Rao', 'Asha Rao'],
+      ['Asha Rao', 'Mrs. Asha Rao'],
+      ['Rao Asha', 'Asha Rao'],
+      ['A. Rao', 'Asha Rao'],
+      ['Asha.Rao', 'Asha Rao'],
+      ['Jos\u00e9 Rao', 'Jose\u0301 Rao'],
+    ])('N4: Settings holder %p finds the stored holder %p', async (settings, stored) => {
+      const db = store();
+      db.tables.bank_logins.find((l) => l.id === HDFC_LOGIN)!.holder_name = settings;
+      db.tables.accounts = db.tables.accounts.filter((a) => a.account_number !== '50100012345678');
+      db.seedAccount(YESTERDAY, { holder_name: stored, bank_name: 'HDFC Bank', account_number: '50100012345678', balance_paise: 100000 });
+      await sinkOf(db).saveAccount({ runId: RUN, bankLoginId: HDFC_LOGIN, accountId: HDFC_SAVINGS, balance: 2000 });
+      expect(row(db, TODAY, '50100012345678').balance_paise).toBe(200000);
+    });
+
+    it('N8: carries a previous day whose payload fits the real size limit', async () => {
+      const db = store();
+      const fds = Array.from({ length: 100 }, (_, i) => ({ principal_paise: 5000000 + i, maturity_date: '2027-03-15' }));
+      for (let i = 0; i < 20; i++) db.seedAccount(YESTERDAY, { holder_name: 'Ravi Rao', bank_name: 'ICICI', account_number: `9000${i}`, balance_paise: i, fds });
+      await sinkOf(db).saveAccount({ runId: RUN, bankLoginId: HDFC_LOGIN, accountId: HDFC_SAVINGS, balance: 2 });
+      expect(db.accountsOn(TODAY).filter((a) => a.bank_name === 'ICICI')).toHaveLength(20);
     });
   });
 });
