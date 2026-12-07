@@ -19,6 +19,9 @@ export const PNB = 'https://iretail.pnb.bank.in';
 /** The landing page's site; the engine never starts there. */
 export const PNB_LANDING = 'https://ibanking.pnb.bank.in';
 const AUTH = `${PNB}/corp/AuthenticationController`;
+/** The real logged-in pages' links all read Finacle?bwayparam=TOKEN after scrubbing. */
+export const PNB_SUMMARY_LINK_REAL = `${PNB}/corp/Finacle?bwayparam=TOKEN`;
+export const PNB_LOGGED_OUT = `${PNB}/corp/Finacle?fx=logged-out`;
 /** PNB's page for an ended session, as the phone showed it (synthetic; structure only). */
 export const PNB_EXPIRED = `${PNB}/corp/Finacle?fx=session-expired`;
 const EXPIRED_HTML =
@@ -43,6 +46,7 @@ export const SEL = {
   summaryItem: '[id="Account-Details_Account-Summary"]',
   fdLink: (i: number) => `[id="HREF_AccountSummaryFG.ACCOUNT_NAME_ARRAY[${i}]"]`,
   back: '[id="BACK"]',
+  logout: 'a[id="HREF_Logout"]',
 };
 
 export interface PnbScenario {
@@ -94,6 +98,12 @@ export interface PnbScenario {
   passwordPageLoadMs?: number;
   /** How long the OTP page takes to arrive after the password page's Log In. Default: at once. */
   otpPageLoadMs?: number;
+  /**
+   * PNB's REAL logged-in pages (__fixtures__/pnb/real/logged-in-*.html, scrubbed): the dashboard,
+   * Account Summary (operative rows and two Term Deposit rows, refs 2 and 3), the Term Deposit
+   * details page each row opens, its Back, and Logout to the logged-out page. Desktop only.
+   */
+  realLoggedIn?: boolean;
   /** The resolver the host fills with (a production vault resolver); default: fixed test values. */
   secrets?: SecretResolver;
   /** What the vault returns. */
@@ -125,7 +135,7 @@ export function pnbHost(clock: FakeClock, sc: PnbScenario = {}, loginIds: string
     summary: layout === 'desktop' ? url(APP, { summary: 'd-summary', 'summary-no-fds': 'd-summary-nofd', 'summary-no-table': 'd-summary-notable', 'summary-dialog': 'd-summary-dialog' }[sc.summary ?? 'summary']) : url(APP, 'm-summary'),
     security: url(APP, 'd-security'),
   };
-  const fdRows = layout === 'desktop' ? [1, 3] : [2, 3];
+  const fdRows = sc.realLoggedIn ? [2, 3] : layout === 'desktop' ? [1, 3] : [2, 3];
 
   const landingAfterLogin = sc.otherDialog ? U.homeDialog : usePopup ? U.homePopup : U.home;
   const afterPassword = sc.afterLogin === 'security-prompt' ? U.security : useOtp ? U.otp : landingAfterLogin;
@@ -169,6 +179,15 @@ export function pnbHost(clock: FakeClock, sc: PnbScenario = {}, loginIds: string
   const pages = fixturePages(loadFixtureSet(PNB_FIXTURES));
   const redirects: Record<string, string> = { [pnbAdapter.loginUrl]: U.userId };
   pages[PNB_EXPIRED] = { html: EXPIRED_HTML, title: 'PNB E-Banking' };
+  if (sc.realLoggedIn) {
+    const real = (f: string) => ({ html: fs.readFileSync(path.join(PNB_FIXTURES, 'real', `logged-in-${f}.html`), 'utf8'), title: 'PNB' });
+    pages[U.home] = real('landing');
+    pages[U.summary] = real('account-summary');
+    for (const i of fdRows) pages[url(APP, `${p}-fd-${i}`)] = real('term-deposit-details');
+    pages[PNB_LOGGED_OUT] = real('logged-out');
+    redirects[PNB_SUMMARY_LINK_REAL] = U.summary;
+    for (const u of [U.home, U.summary, ...fdRows.map((i) => url(APP, `${p}-fd-${i}`))]) on(u, SEL.logout, { goto: PNB_LOGGED_OUT });
+  }
   if (sc.realMenu) {
     pages[U.home] = { html: fs.readFileSync(path.join(PNB_FIXTURES, 'real', 'home-menu.html'), 'utf8'), title: 'PNB E-Banking' };
     redirects[PNB_SUMMARY_LINK] = sc.summaryLinkGoes === 'home' ? U.home : sc.summaryLinkGoes === 'expired' ? PNB_EXPIRED : U.summary;

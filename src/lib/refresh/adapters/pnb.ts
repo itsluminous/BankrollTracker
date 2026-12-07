@@ -104,13 +104,16 @@ const SEL = {
   rowName: '[id^="HREF_AccountSummaryFG.ACCOUNT_NAME_ARRAY"]',
   rowBalance: '[id^="HREF_AccountSummaryFG.BALANCE_ARRAY"]',
   // Term Deposit detail page.
-  fdDetail: '[id="TDDetails"], [id="HREF_maturityDateOutput"]', // container is a guess; the date id is from PNB.py
+  fdDetail: '[id="HREF_maturityDateOutput"], [id="HREF_actIDOutput"]', // real page (2026-12-07); the date id is also in PNB.py
   fdMaturity: '[id="HREF_maturityDateOutput"]', // from PNB.py
-  fdNumber: '[id="HREF_accountNumberOutput"]', // guess: the deposit's own (masked) number
+  // Real page (2026-12-07): the deposit's own account ID, as the summary row shows it ("...DP...").
+  fdNumber: '[id="HREF_actIDOutput"]',
   back: '[id="BACK"]', // from PNB.py
   // Security prompt: a forced password change or reset. Nothing on it is clicked.
   securityForm: 'form#changePassword',
   securityButton: '[id="RESET_NOW"], [id="CHANGE_PASSWORD"]',
+  // Real pages (2026-12-07): the header's Logout link, no confirmation; it lands on a logged-out page.
+  logout: 'a[id="HREF_Logout"]',
 } as const;
 
 /**
@@ -181,15 +184,18 @@ export function parseAmount(raw: string): number {
 
 const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
 
-/** "18/03/2026", "18-03-2026", "18 Mar 2026" or "18-Mar-2026" to "2026-03-18"; "" when unreadable. */
+/**
+ * "18/03/2026", "18-03-2026", "18 Mar 2026", "18-Mar-2026", or PNB's Term Deposit details page's
+ * "18/03/26" (two-digit years are 20yy) to "2026-03-18"; "" when unreadable.
+ */
 export function parseDate(raw: string): string {
   const s = raw.trim();
   let day: number;
   let month: number;
   let year: number;
-  let m = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(s);
+  let m = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})$/.exec(s);
   if (m) {
-    [day, month, year] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    [day, month, year] = [Number(m[1]), Number(m[2]), m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])];
   } else {
     m = /^(\d{1,2})[ -]([A-Za-z]{3})[ -](\d{4})$/.exec(s);
     if (!m || !MONTHS[m[2].toLowerCase()]) return '';
@@ -434,6 +440,13 @@ export const pnbAdapter: BankAdapter = {
       default:
         return towardSummary(doc, page.url);
     }
+  },
+
+  // The header's Logout link on any logged-in page that shows it, unless a dialog is up.
+  logout(page: ParsedPage, c: Classification): Action | null {
+    if (c.view === 'security_prompt' || c.view === 'login' || c.view === 'otp') return null;
+    if (dialogStep(page.doc)) return null;
+    return page.doc.querySelectorAll(SEL.logout).length === 1 && shown(page.doc, SEL.logout) ? { type: 'click', selector: SEL.logout, label: 'Logout' } : null;
   },
 
   // PNB's logged-in URLs carry session state and are not known: never navigate to a guessed one.

@@ -400,7 +400,7 @@ describe('PNB review round 2 (code-review.md)', () => {
   });
 
   it('S3: an FD detail page without the deposit number is not read', () => {
-    const p = page('desktop/fd-1.html', (h) => h.replace(/<span id="HREF_accountNumberOutput">[^<]*<\/span>/, ''));
+    const p = page('desktop/fd-1.html', (h) => h.replace(/<span id="HREF_actIDOutput">[^<]*<\/span>/, ''));
     expect(pnbAdapter.fdDetails!.read(p)).toEqual({ maturityDate: '' });
   });
 

@@ -51,6 +51,7 @@ describe('PNB end to end: full refresh', () => {
       SEL.back,
       SEL.fdLink(3),
       SEL.back,
+      SEL.logout,
     ]);
     expect(r.prompter.requests.map((q) => q.kind)).toEqual(['captcha', 'otp']);
     expect(actions(r.events)).toContain('Switch to the new bank tab');
@@ -74,6 +75,7 @@ describe('PNB end to end: full refresh', () => {
       SEL.back,
       SEL.fdLink(3),
       SEL.back,
+      SEL.logout,
     ]);
   });
 

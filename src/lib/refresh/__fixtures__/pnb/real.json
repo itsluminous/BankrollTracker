@@ -1,5 +1,5 @@
 {
-  "_real": "REAL pages of PNB, saved 2026-12-06 with scripts, comments, handlers, frame sources, field values and session tokens removed. landing and login-userid: load-only probe (nothing typed, clicked or submitted). login-password: reached by typing a User ID and pressing Continue once (no password, no CAPTCHA, nothing submitted after the User ID); the User ID shown, the personal security image and phrase, and the session's CAPTCHA picture are replaced. Unlike expected.json, which is synthetic, these are what PNB served. The OTP page and whole logged-in pages have never been seen and are not here; see `fragments` for the one logged-in piece.",
+  "_real": "REAL pages of PNB, saved 2026-12-06 with scripts, comments, handlers, frame sources, field values and session tokens removed. landing and login-userid: load-only probe (nothing typed, clicked or submitted). login-password: reached by typing a User ID and pressing Continue once (no password, no CAPTCHA, nothing submitted after the User ID); the User ID shown, the personal security image and phrase, and the session's CAPTCHA picture are replaced. Unlike expected.json, which is synthetic, these are what PNB served. The OTP page has never been seen. Logged-in pages: see `fragments` and `loggedIn`.",
   "pages": [
     {
       "file": "real/landing.html",
@@ -24,5 +24,24 @@
       "scrubbed": "every bwayparam session token replaced by SCRUBBED-<link id>; top items other than Manage Accounts cut to their link and an empty panel; the menu held no names or numbers",
       "pageUrl": "not recorded; its links are relative (Finacle?bwayparam=...), so the page is taken to be under /corp/ like the login pages"
     }
-  ]
+  ],
+  "loggedIn": [
+    {
+      "file": "real/logged-in-landing.html",
+      "page": "the dashboard after login"
+    },
+    {
+      "file": "real/logged-in-account-summary.html",
+      "page": "Account Summary (Manage Accounts > Account Details)"
+    },
+    {
+      "file": "real/logged-in-term-deposit-details.html",
+      "page": "a Term Deposit's View Account Details, opened from its summary row"
+    },
+    {
+      "file": "real/logged-in-logged-out.html",
+      "page": "the page after the header's Logout"
+    }
+  ],
+  "loggedInSource": "saved 2026-12-07 in a guided desktop Chrome session with kupraki's own login (kupraki logged in and tapped OK on PNB's alerts; nothing was typed by the capture), scrubbed by scrub_logged_in.js (names, numbers, amounts, dates, rates, branch, tokens replaced; scripts removed) and checked by check_scrub.py (no name words, digits all zero). Structure only: every date reads 01/01/26 and every account number 000000DP00000000 or zeros."
 }

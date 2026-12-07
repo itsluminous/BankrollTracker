@@ -77,6 +77,7 @@ describe('PNB over the Capacitor host', () => {
       SEL.back,
       SEL.fdLink(3),
       SEL.back,
+      SEL.logout,
     ]);
     // Credentials crossed the bridge only inside fill calls.
     const other = r.plugin.nonFillJson();
