@@ -1,5 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@/lib/i18n';
+import en from '../../locales/en/translation.json';
+import hi from '../../locales/hi/translation.json';
 import { DashboardHeader } from '../dashboard-header';
 
 describe('DashboardHeader', () => {
@@ -19,5 +21,12 @@ describe('DashboardHeader', () => {
     expect(button).not.toHaveTextContent('Dashboard');
     fireEvent.click(button);
     expect(onViewChange).toHaveBeenCalledWith('dashboard');
+  });
+
+  it('has the 3-dot button names in both languages', () => {
+    for (const lang of [en, hi]) {
+      expect(lang.bankroll.more).toBeTruthy();
+      expect(lang.bankroll.moreWithStatus).toContain('{{status}}');
+    }
   });
 });

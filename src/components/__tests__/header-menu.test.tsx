@@ -80,6 +80,23 @@ describe('HeaderMenu', () => {
     expect(trigger()).toHaveFocus();
   });
 
+  it('closes the menu when Settings is chosen', async () => {
+    render(<HeaderMenu deps={testDeps({ web: true })} onAddByHand={() => undefined} onLogout={() => undefined} />);
+    await flush();
+    const menu = await openMenu();
+    // In the browser Next's Link cancels the click to navigate client-side, and a cancelled click
+    // makes Radix skip its own close-on-select. Cancel it here the same way.
+    const cancel = (e: Event) => e.preventDefault();
+    document.addEventListener('click', cancel, true);
+    try {
+      await choose(within(menu).getByRole('menuitem', { name: 'Settings' }));
+    } finally {
+      document.removeEventListener('click', cancel, true);
+    }
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(trigger()).toHaveAttribute('aria-expanded', 'false');
+  });
+
   it('logs out from the Logout row', async () => {
     const onLogout = jest.fn();
     render(<HeaderMenu deps={testDeps({ web: true })} onAddByHand={() => undefined} onLogout={onLogout} />);
@@ -94,7 +111,10 @@ describe('HeaderMenu', () => {
     render(<HeaderMenu deps={testDeps({ web: true })} onAddByHand={() => undefined} onLogout={() => undefined} />);
     await flush();
     const menu = await openMenu();
+    const focusTarget = jest.spyOn(trigger(), 'focus');
     await choose(within(menu).getByRole('menuitem', { name: 'Refresh balances' }));
+    // The dialog opens after the menu has handed focus back to the 3-dot button.
+    expect(focusTarget).toHaveBeenCalled();
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     expect(screen.getByText('Refresh runs in the Android app')).toBeInTheDocument();
     expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement);

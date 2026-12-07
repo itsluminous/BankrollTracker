@@ -38,7 +38,7 @@ export function RefreshIconButton({ badge, onClick, showLabel = false }: { badge
   );
 }
 
-export interface RefreshHostProps {
+export interface RefreshLauncherProps {
   deps: RefreshDeps;
   /** Opens the existing data entry form for today. */
   onAddByHand: () => void;
@@ -53,7 +53,7 @@ export interface RefreshHostProps {
  * that control, never inside it, so a menu that unmounts when it closes leaves
  * the dialog open. The refresh keeps going when the dialog closes.
  */
-export function RefreshHost({ deps, onAddByHand, children }: RefreshHostProps) {
+export function RefreshLauncher({ deps, onAddByHand, children }: RefreshLauncherProps) {
   const controller = useRefreshController(deps);
   const [open, setOpen] = useState(false);
   // A run that finished while the dialog was closed ends its bank login session at once; the
@@ -93,8 +93,8 @@ export interface RefreshButtonProps {
  */
 export function RefreshButton({ deps, onAddByHand, showLabel = false }: RefreshButtonProps) {
   return (
-    <RefreshHost deps={deps} onAddByHand={onAddByHand}>
+    <RefreshLauncher deps={deps} onAddByHand={onAddByHand}>
       {({ badge, openRefresh }) => <RefreshIconButton badge={badge} onClick={openRefresh} showLabel={showLabel} />}
-    </RefreshHost>
+    </RefreshLauncher>
   );
 }

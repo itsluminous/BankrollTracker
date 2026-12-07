@@ -28,7 +28,7 @@ describe('dev preview pages', () => {
     const preview = path.join(SRC, 'app', 'dev');
     const offenders = files(SRC)
       .filter((f) => !f.startsWith(preview + path.sep) && !f.includes(`${path.sep}__tests__${path.sep}`))
-      .filter((f) => /from ['"](@\/app\/dev|\.{1,2}\/.*dev\/(refresh|settings)-preview)/.test(fs.readFileSync(f, 'utf8')));
+      .filter((f) => /from ['"](@\/app\/dev|\.{1,2}\/.*dev\/(refresh|settings|header)-preview)/.test(fs.readFileSync(f, 'utf8')));
     expect(offenders).toEqual([]);
   });
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import Link from 'next/link';
 import { useTranslation } from 'react-i18next';
 import { EllipsisVertical, Power, RefreshCw, Settings } from 'lucide-react';
@@ -15,7 +15,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { REFRESH_LABEL_KEY, RefreshHost } from '@/components/refresh/refresh-button';
+import { REFRESH_LABEL_KEY, RefreshLauncher } from '@/components/refresh/refresh-button';
 
 export interface HeaderMenuProps {
   deps: RefreshDeps;
@@ -32,9 +32,9 @@ export interface HeaderMenuProps {
  */
 export function HeaderMenu({ deps, onAddByHand, onLogout }: HeaderMenuProps) {
   return (
-    <RefreshHost deps={deps} onAddByHand={onAddByHand}>
+    <RefreshLauncher deps={deps} onAddByHand={onAddByHand}>
       {({ badge, openRefresh }) => <HeaderMenuButton badge={badge} onRefresh={openRefresh} onLogout={onLogout} />}
-    </RefreshHost>
+    </RefreshLauncher>
   );
 }
 
@@ -42,13 +42,14 @@ export function HeaderMenu({ deps, onAddByHand, onLogout }: HeaderMenuProps) {
 export function HeaderMenuButton({ badge, onRefresh, onLogout }: { badge: RefreshBadge; onRefresh: () => void; onLogout: () => void }) {
   const { t } = useTranslation();
   const trigger = useRef<HTMLButtonElement>(null);
-  // Refresh opens its dialog once the menu has closed and handed focus back to the 3-dot button,
-  // so the dialog returns focus there when it closes.
+  const [open, setOpen] = useState(false);
+  // Refresh opens its dialog only once the menu has closed (its focus trap and outside-pointer
+  // lock released), with focus on the 3-dot button rather than on a menu row that is gone.
   const refreshChosen = useRef(false);
   const refreshLabel = t(REFRESH_LABEL_KEY[badge]);
   const name = badge === 'idle' ? t('bankroll.more') : t('bankroll.moreWithStatus', { status: refreshLabel });
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         <Button ref={trigger} variant="outline" size="icon" className="relative" aria-label={name} title={name} data-badge={badge}>
           <EllipsisVertical className="h-4 w-4" aria-hidden />
@@ -104,8 +105,10 @@ export function HeaderMenuButton({ badge, onRefresh, onLogout }: { badge: Refres
             />
           )}
         </DropdownMenuItem>
+        {/* Next's Link cancels the click, which stops Radix from closing the menu on select;
+            close it here so the page is not left under an open modal menu while it navigates. */}
         <DropdownMenuItem asChild>
-          <Link href="/settings">
+          <Link href="/settings" onClick={() => setOpen(false)}>
             <Settings aria-hidden />
             <span>{t('settings.title')}</span>
           </Link>
