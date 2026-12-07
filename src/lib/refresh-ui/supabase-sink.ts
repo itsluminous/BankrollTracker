@@ -153,7 +153,7 @@ export class SupabaseResultSink implements ResultSink {
       if (account.error) throw account.error;
       const l = login.data as Row | null;
       const a = account.data as Row | null;
-      if (!l || !a || a.bank_login_id !== l.id || !(l.bank in BANK_NAME)) return refuse('save_refused');
+      if (!l || !a || a.bank_login_id !== l.id || !Object.prototype.hasOwnProperty.call(BANK_NAME, String(l.bank))) return refuse('save_refused');
       return { date, bank: l.bank as Bank, holder: String(l.holder_name ?? ''), last4: String(a.account_last4) };
     } catch (e) {
       if (e instanceof SaveError) throw e;
