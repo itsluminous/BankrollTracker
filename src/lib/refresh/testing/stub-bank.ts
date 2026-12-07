@@ -57,6 +57,8 @@ export interface StubScenario {
   logoutTo?: '/app/confirm' | '/app/confirm-blocked' | '/app/reset' | '/app/bye' | '/app/home' | '/login';
   /** What the vault returns as the password (to test a refused login). */
   password?: string;
+  /** How long the page Logout goes to stays loading. Default: at once. */
+  logoutLoadMs?: number;
 }
 
 export function stubHost(clock: FakeClock, sc: StubScenario = {}, loginId = 'stub-1'): FakeHost {
@@ -82,6 +84,7 @@ export function stubHost(clock: FakeClock, sc: StubScenario = {}, loginId = 'stu
     pages: { ...PAGES },
     clicks,
     redirects: sc.sessionOpen ? { [`${STUB}/login`]: `${STUB}/app/home` } : undefined,
+    slowLoadsMs: sc.logoutLoadMs ? { [`${STUB}${sc.logoutTo ?? '/app/confirm'}`]: sc.logoutLoadMs } : undefined,
     secrets: fixedSecrets({ [loginId]: { username: SENTINEL.username, password: sc.password ?? SENTINEL.password } }),
     clock,
   });

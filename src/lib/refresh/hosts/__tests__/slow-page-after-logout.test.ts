@@ -23,13 +23,15 @@ import { stepCodes } from '../../testing/rig';
 import { ScriptedPrompter, SENTINEL, settle } from '../../testing/scenario';
 import type { LoginTarget } from '../../types';
 import { CapacitorRefreshHost } from '..';
-import { FakeBankWebViewPlugin } from '../testing/fake-plugin';
+import { FakeBankWebViewPlugin, NativeError } from '../testing/fake-plugin';
 
 blockNetwork();
 
 const NEVER = 30 * 60_000;
 /** The engine's settle after a click (settleMs, 15 s), and a second to spare. */
-const PROMPT_END_MS = 16_000;
+const AFTER_CLICK_SETTLE_MS = 16_000;
+/** That settle, plus the phone host's one retry of a refused read (15 s). */
+const SETTLE_AND_HOST_RETRY_MS = 31_000;
 
 function rig(adapter: BankAdapter, fake: (clock: FakeClock) => FakeHost, login: LoginTarget, logoutSelectors: string[], person?: (c: FakeClock, f: FakeHost) => void) {
   const clock = new FakeClock();
@@ -81,10 +83,25 @@ describe('a slow page after the logout click', () => {
     expect(r.sink.saves.find((s) => s.accountId === 'pnb-1-sav')?.balance).toBe(123456.78);
     const logoutAt = r.logoutAt();
     expect(logoutAt).not.toBeNull();
-    expect(r.clock.now() - (logoutAt as number)).toBeLessThanOrEqual(PROMPT_END_MS);
+    expect(r.clock.now() - (logoutAt as number)).toBeLessThanOrEqual(AFTER_CLICK_SETTLE_MS);
     // No wait for the logged-out page is announced, and nothing is clicked after Logout.
-    expect(r.actions().slice(r.actions().indexOf('Click "Logout"'))).not.toContain("Wait for PNB's page to load");
+    const at = r.actions().indexOf('Click "Logout"');
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(r.actions().slice(at)).not.toContain("Wait for PNB's page to load");
     expect(r.fake.clicks().at(-1)).toBe(PNB_SEL.logout);
+  });
+
+  it('PNB: a logged-out page reported idle whose read the host still refuses (a navigation began in between) ends the logout at once', async () => {
+    const r = pnbRig();
+    const snapshot = r.plugin.snapshot.bind(r.plugin);
+    // Native's own short retries take time before it refuses.
+    r.plugin.snapshot = () => (r.logoutAt() === null ? snapshot() : r.clock.sleep(3_000).then(() => Promise.reject(new NativeError('PAGE_CHANGED'))));
+    const summary = await r.run();
+    expect(summary.status).toBe('done');
+    expect(r.clock.now() - (r.logoutAt() as number)).toBeLessThanOrEqual(SETTLE_AND_HOST_RETRY_MS);
+    const at = r.actions().indexOf('Click "Logout"');
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(r.actions().slice(at)).not.toContain("Wait for PNB's page to load");
   });
 
   it('PNB: a logged-out page that loads at once still ends the run at once', async () => {
@@ -100,7 +117,7 @@ describe('a slow page after the logout click', () => {
     const summary = await r.run();
     expect(summary.status).toBe('done');
     expect(r.fake.clicks().slice(-2)).toEqual([HDFC_SEL.logout, HDFC_SEL.logoutConfirm]);
-    expect(r.clock.now() - (r.logoutAt() as number)).toBeLessThanOrEqual(PROMPT_END_MS);
+    expect(r.clock.now() - (r.logoutAt() as number)).toBeLessThanOrEqual(AFTER_CLICK_SETTLE_MS);
   });
 
   it('HDFC: a confirmation page that keeps loading ends the logout soon, nothing clicked on it', async () => {
@@ -108,7 +125,7 @@ describe('a slow page after the logout click', () => {
     const summary = await r.run();
     expect(summary.status).toBe('done');
     expect(r.fake.clicks().at(-1)).toBe(HDFC_SEL.logout);
-    expect(r.clock.now() - (r.logoutAt() as number)).toBeLessThanOrEqual(PROMPT_END_MS);
+    expect(r.clock.now() - (r.logoutAt() as number)).toBeLessThanOrEqual(AFTER_CLICK_SETTLE_MS);
   });
 
   it('HDFC: a confirmation page that is slow but arrives within the settle is still confirmed', async () => {

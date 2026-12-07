@@ -80,6 +80,37 @@ describe('E2: logout after the reads', () => {
     expect((await r.store.getLoginPolicy('stub-1'))?.modeCap).toBe('user_types');
   });
 
+  it('a page still loading after Logout is never read and ends the logout at once (PNB kept v0.1.7 waiting minutes)', async () => {
+    const { r } = logoutRig({ logoutTo: '/app/bye', logoutLoadMs: 30 * 60_000 });
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual(DONE);
+    expect(r.host.clicks()).toEqual([STUB_SEL.accounts, STUB_SEL.logout]);
+    const logoutAt = r.host.log.findIndex((a) => a.op === 'click' && a.selector === STUB_SEL.logout);
+    expect(r.host.log.slice(logoutAt).some((a) => a.op === 'snapshot')).toBe(false);
+  });
+
+  it('still sees a security prompt the window is sent to while that page is loading (by its URL, unread)', async () => {
+    const { r } = logoutRig({ logoutTo: '/app/reset', logoutLoadMs: 30 * 60_000 }, {
+      // The fake shows the old URL while loading; the bank's URL for the prompt is what native would report.
+      adapter: (a) => {
+        let clicked = false;
+        return {
+          ...a,
+          logout: (p, c) => {
+            const act = a.logout?.(p, c) ?? null;
+            if (act) clicked = true;
+            return act;
+          },
+          urlState: (u) => (clicked ? 'security_prompt' : a.urlState(u)),
+        } as BankAdapter;
+      },
+    });
+    const summary = await r.run();
+    expect(stepCodes(summary)).toEqual(DONE);
+    expect(r.host.clicks()).toEqual([STUB_SEL.accounts, STUB_SEL.logout]);
+    expect((await r.store.getLoginPolicy('stub-1'))?.modeCap).toBe('user_types');
+  });
+
   it('clicks nothing while a blocker shows; the run is still done', async () => {
     const { r } = logoutRig({ logoutTo: '/app/confirm-blocked' });
     const summary = await r.run();

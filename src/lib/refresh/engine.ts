@@ -521,12 +521,13 @@ export class RefreshEngine {
       try {
         // perform() settled after the previous click: look again without waiting a second time.
         const idle = round === 0 ? await this.settle(ctx) : await this.host.waitFor({ kind: 'idle' }, 0, ctx.run.signal);
-        if (!idle) return;
         // Only a logged-in page is read: a sign-in or signed-out page the bank sent us to is left unread.
+        // The URL (native, no script) is checked even on a page still loading, so a security prompt
+        // the bank sends the window to is still seen; a page still loading is never read.
         const url = await this.focusedUrl(ctx);
         const st = url && this.isAllowedUrl(adapter, url) ? adapter.urlState(url) : 'unknown';
         if (st === 'security_prompt') fail('security_prompt');
-        if (st !== 'post_login') return;
+        if (!idle || st !== 'post_login') return;
         const r = await this.read(ctx);
         if (r.c.view === 'security_prompt') fail('security_prompt');
         const action = adapter.logout(r.page, r.c);
