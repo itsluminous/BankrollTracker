@@ -1,9 +1,10 @@
 /**
  * TEST AND DEV-PREVIEW DOUBLE ONLY. An in-memory stand-in for the part of the
- * Supabase client that the manual save path uses: the daily_records,
- * accounts and fixed_deposits tables (select with the embedded accounts and
- * fixed_deposits, insert, delete, eq, in, lt, order, limit, single) and the
- * upsert_daily_snapshot RPC.
+ * Supabase client that the manual save path and the refresh sink use: the
+ * daily_records, accounts and fixed_deposits tables (select with the embedded
+ * accounts and fixed_deposits, insert, delete, eq, in, lt, lte, order, limit,
+ * single), the upsert_daily_snapshot RPC, and plain refresh_runs, bank_logins
+ * and bank_accounts rows for the sink's lookups (seed them in `tables`).
  *
  * It mimics what the live schema does on these tables:
  * - every row belongs to the fake user (RLS) and gets an id;
@@ -50,10 +51,16 @@ function trimSpaces(s: string): string {
 }
 
 export class FakeDayStore {
-  readonly tables: { daily_records: Row[]; accounts: Row[]; fixed_deposits: Row[] } = {
+  readonly tables: {
+    daily_records: Row[]; accounts: Row[]; fixed_deposits: Row[];
+    refresh_runs: Row[]; bank_logins: Row[]; bank_accounts: Row[];
+  } = {
     daily_records: [],
     accounts: [],
     fixed_deposits: [],
+    refresh_runs: [],
+    bank_logins: [],
+    bank_accounts: [],
   };
   readonly calls: CallInfo[] = [];
   /** Runs before each call; a test may change the tables here to model a concurrent writer. */
@@ -298,6 +305,7 @@ class Query implements PromiseLike<{ data: unknown; error: FakeError | null }> {
   eq(col: string, v: unknown): this { this.filters.push((r) => r[col] === v); return this; }
   in(col: string, vs: unknown[]): this { this.filters.push((r) => vs.includes(r[col])); return this; }
   lt(col: string, v: unknown): this { this.filters.push((r) => (r[col] as string) < (v as string)); return this; }
+  lte(col: string, v: unknown): this { this.filters.push((r) => (r[col] as string) <= (v as string)); return this; }
   order(col: string, o: { ascending?: boolean } = {}): this { this.orderBy = { col, asc: o.ascending !== false }; return this; }
   limit(n: number): this { this.limitN = n; return this; }
   single(): this { this.mode = 'single'; return this; }
