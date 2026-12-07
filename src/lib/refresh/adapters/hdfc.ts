@@ -149,7 +149,9 @@ const REAL = {
   // The Fixed Deposits tab's page; its list (fdList) is drawn only for a login with FDs.
   fdPage: 'bb-fixed-deposit-wrapper',
   fdBookTile: 'bb-fixed-deposit-wrapper .bb-book-deposit',
-  fdError: 'bb-fixed-deposit-wrapper bb-common-error-state-ui, bb-fixed-deposit-wrapper .bb-empty-state-ui',
+  // HDFC's error state (every failed deposits request draws it: public app code). Anywhere on the
+  // page, not only in the wrapper: the reparsed page can move content out of it (see realFdRows).
+  fdError: 'bb-common-error-state-ui, .bb-empty-state-ui',
   // HDFC's app-wide loader: its overlay while a request runs, and a screen-reader line that reads
   // "Loading complete" once one has finished.
   loader: 'bb-loader',
@@ -611,10 +613,12 @@ function realFdRows(doc: Document): FdRead[] | null {
 
 /**
  * The Fixed Deposits tab of a login with no FDs, positively: HDFC drew its page (the "Book a new
- * Deposit" tile) and no list, and its loader has finished ("Loading complete", no overlay). The page
- * asks for its deposit summary as it opens, under that loader, and draws the list as soon as the
- * summary shows any FD, so a finished loader with no list means none. The tile alone is not enough:
- * it shows while the summary is still loading too (seen live). Only on the tab's own address.
+ * Deposit" tile) and no list, and its loader has finished ("Loading complete", no overlay). HDFC's
+ * public code: the tab shows the app loader in ngOnInit (before its page is drawn), keeps it up
+ * through the deposit summary and the list request, and hides it once the list request ends, by when
+ * a login with FDs has its list drawn; every failed request draws HDFC's error state instead (fdError).
+ * So a finished loader with no list and no error means none. The tile alone is not enough: it shows
+ * while the summary is still loading too (seen live). Only on the tab's own address.
  */
 function realFdEmpty(page: ParsedPage): boolean {
   const doc = page.doc;
@@ -852,9 +856,11 @@ export const hdfcAdapter: BankAdapter = {
     if (c.view === 'fds') {
       if (realApp(doc)) {
         if (realFdReadable(doc) || realFdEmpty(page)) return { type: 'ready' };
-        // The tab still asking for its summary (no list, the loader showing): wait for the loader, bounded.
+        // The tab still asking for its deposits (no list, HDFC's loader showing): wait for the list or
+        // the loader's end, bounded. No list, no loader and not the empty state: not a page to read.
         if (!doc.querySelector(REAL.fdList)) {
-          return doc.querySelector(REAL.fdError) ? { type: 'blocked', reason: 'unknown_page' } : waitFor(`${REAL.fdList}, ${REAL.loader}:not(:has(.app-loader))`, 'Fixed Deposits');
+          if (doc.querySelector(REAL.fdError) || !doc.querySelector(REAL.loaderOverlay)) return { type: 'blocked', reason: 'unknown_page' };
+          return waitFor(`${REAL.fdList}, ${REAL.loader}:not(:has(.app-loader))`, 'Fixed Deposits');
         }
         // Still drawing its rows (fewer than its heading counts, or no heading yet): wait, bounded.
         // The round cap ends a list that never matches its count as layout_changed.

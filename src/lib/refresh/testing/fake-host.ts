@@ -17,8 +17,11 @@ export interface FakePage {
 
 /** What a click does. `fields` holds what was filled on the page since it loaded. */
 export type Transition =
-  /** `afterMs`: the page stays as it is (idle, like an XHR check) and then navigates. */
-  | { goto: string; afterMs?: number }
+  /**
+   * `afterMs`: the page stays as it is (idle, like an XHR check) and then navigates. `thenMorph`: once
+   * loaded, the page changes in place after `afterMs` (a single-page app finishing a request).
+   */
+  | { goto: string; afterMs?: number; thenMorph?: { page: string; afterMs: number } }
   /** `delayMs`: the tab starts on about:blank and loads later, like window.open. */
   | { openWindow: string; delayMs?: number }
   /** A single-page app changing in place: the window shows `morph`'s page, same URL and loadId. */
@@ -163,7 +166,16 @@ export class FakeHost implements RefreshHost {
     this.apply(w, outcome);
   }
 
-  private apply(w: FakeWindow, outcome: { goto: string; afterMs?: number } | { openWindow: string; delayMs?: number } | { morph: string }): void {
+  private apply(w: FakeWindow, outcome: { goto: string; afterMs?: number; thenMorph?: { page: string; afterMs: number } } | { openWindow: string; delayMs?: number } | { morph: string }): void {
+    if ('goto' in outcome && outcome.thenMorph && !outcome.afterMs) {
+      const later = outcome.thenMorph;
+      this.load(w, outcome.goto);
+      const loaded = w.loadId;
+      void this.cfg.clock.sleep(later.afterMs).then(() => {
+        if (w.loadId === loaded) w.content = later.page;
+      });
+      return;
+    }
     if ('morph' in outcome) {
       w.content = outcome.morph;
       w.overlay = '';
