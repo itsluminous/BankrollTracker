@@ -131,7 +131,7 @@ const SEL = {
 
 /**
  * HDFC's REAL logged-in app (a Backbase Angular app at /retail-app/), from pages saved after
- * kupraki's own login (__fixtures__/hdfc/real/*-desktop.html, *-mobile.html; scrubbed). The SEL
+ * the owner's own login (__fixtures__/hdfc/real/*-desktop.html, *-mobile.html; scrubbed). The SEL
  * entries above for the logged-in pages were guesses that match nothing there; they still drive the
  * SYNTHETIC fixtures. A page is the real app when it holds REAL.layout.
  */
