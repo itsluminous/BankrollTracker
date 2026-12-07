@@ -108,6 +108,8 @@ const SEL = {
   fdMaturity: '[id="HREF_maturityDateOutput"]', // from PNB.py
   // Real page (2026-12-07): the deposit's own account ID, as the summary row shows it ("...DP...").
   fdNumber: '[id="HREF_actIDOutput"]',
+  // Real page (2026-12-07): "Deposit Amount", the principal saved (kupraki's choice, 2026-12-07).
+  fdDepositAmount: '[id="HREF_depositAmountOutput"]',
   back: '[id="BACK"]', // from PNB.py
   // Security prompt: a forced password change or reset. Nothing on it is clicked.
   securityForm: 'form#changePassword',
@@ -494,7 +496,8 @@ export const pnbAdapter: BankAdapter = {
   },
 
   fdDetails: {
-    // The principal saved is the row's balance, as PNB.py saved it.
+    // The row's balance confirms nothing and is not saved for a deposit: the details page's
+    // Deposit Amount is the principal (see read).
     list(page: ParsedPage): FdRow[] {
       return summaryRows(page.doc)
         .filter((row) => isTermDeposit(text(row.querySelector(SEL.rowType))))
@@ -509,13 +512,16 @@ export const pnbAdapter: BankAdapter = {
       if (page.doc.querySelectorAll(selector).length !== 1) return null;
       return shown(page.doc, selector) ? { type: 'click', selector, label: 'Open deposit' } : null;
     },
-    // No amount is compared: the detail page's principal and the summary's balance can differ
-    // (interest added), so the deposit's own number confirms the right row was opened. Without
-    // that number, or under a dialog, nothing is read (an empty date fails the step).
+    // The principal saved is this page's Deposit Amount (kupraki, 2026-12-07; PNB.py saved the
+    // summary row's balance, which can include credited interest). No amount is compared with the
+    // row, so the deposit's own number confirms the right row was opened. Without that number, or
+    // under a dialog, nothing is read (an empty date fails the step); an unreadable Deposit Amount
+    // (NaN) fails it too.
     read(page: ParsedPage): FdDetail {
       const l4 = last4(text(page.doc.querySelector(SEL.fdNumber)));
       if (!l4 || dialogStep(page.doc)) return { maturityDate: '' };
-      return { maturityDate: parseDate(text(page.doc.querySelector(SEL.fdMaturity))), last4: l4 };
+      const amount = parseAmount(text(page.doc.querySelector(SEL.fdDepositAmount)));
+      return { maturityDate: parseDate(text(page.doc.querySelector(SEL.fdMaturity))), last4: l4, depositAmount: amount };
     },
   },
 };

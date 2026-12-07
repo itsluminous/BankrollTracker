@@ -62,9 +62,11 @@ import java.util.Map;
  * - A page alert() blocks the page's script, and every read, until it is dismissed. During a
  *   login session the app accepts by itself only a known bank notice from that bank's origin
  *   ({@link PageDialogs}). Any other alert, and every confirm() or prompt(), is shown to the
- *   person as Android's dialog, and the window is marked: every later read or action on it fails
- *   PAGE_DIALOG, so the login stops instead of acting on a page the bank interrupted. The dialog
- *   text is never logged, stored or returned.
+ *   person in a dialog the app owns (it looks like Android's own), and the window is marked: a
+ *   script the app was running there is answered PAGE_DIALOG at once, and every later read or
+ *   action on it fails PAGE_DIALOG, so the login stops instead of acting on a page the bank
+ *   interrupted. Ending the window or the session dismisses the dialog (the page is answered
+ *   Cancel). The dialog text is shown only to the person: never logged, stored or returned.
  * - Each login session (setScope) runs in its own WebView profile
  *   ({@link BankSessions}): a new login starts with no cookies, web storage,
  *   cache or service workers from an earlier login (the new profile did not
@@ -158,6 +160,16 @@ public final class BankWebViewController {
         final WebView view;
         /** The page showed an alert, confirm or prompt the app did not accept: nothing more runs here. */
         boolean pageDialog;
+        /**
+         * Scripts running in this window whose answer has not come back. A dialog the app leaves to the
+         * person blocks the page's script (a click or fill can raise one), so they are failed PAGE_DIALOG
+         * at once instead of waiting until someone dismisses it.
+         */
+        final List<Once> running = new ArrayList<>();
+        /** The page's dialog the app shows for the person (it owns it, so ending the window ends it too). */
+        android.app.Dialog dialog;
+        /** That dialog's answer to the page; answered once, by the person or by cancel when the window ends. */
+        JsResult dialogResult;
 
         Win(WindowState state, WebView view) {
             this.state = state;
@@ -495,7 +507,9 @@ public final class BankWebViewController {
                     return;
                 }
                 Win w = focused();
-                if (w == null || !w.state.pending()) {
+                if (w != null && w.pageDialog) {
+                    r.fail(Codes.PAGE_DIALOG);
+                } else if (w == null || !w.state.pending()) {
                     r.ok(okData(true));
                 } else if (System.currentTimeMillis() >= end) {
                     r.ok(okData(false));
@@ -552,7 +566,7 @@ public final class BankWebViewController {
 
                 @Override
                 public void fail(String code) {
-                    if (Codes.BAD_SELECTOR.equals(code)) r.fail(code);
+                    if (Codes.BAD_SELECTOR.equals(code) || Codes.PAGE_DIALOG.equals(code)) r.fail(code);
                     else retryOrTimeout(self[0], end, r);
                 }
             });
@@ -878,8 +892,39 @@ public final class BankWebViewController {
      * object is decoded; `{e: code}` fails with that code. The script string
      * is not kept after this call.
      */
-    private void run(Win w, String script, Result r) {
+    /** Delivers at most one answer: the script's, or PAGE_DIALOG when a dialog cut it off. */
+    private static final class Once implements Result {
+        private final Result r;
+        private boolean done;
+
+        Once(Result r) {
+            this.r = r;
+        }
+
+        @Override
+        public void ok(Map<String, Object> data) {
+            if (done) return;
+            done = true;
+            r.ok(data);
+        }
+
+        @Override
+        public void fail(String code) {
+            if (done) return;
+            done = true;
+            r.fail(code);
+        }
+    }
+
+    private void run(Win w, String script, Result result) {
+        if (w.pageDialog) {
+            result.fail(Codes.PAGE_DIALOG);
+            return;
+        }
+        final Once r = new Once(result);
+        w.running.add(r);
         w.view.evaluateJavascript(script, raw -> {
+            w.running.remove(r);
             if (closed) {
                 r.fail(Codes.CLOSED);
                 return;
@@ -949,10 +994,21 @@ public final class BankWebViewController {
                 }
             }
         }
+        dismissPageDialog(w);
         if (container != null) container.removeView(w.view);
         w.view.stopLoading();
         w.view.destroy();
         if (events != null) events.onEvent("windowClosed", w.state.id);
+    }
+
+    /** The window is ending: its page dialog goes (never left over the next bank) and the page is answered Cancel. */
+    private static void dismissPageDialog(Win w) {
+        JsResult r = w.dialogResult;
+        android.app.Dialog d = w.dialog;
+        w.dialogResult = null;
+        w.dialog = null;
+        if (r != null) r.cancel();
+        if (d != null) d.dismiss();
     }
 
     /** Stops every wait and snapshot retry of the session that is ending, so none touches the next one. */
@@ -1163,29 +1219,68 @@ public final class BankWebViewController {
                 emit("noticeAccepted", w.state.id);
                 return true;
             }
-            return leaveToPerson(w);
+            return leaveToPerson(w, url, message, null, result, false, false);
         }
 
         /** A question from the page is never answered by the app. */
         @Override
         public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
             Win w = winOf(view);
-            return w != null && !scope.isEmpty() ? leaveToPerson(w) : false;
+            return w != null && !scope.isEmpty() ? leaveToPerson(w, url, message, null, result, true, false) : false;
         }
 
         @Override
         public boolean onJsPrompt(WebView view, String url, String message, String defaultValue, JsPromptResult result) {
             Win w = winOf(view);
-            return w != null && !scope.isEmpty() ? leaveToPerson(w) : false;
+            return w != null && !scope.isEmpty() ? leaveToPerson(w, url, message, defaultValue, result, true, true) : false;
         }
 
-        /** Android shows its own dialog (false); the window takes no further reads or actions. */
-        private boolean leaveToPerson(Win w) {
+        /**
+         * Shows the page's dialog for the person, as Android's own would, and marks the window: it
+         * takes no further reads or actions. The app owns the dialog, so ending the window or the
+         * session dismisses it (answered Cancel) instead of leaving it over the app.
+         */
+        private boolean leaveToPerson(Win w, String url, String message, String defaultValue, JsResult result, boolean question, boolean prompt) {
             if (!w.pageDialog) {
                 w.pageDialog = true;
                 emit("pageDialog", w.state.id);
             }
-            return false;
+            // A script the app started here (the click or fill that raised the dialog) is blocked until
+            // the person dismisses it: answer it now. Its own late answer is then dropped.
+            for (Once r : new ArrayList<>(w.running)) r.fail(Codes.PAGE_DIALOG);
+            w.running.clear();
+            if (w.dialogResult != null) {
+                // One dialog at a time per window; a second one is refused for the page.
+                result.cancel();
+                return true;
+            }
+            String origin = OriginPolicy.originOf(url);
+            android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(activity)
+                .setTitle(origin == null ? "This page says:" : "The page at \"" + origin + "\" says:")
+                .setMessage(message == null ? "" : message);
+            // WebView may pass a JsPromptResult for an alert too: only a prompt() gets a text field.
+            final android.widget.EditText input = prompt ? new android.widget.EditText(activity) : null;
+            if (input != null) {
+                input.setSingleLine(true);
+                if (defaultValue != null) input.setText(defaultValue);
+                b.setView(input);
+            }
+            b.setPositiveButton(android.R.string.ok, (d, which) -> answer(w, true, input));
+            if (question) b.setNegativeButton(android.R.string.cancel, (d, which) -> answer(w, false, null));
+            b.setOnCancelListener(d -> answer(w, false, null));
+            w.dialogResult = result;
+            w.dialog = b.show();
+            return true;
+        }
+
+        private void answer(Win w, boolean ok, android.widget.EditText input) {
+            JsResult r = w.dialogResult;
+            w.dialogResult = null;
+            w.dialog = null;
+            if (r == null) return;
+            if (!ok) r.cancel();
+            else if (input != null) ((JsPromptResult) r).confirm(input.getText().toString());
+            else r.confirm();
         }
 
         private Win winOf(WebView view) {

@@ -291,11 +291,11 @@ describe('PNB extraction', () => {
     expect(pnbAdapter.fdDetails!.open(page, '1"] , *[id="x')).toBeNull();
   });
 
-  it('reads the maturity date and the deposit number on a detail page, both layouts and date styles', () => {
-    expect(pnbAdapter.fdDetails!.read(parsed('desktop/fd-1.html').page)).toEqual({ maturityDate: '2027-03-15', last4: '9001' });
-    expect(pnbAdapter.fdDetails!.read(parsed('desktop/fd-3.html').page)).toEqual({ maturityDate: '2027-12-01', last4: '9002' });
-    expect(pnbAdapter.fdDetails!.read(parsed('mobile/fd-2.html').page)).toEqual({ maturityDate: '2027-03-15', last4: '9001' });
-    expect(pnbAdapter.fdDetails!.read(parsed('mobile/fd-3.html').page)).toEqual({ maturityDate: '2027-12-01', last4: '9002' });
+  it('reads the maturity date, the deposit number and the Deposit Amount on a detail page, both layouts and date styles', () => {
+    expect(pnbAdapter.fdDetails!.read(parsed('desktop/fd-1.html').page)).toEqual({ maturityDate: '2027-03-15', last4: '9001', depositAmount: 50000 });
+    expect(pnbAdapter.fdDetails!.read(parsed('desktop/fd-3.html').page)).toEqual({ maturityDate: '2027-12-01', last4: '9002', depositAmount: 100000 });
+    expect(pnbAdapter.fdDetails!.read(parsed('mobile/fd-2.html').page)).toEqual({ maturityDate: '2027-03-15', last4: '9001', depositAmount: 50000 });
+    expect(pnbAdapter.fdDetails!.read(parsed('mobile/fd-3.html').page)).toEqual({ maturityDate: '2027-12-01', last4: '9002', depositAmount: 100000 });
   });
 
   it('missing elements read as unreadable, so the engine fails the step as layout_changed', () => {

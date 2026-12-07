@@ -104,6 +104,11 @@ export interface PnbScenario {
    * details page each row opens, its Back, and Logout to the logged-out page. Desktop only.
    */
   realLoggedIn?: boolean;
+  /**
+   * With realLoggedIn: rewrites a real page before it is served (a test-local copy; the fixtures stay
+   * as scrubbed). `page` is 'landing', 'account-summary', 'term-deposit-details:<row>' or 'logged-out'.
+   */
+  realEdit?: (page: string, html: string) => string;
   /** The resolver the host fills with (a production vault resolver); default: fixed test values. */
   secrets?: SecretResolver;
   /** What the vault returns. */
@@ -180,10 +185,13 @@ export function pnbHost(clock: FakeClock, sc: PnbScenario = {}, loginIds: string
   const redirects: Record<string, string> = { [pnbAdapter.loginUrl]: U.userId };
   pages[PNB_EXPIRED] = { html: EXPIRED_HTML, title: 'PNB E-Banking' };
   if (sc.realLoggedIn) {
-    const real = (f: string) => ({ html: fs.readFileSync(path.join(PNB_FIXTURES, 'real', `logged-in-${f}.html`), 'utf8'), title: 'PNB' });
+    const real = (f: string, key = f) => {
+      const html = fs.readFileSync(path.join(PNB_FIXTURES, 'real', `logged-in-${f}.html`), 'utf8');
+      return { html: sc.realEdit ? sc.realEdit(key, html) : html, title: 'PNB' };
+    };
     pages[U.home] = real('landing');
     pages[U.summary] = real('account-summary');
-    for (const i of fdRows) pages[url(APP, `${p}-fd-${i}`)] = real('term-deposit-details');
+    for (const i of fdRows) pages[url(APP, `${p}-fd-${i}`)] = real('term-deposit-details', `term-deposit-details:${i}`);
     pages[PNB_LOGGED_OUT] = real('logged-out');
     redirects[PNB_SUMMARY_LINK_REAL] = U.summary;
     for (const u of [U.home, U.summary, ...fdRows.map((i) => url(APP, `${p}-fd-${i}`))]) on(u, SEL.logout, { goto: PNB_LOGGED_OUT });

@@ -2,7 +2,7 @@ import type { Action, BankAdapter, FdDetailReader, FdRow, Goal, LoginForm, Parse
 import { abortError, isAbortError, systemClock, type Clock } from './clock';
 import type { NeedsUserKind, RefreshEvent, RefreshEventListener, RunSummary, StepView, AccountResult } from './events';
 import { isActionable, isTargetActionable } from './dom';
-import { NotOnScreenError, PageChangedError, PageLockError, TargetRefusedError, type ActGuard, type RefreshHost } from './host';
+import { NotOnScreenError, PageChangedError, PageDialogError, PageLockError, TargetRefusedError, type ActGuard, type RefreshHost } from './host';
 import { capAfterSecurityPrompt, effectiveLoginMode, COOL_OFF_MS } from './policy';
 import {
   attemptLimitOf,
@@ -466,7 +466,8 @@ export class RefreshEngine {
       }
     }
     if (loginCode !== null) {
-      const skipCode: ErrorCode = loginCode === 'cancelled' ? 'cancelled' : loginCode === 'security_prompt' ? 'security_prompt' : 'login_failed';
+      const skipCode: ErrorCode =
+        loginCode === 'cancelled' ? 'cancelled' : loginCode === 'security_prompt' ? 'security_prompt' : loginCode === 'page_dialog' ? 'page_dialog' : 'login_failed';
       for (const s of rest) await this.finishStep(rs, s, 'skipped', skipCode);
       return;
     }
@@ -485,8 +486,9 @@ export class RefreshEngine {
         await this.doRead(ctx, account);
         if (isLastForAccount) await this.saveAccount(ctx, account);
       });
-      if (code === 'session_lost' || code === 'security_prompt' || code === 'locked' || code === 'cancelled') {
-        const skipCode: ErrorCode = code === 'cancelled' ? 'cancelled' : code === 'security_prompt' ? 'security_prompt' : 'login_failed';
+      if (code === 'session_lost' || code === 'security_prompt' || code === 'locked' || code === 'cancelled' || code === 'page_dialog') {
+        const skipCode: ErrorCode =
+          code === 'cancelled' ? 'cancelled' : code === 'security_prompt' ? 'security_prompt' : code === 'page_dialog' ? 'page_dialog' : 'login_failed';
         for (const s of rest.slice(i + 1)) await this.finishStep(rs, s, 'skipped', skipCode);
         // Keep what this login already read: an account whose later step was cut off still saves its balance.
         for (const acc of login.accounts) await this.saveAccountQuietly(ctx, acc);
@@ -660,6 +662,8 @@ export class RefreshEngine {
       // The host refused the control itself before acting (missing, or not drawn on the real
       // layout): the page is not the one the adapter expects.
       else if (e instanceof TargetRefusedError) code = 'layout_changed';
+      // The bank showed a dialog the app left to the person: the login stops (see the stop lists).
+      else if (e instanceof PageDialogError) code = 'page_dialog';
       else code = 'host_error';
       // Invariant kept here, not only by the fail sites: session_open means no password went in,
       // and attempts.ts does not count it, so a step that filled one is recorded as layout_changed,
@@ -1596,7 +1600,8 @@ export class RefreshEngine {
       const detail = reader.read(d.page);
       if (detail.principal !== undefined && !sameAmount(detail.principal, row.principal)) fail('layout_changed');
       if (row.last4 !== undefined && detail.last4 !== undefined && detail.last4 !== row.last4) fail('layout_changed');
-      out.push(cleanFd({ principal: row.principal, maturityDate: detail.maturityDate }));
+      // The detail page's own deposit amount, when the adapter reads one, is the principal saved.
+      out.push(cleanFd({ principal: ('depositAmount' in detail ? detail.depositAmount : row.principal) as number, maturityDate: detail.maturityDate }));
     }
     return out;
   }

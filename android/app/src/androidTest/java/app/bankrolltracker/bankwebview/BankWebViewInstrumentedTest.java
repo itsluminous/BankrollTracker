@@ -997,7 +997,8 @@ public class BankWebViewInstrumentedTest {
     /** The test pages are local, so they stand in for the bank's origin with the same notice. */
     private void useTestNotices() throws InterruptedException {
         onMain(() -> c.setNoticesForTest(new PageDialogs(Collections.singletonMap(ORIGIN,
-            Collections.singletonList(new PageDialogs.Notice("click on ok to proceed"))))));
+            Collections.singletonList(PageDialogs.Notice.phrases(Collections.singletonList("click on ok to proceed"),
+                Collections.<String>emptyList(), 0))))));
     }
 
     private void waitForEvent(String prefix) throws InterruptedException {
@@ -1075,6 +1076,53 @@ public class BankWebViewInstrumentedTest {
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
         SystemClock.sleep(500);
         assertEquals(Codes.PAGE_DIALOG, call(r -> c.snapshot(r)).code);
+    }
+
+    /** v0.1.6 / fc9d770: an unknown alert raised by the app's own click held the click's answer until someone tapped OK. */
+    @Test
+    public void anUnknownAlertRaisedByTheAppsClickAnswersTheClickAtOnce() throws Exception {
+        useTestNotices();
+        open("dialog.html?on=click&kind=alert&text=" + android.net.Uri.encode("Invalid characters in User ID"));
+        Map<String, Object> snap = waitFor("on=click");
+        WindowState.Guard g = guardOf(snap, Collections.<String>emptyList());
+        Res click = new Res();
+        activity.runOnUiThread(() -> c.click("#go", g, click));
+        assertTrue("the click waited on the alert", click.done.await(5, TimeUnit.SECONDS));
+        assertEquals(Codes.PAGE_DIALOG, click.code);
+        assertTrue(hasEvent("pageDialog:"));
+        Res wait = new Res();
+        activity.runOnUiThread(() -> c.waitSelector("#go", 3000, wait));
+        assertTrue(wait.done.await(5, TimeUnit.SECONDS));
+        assertEquals(Codes.PAGE_DIALOG, wait.code);
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+    }
+
+    /** A known notice's text in a frame of another origin is not accepted (the frame's own URL is checked). */
+    @Test
+    public void aNoticeFromAFrameOfAnotherOriginIsNotAccepted() throws Exception {
+        useTestNotices();
+        open("dialog.html?kind=iframe&text=" + android.net.Uri.encode("Dear customer, click on OK to proceed."));
+        waitFor("kind=iframe");
+        SystemClock.sleep(3000);
+        assertFalse("a frame's alert was accepted as the page's notice", hasEvent("noticeAccepted:"));
+        if (hasEvent("pageDialog:")) InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+        android.util.Log.i("BankWebViewAlert", "iframe alert: pageDialog=" + hasEvent("pageDialog:"));
+    }
+
+    /** Ending the session while Android shows a page's dialog leaves no dialog over the app. */
+    @Test
+    public void closingTheSessionDismissesAPagesDialog() throws Exception {
+        useTestNotices();
+        open("dialog.html?kind=alert&text=" + android.net.Uri.encode("Your account is locked."));
+        waitForEvent("pageDialog:");
+        long shown = SystemClock.uptimeMillis() + 5_000;
+        while (onMainGet(() -> activity.hasWindowFocus()) && SystemClock.uptimeMillis() < shown) SystemClock.sleep(100);
+        assertFalse("the dialog should hold the focus", onMainGet(() -> activity.hasWindowFocus()));
+        onMain(() -> c.close());
+        long end = SystemClock.uptimeMillis() + 5_000;
+        while (!onMainGet(() -> activity.hasWindowFocus()) && SystemClock.uptimeMillis() < end) SystemClock.sleep(100);
+        screenshot("dialog-after-close");
+        assertTrue("a page's dialog stayed over the app after close()", onMainGet(() -> activity.hasWindowFocus()));
     }
 
     private static int distinctColors(Bitmap b) {

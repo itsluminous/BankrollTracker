@@ -3,16 +3,25 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Dialog</title></head>
 <body>
 <h1>Notice</h1>
-<p>This page shows a dialog once it has loaded, as PNB's pages do after login.
-The query names the kind (alert or confirm) and the text.</p>
+<p>This page shows a dialog, as PNB's pages do around login. The query names the kind (alert,
+confirm, or iframe: an alert from a frame of another origin), when (load, or click on Go) and the text.</p>
 <button id="go" type="button">Go</button>
 <script>
   var q = new URLSearchParams(location.search);
-  setTimeout(function () {
-    var text = q.get('text') || '';
-    var answer = q.get('kind') === 'confirm' ? String(confirm(text)) : (alert(text), 'ok');
+  var text = q.get('text') || '';
+  function show() {
+    var kind = q.get('kind');
+    if (kind === 'iframe') {
+      var f = document.createElement('iframe');
+      f.src = 'data:text/html,' + encodeURIComponent('<script>alert(' + JSON.stringify(text) + ')<\/script>');
+      document.body.appendChild(f);
+      return;
+    }
+    var answer = kind === 'confirm' ? String(confirm(text)) : (alert(text), 'ok');
     document.body.setAttribute('data-after-dialog', answer);
-  }, 300);
+  }
+  if (q.get('on') === 'click') document.getElementById('go').addEventListener('click', show);
+  else setTimeout(show, 300);
 </script>
 </body>
 </html>

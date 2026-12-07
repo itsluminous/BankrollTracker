@@ -209,6 +209,12 @@ export interface FdDetail {
   principal?: number;
   /** Last 4 digits of the deposit's number on the detail page, to confirm the right row was opened. */
   last4?: string;
+  /**
+   * The deposit's own amount on the detail page, saved as the FD's principal in place of the row's
+   * amount (PNB: the row shows a balance that can include credited interest). Never compared with the
+   * row: `last4` confirms the row. When the reader returns it, it must be a readable amount.
+   */
+  depositAmount?: number;
 }
 
 export interface FdDetailReader {

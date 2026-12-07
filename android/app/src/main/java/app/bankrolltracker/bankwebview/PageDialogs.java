@@ -12,19 +12,51 @@ import java.util.Map;
  * informational notice, from that bank's own origin. Pure, so it is unit tested without a device.
  *
  * <p>An alert blocks the page's script, and with it every read the app makes, until it is
- * dismissed. PNB shows two notices after login, each ending in an OK button and asking nothing:
- * a list of security notices ("click on OK to proceed") and a locker nomination reminder. Any
- * other alert, and every {@code confirm()} and {@code prompt()}, is left to the person (see
- * BankWebViewController.Chrome); the app never answers a question the bank asks.
+ * dismissed. PNB shows two notices around login, each with only an OK button: a list of security
+ * notices ending "click on OK to proceed" (shown as the login completes) and a locker nomination
+ * reminder (the logged-in dashboard's onload). Any other alert, and every {@code confirm()} and
+ * {@code prompt()}, is left to the person (see BankWebViewController.Chrome); the app never
+ * answers a question the bank asks.
+ *
+ * <p>A notice is recognised by its whole text (when it was captured verbatim) or by several of its
+ * distinctive phrases, never by a generic line such as "click on OK to proceed" alone, which other
+ * bank messages (a password expiry, a new-device or fraud warning) can end with as well.
  */
 final class PageDialogs {
 
-    /** One accepted notice: every phrase must appear in the alert text (lower case, spaces collapsed). */
+    /** One accepted notice. Texts are compared lower case with spaces collapsed. */
     static final class Notice {
-        final List<String> phrases;
+        /** The whole text, when the notice was captured verbatim; null otherwise. */
+        final String exact;
+        /** Every one of these must appear. */
+        final List<String> required;
+        /** At least {@code minTopics} of these must appear too. */
+        final List<String> topics;
+        final int minTopics;
 
-        Notice(String... phrases) {
-            this.phrases = Collections.unmodifiableList(Arrays.asList(phrases));
+        private Notice(String exact, List<String> required, List<String> topics, int minTopics) {
+            this.exact = exact;
+            this.required = required;
+            this.topics = topics;
+            this.minTopics = minTopics;
+        }
+
+        static Notice exactly(String text) {
+            return new Notice(normalise(text), Collections.<String>emptyList(), Collections.<String>emptyList(), 0);
+        }
+
+        /** Every {@code required} phrase, plus at least {@code minTopics} of the {@code topics}. */
+        static Notice phrases(List<String> required, List<String> topics, int minTopics) {
+            if (required.isEmpty() && minTopics < 1) throw new IllegalArgumentException("a notice needs a phrase");
+            return new Notice(null, Collections.unmodifiableList(required), Collections.unmodifiableList(topics), minTopics);
+        }
+
+        boolean matches(String text) {
+            if (exact != null) return exact.equals(text);
+            for (String p : required) if (!text.contains(p)) return false;
+            int n = 0;
+            for (String t : topics) if (text.contains(t)) n++;
+            return n >= minTopics;
         }
     }
 
@@ -33,10 +65,14 @@ final class PageDialogs {
 
     static final String PNB_RETAIL = "https://iretail.pnb.bank.in";
 
-    /** PNB Retail's two post-login notices (2026-12-07 capture notes). */
+    /**
+     * PNB Retail's two notices. The locker reminder is its whole text from the logged-in dashboard's
+     * own script (2026-12-07 capture). The notice list was seen but not captured verbatim: its OK
+     * line plus two of the topics the capture notes name (challenge questions, debit card, malware).
+     */
     static final PageDialogs BANKS = new PageDialogs(Collections.singletonMap(PNB_RETAIL, Arrays.asList(
-        new Notice("click on ok to proceed"),
-        new Notice("locker", "nominat"))));
+        Notice.phrases(Collections.singletonList("click on ok to proceed"), Arrays.asList("challenge question", "debit card", "malware"), 2),
+        Notice.exactly("If nomination is not registered in your locker Account, Please contact your branch to register nominee at the earliest: PNB"))));
 
     private final Map<String, List<Notice>> byOrigin;
 
@@ -50,16 +86,7 @@ final class PageDialogs {
         List<Notice> notices = byOrigin.get(origin);
         if (notices == null) return false;
         String text = normalise(message);
-        for (Notice n : notices) {
-            boolean all = true;
-            for (String p : n.phrases) {
-                if (!text.contains(p)) {
-                    all = false;
-                    break;
-                }
-            }
-            if (all) return true;
-        }
+        for (Notice n : notices) if (n.matches(text)) return true;
         return false;
     }
 

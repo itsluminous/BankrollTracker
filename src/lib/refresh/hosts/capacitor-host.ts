@@ -39,7 +39,7 @@
  */
 import type { BankAdapter } from '../adapter';
 import { abortError, isAbortError, systemClock, type Clock } from '../clock';
-import { NotOnScreenError, PageChangedError, PageLockError, TargetRefusedError, type ActGuard, type RefreshHost, type WaitCondition } from '../host';
+import { NotOnScreenError, PageChangedError, PageDialogError, PageLockError, TargetRefusedError, type ActGuard, type RefreshHost, type WaitCondition } from '../host';
 import { isSecretRef, type SecretRef, type SecretResolver } from '../secrets';
 import type { CapturedImage, PageSnapshot, WindowInfo } from '../types';
 import type { BankViewBounds, BankWebViewPlugin, NativeGuard, ViewInfo } from './bank-webview-plugin';
@@ -110,13 +110,15 @@ function codeOf(e: unknown): string {
  */
 function mapError(e: unknown): Error {
   if (isAbortError(e)) return e as Error;
-  if (e instanceof PageChangedError || e instanceof OutOfScopeError || e instanceof BankWebViewError || e instanceof TargetRefusedError || e instanceof PageLockError) return e;
+  if (e instanceof PageChangedError || e instanceof OutOfScopeError || e instanceof BankWebViewError || e instanceof TargetRefusedError || e instanceof PageLockError || e instanceof PageDialogError) return e;
   const code = codeOf(e);
   if (code === 'PAGE_CHANGED') return new PageChangedError();
   if (code === 'OUT_OF_SCOPE') return new OutOfScopeError();
   if (code === 'NOT_FOUND' || code === 'NOT_ACTIONABLE') return new TargetRefusedError(code);
   // Native refuses a fill or a marked submit before acting unless the login lock is held.
   if (code === 'NOT_LOCKED') return new PageLockError();
+  // The page showed a dialog native did not accept (only a bank's known notice is accepted).
+  if (code === 'PAGE_DIALOG') return new PageDialogError();
   return new BankWebViewError(code);
 }
 

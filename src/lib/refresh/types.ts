@@ -125,6 +125,11 @@ export const ERROR_CODES = [
   'credentials_unreadable',
   'host_error',
   /**
+   * The bank page showed a dialog (alert, confirm or prompt) the app does not accept by itself. It
+   * was left to the person, and the login's remaining steps are skipped: nothing more is read there.
+   */
+  'page_dialog',
+  /**
    * The bank's page was still loading after the step's bound (EngineOptions.pageLoadMs). Nothing was
    * typed on that page, but the step may have submitted earlier (the attempt ledger counts it as any failure).
    */
