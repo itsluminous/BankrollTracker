@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Test Bank - wide CAPTCHA page</title>
+<!-- Like PNB's password page: no viewport meta, a desktop layout wider than a phone, and the
+     CAPTCHA an <img> with an inline PNG (four colour bands) well below and to the right of the
+     first screen. #flat is a box of one colour: a copy of it carries no picture. -->
+<style>
+body{font-family:sans-serif;margin:0;background:#fff;color:#222;min-width:1300px}
+header{background:#9b1c3a;color:#fff;padding:14px 16px;font-weight:bold}
+.spacer{height:1400px;background:linear-gradient(#fafafa,#eee)}
+table{margin-left:620px}
+td{padding:6px}
+</style></head>
+<body>
+<header>TEST BANK (local page, not a real bank)</header>
+<div class="spacer"></div>
+<form id="login-form" action="home.html" method="get">
+<table>
+<tr><td>Password:</td><td><input id="password" type="password" maxlength="128"></td></tr>
+<tr><td>Captcha :</td><td><img id="dynamicImage" alt="Captcha Image" style="margin-left:10px;margin-top:10px" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIwAAAAyCAIAAAABYqRsAAAAiUlEQVR42u3RMREAIAwAsdpgREFXBnQhA3FgCBddyN87SNzMmseeNbd1au5VBSRIkCBBggQJEiRIkCBBggQJEiRIkCBBggQJEiRIkCBBggQJEiRIkCBBggQJEiRIkCBBggQJEiRIkCBBggQJEiRIkCBBggQJEiRIkCBBggQJEiRIkCBBggTpT6QH3EocEMvlI2MAAAAASUVORK5CYII="></td></tr>
+<tr><td></td><td><input id="captcha" type="text" maxlength="6"></td></tr>
+<tr><td>Flat:</td><td><div id="flat" style="width:140px;height:50px;background:#f3f3f4"></div></td></tr>
+<tr><td></td><td><input id="login" type="submit" value="Log In"></td></tr>
+</table>
+</form>
+<div class="spacer"></div>
+</body></html>

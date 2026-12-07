@@ -398,6 +398,59 @@ public class BankWebViewInstrumentedTest {
         screenshot("plugin-otp-manual");
     }
 
+    /**
+     * PNB's password page has no viewport tag and is wider than a phone, so Chromium widens the
+     * layout viewport to the page (innerWidth 1300) while the screen shows a phone-wide part of
+     * it at the device scale. The CAPTCHA crop must come from that visible part at that scale.
+     */
+    @Test
+    public void captchaOnAPageWiderThanThePhoneIsCopied() throws Exception {
+        open("wide-captcha.html");
+        waitFor("wide-captcha.html");
+        for (int round = 0; round < 3; round++) {
+            if (round == 2) {
+                // The Refresh dialog's layout: the bank page cut to the visible part of its box.
+                onMain(() -> c.setBounds(new int[] {0, 300, 400, 300}, new int[] {0, -200, 400, 500}));
+                SystemClock.sleep(800);
+            }
+            Res img = call(r -> c.captureRect("img[id=\"dynamicImage\"]", r));
+            assertNull(img.code);
+            byte[] png = Base64.decode((String) img.data.get("base64"), Base64.DEFAULT);
+            Bitmap bmp = BitmapFactory.decodeByteArray(png, 0, png.length);
+            assertNotNull(bmp);
+            float density = activity.getResources().getDisplayMetrics().density;
+            // The picture's size on screen: 140x50 CSS px at the device scale, or a little less
+            // where Chromium zooms the page out to keep its width (the cut layout, page scale 0.97).
+            String at = "round " + round + ": ";
+            assertEquals(at + "unclipped", Boolean.FALSE, img.data.get("clipped"));
+            assertTrue(at + "width " + bmp.getWidth(), bmp.getWidth() > 0.9 * 140 * density && bmp.getWidth() < 140 * density + 3);
+            assertEquals(at + "the picture's shape", bmp.getWidth() * 50.0 / 140.0, bmp.getHeight(), 3);
+            // The picture is four bands: red, green, blue, near-black, each a quarter of the width.
+            int y = bmp.getHeight() / 2;
+            assertTrue("red band", near(bmp.getPixel(bmp.getWidth() / 8, y), 0xd32f2f));
+            assertTrue("green band", near(bmp.getPixel(bmp.getWidth() * 3 / 8, y), 0x388e3c));
+            assertTrue("blue band", near(bmp.getPixel(bmp.getWidth() * 5 / 8, y), 0x1976d2));
+            assertTrue("dark band", near(bmp.getPixel(bmp.getWidth() * 7 / 8, y), 0x212121));
+        }
+        onMain(() -> c.setBounds(null));
+        screenshot("plugin-wide-captcha");
+    }
+
+    /** A crop of one colour (nothing drawn, or the wrong place) is not a picture: the person reads it on the page. */
+    @Test
+    public void aCaptureOfOneColourIsRefused() throws Exception {
+        open("wide-captcha.html");
+        waitFor("wide-captcha.html");
+        assertEquals(Codes.CAPTURE_FAILED, call(r -> c.captureRect("#flat", r)).code);
+    }
+
+    private static boolean near(int p, int rgb) {
+        int dr = Math.abs(((p >> 16) & 0xff) - ((rgb >> 16) & 0xff));
+        int dg = Math.abs(((p >> 8) & 0xff) - ((rgb >> 8) & 0xff));
+        int db = Math.abs((p & 0xff) - (rgb & 0xff));
+        return dr + dg + db < 24;
+    }
+
     @Test
     public void reportsLayoutInLandscapeAndHonoursBounds() throws Exception {
         open("login.html");
