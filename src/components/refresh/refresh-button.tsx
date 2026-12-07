@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { RefreshCw } from 'lucide-react';
 import type { RefreshDeps } from '@/lib/refresh-ui/deps';
@@ -9,7 +9,8 @@ import { useRefreshController, type RefreshBadge } from '@/hooks/use-refresh-con
 import { Button } from '@/components/ui/button';
 import { RefreshDialog } from './refresh-dialog';
 
-const LABEL_KEY: Record<RefreshBadge, string> = {
+/** The translation key that names the refresh state: the Refresh button's and menu row's label. */
+export const REFRESH_LABEL_KEY: Record<RefreshBadge, string> = {
   idle: 'refresh.button',
   running: 'refresh.buttonRunning',
   needs_you: 'refresh.buttonNeedsYou',
@@ -19,7 +20,7 @@ const LABEL_KEY: Record<RefreshBadge, string> = {
 /** The icon alone, for the header and the dev preview. */
 export function RefreshIconButton({ badge, onClick, showLabel = false }: { badge: RefreshBadge; onClick: () => void; showLabel?: boolean }) {
   const { t } = useTranslation();
-  const label = t(LABEL_KEY[badge]);
+  const label = t(REFRESH_LABEL_KEY[badge]);
   return (
     <Button variant="outline" onClick={onClick} aria-label={label} title={label} className="relative" data-badge={badge}>
       <RefreshCw className={cn('h-4 w-4', showLabel && 'mr-2', badge === 'running' && 'animate-spin')} aria-hidden />
@@ -37,19 +38,22 @@ export function RefreshIconButton({ badge, onClick, showLabel = false }: { badge
   );
 }
 
-export interface RefreshButtonProps {
+export interface RefreshHostProps {
   deps: RefreshDeps;
   /** Opens the existing data entry form for today. */
   onAddByHand: () => void;
-  showLabel?: boolean;
+  /** Draws whatever opens the refresh: given the badge state and the function that opens the dialog. */
+  children: (refresh: { badge: RefreshBadge; openRefresh: () => void }) => ReactNode;
 }
 
 /**
- * The header's Refresh icon. Its dot means a refresh needs the user (primary)
- * or the last one partly failed (destructive); it spins while running. The
- * refresh keeps going when the dialog closes, and the icon shows it.
+ * Owns a refresh: its controller and the Refresh dialog (with the full-screen
+ * run view). The control that opens it is the caller's, so the header's 3-dot
+ * menu and the plain Refresh button share one refresh. The dialog sits beside
+ * that control, never inside it, so a menu that unmounts when it closes leaves
+ * the dialog open. The refresh keeps going when the dialog closes.
  */
-export function RefreshButton({ deps, onAddByHand, showLabel = false }: RefreshButtonProps) {
+export function RefreshHost({ deps, onAddByHand, children }: RefreshHostProps) {
   const controller = useRefreshController(deps);
   const [open, setOpen] = useState(false);
   // A run that finished while the dialog was closed ends its bank login session at once; the
@@ -63,7 +67,7 @@ export function RefreshButton({ deps, onAddByHand, showLabel = false }: RefreshB
   }, [finishedUnseen, platform]);
   return (
     <>
-      <RefreshIconButton badge={controller.badge} onClick={() => setOpen(true)} showLabel={showLabel} />
+      {children({ badge: controller.badge, openRefresh: () => setOpen(true) })}
       <RefreshDialog
         open={open}
         onOpenChange={setOpen}
@@ -73,5 +77,24 @@ export function RefreshButton({ deps, onAddByHand, showLabel = false }: RefreshB
         onAddByHand={onAddByHand}
       />
     </>
+  );
+}
+
+export interface RefreshButtonProps {
+  deps: RefreshDeps;
+  /** Opens the existing data entry form for today. */
+  onAddByHand: () => void;
+  showLabel?: boolean;
+}
+
+/**
+ * A Refresh icon that opens the refresh. Its dot means a refresh needs the user
+ * (primary) or the last one partly failed (destructive); it spins while running.
+ */
+export function RefreshButton({ deps, onAddByHand, showLabel = false }: RefreshButtonProps) {
+  return (
+    <RefreshHost deps={deps} onAddByHand={onAddByHand}>
+      {({ badge, openRefresh }) => <RefreshIconButton badge={badge} onClick={openRefresh} showLabel={showLabel} />}
+    </RefreshHost>
   );
 }

@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { format, isValid, parseISO } from "date-fns";
-import { Home, LineChart, Power, Settings, Wallet } from "lucide-react";
+import { Home, LineChart, Wallet } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -33,7 +33,7 @@ import DailyView from "@/components/daily-view";
 import DataEntryForm from "@/components/data-entry-form";
 import type { Account, DailyRecord } from "@/lib/types";
 import { useTranslation } from "react-i18next";
-import { RefreshButton } from "@/components/refresh/refresh-button";
+import { HeaderMenu } from "@/components/header-menu";
 import { productionRefreshDeps } from "@/lib/refresh-ui/production-deps";
 import { useDeferredReload } from "@/hooks/use-deferred-reload";
 import { VaultContext } from "@/components/vault/vault-context";
@@ -197,28 +197,29 @@ export default function BankrollTrackerClient() {
             {t('bankroll.balanceTracker')}
           </h1>
         </Link>
-        <div className="flex items-center gap-4">
-          <RefreshButton deps={refreshDeps} onAddByHand={addTodayByHand} showLabel={!isMobile} />
+        <div className="flex items-center gap-2 md:gap-4">
           {view === "dashboard" ? (
-            <Button variant="outline" onClick={() => setView("trend")}>
-              <LineChart className="mr-2 h-4 w-4" />
+            <Button
+              variant="outline"
+              size={isMobile ? "icon" : "default"}
+              onClick={() => setView("trend")}
+              aria-label={isMobile ? t('bankroll.trend') : undefined}
+            >
+              <LineChart className={`h-4 w-4 ${isMobile ? '' : 'mr-2'}`} />
               {!isMobile && <span>{t('bankroll.trend')}</span>}
             </Button>
           ) : (
-            <Button variant="outline" onClick={() => setView("dashboard")}>
-              <Home className="mr-2 h-4 w-4" />
+            <Button
+              variant="outline"
+              size={isMobile ? "icon" : "default"}
+              onClick={() => setView("dashboard")}
+              aria-label={isMobile ? t('bankroll.dashboard') : undefined}
+            >
+              <Home className={`h-4 w-4 ${isMobile ? '' : 'mr-2'}`} />
               {!isMobile && <span>{t('bankroll.dashboard')}</span>}
             </Button>
           )}
-          <Button asChild variant="outline" size="icon" aria-label={t('settings.title')} title={t('settings.title')}>
-            <Link href="/settings">
-              <Settings className="h-4 w-4" />
-            </Link>
-          </Button>
-          <Button variant="outline" onClick={handleLogout}>
-            <Power className={`h-4 w-4 ${isMobile ? '' : 'mr-2'}`} />
-            {!isMobile && <span>{t('bankroll.logout')}</span>}
-          </Button>
+          <HeaderMenu deps={refreshDeps} onAddByHand={addTodayByHand} onLogout={handleLogout} />
         </div>
       </header>
       <main className="flex flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">

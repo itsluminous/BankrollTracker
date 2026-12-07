@@ -27,6 +27,8 @@
     "trend": "प्रवृत्ति",
     "dashboard": "डैशबोर्ड",
     "logout": "लॉग आउट",
+    "more": "और विकल्प",
+    "moreWithStatus": "और विकल्प ({{status}})",
     "selectDate": "तारीख चुनें",
     "viewOrEnterData": "बैलेंस डेटा देखें या दर्ज करें।",
     "balanceTrend": "बैलेंस ट्रेंड"

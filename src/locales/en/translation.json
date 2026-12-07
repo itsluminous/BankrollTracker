@@ -27,6 +27,8 @@
     "trend": "Trend",
     "dashboard": "Dashboard",
     "logout": "Logout",
+    "more": "More",
+    "moreWithStatus": "More ({{status}})",
     "selectDate": "Select Date",
     "viewOrEnterData": "View or enter balance data.",
     "balanceTrend": "Balance Trend"
