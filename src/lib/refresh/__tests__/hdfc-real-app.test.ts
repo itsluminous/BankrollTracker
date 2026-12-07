@@ -150,17 +150,31 @@ describe("HDFC's real logged-in pages: what the adapter reads", () => {
     expect(hdfcAdapter.logout!(other, hdfcAdapter.classify(other))).toBeNull();
   });
 
-  it('"Do It Later" on HDFC\'s two-step-verification popup is tapped by its own button, and nothing else on it', () => {
+  it("any other dialog on the real app, HDFC's two-step-verification popup with Do It Later included (not seen live yet), stops the read untouched", () => {
     const popup = read('logout-confirm-mobile.html')
       .replace('Are you sure you want to logout?', 'Make your transactions more secure. Upgrade your Two-Step Verification.')
+      .replace(/<img[^>]*alt="Logout Icon"[^>]*>/, '')
       .replace(/>\s*Logout\s*<\/button>/, '> Secure Now </button>')
       .replace(/>\s*Cancel\s*<\/button>/, '> Do It Later </button>');
     const p = page(URL.dashboard, popup);
-    const next = hdfcAdapter.next({ kind: 'balance', account: SAVINGS }, p, hdfcAdapter.classify(p));
-    expect(next).toMatchObject({ type: 'click', label: 'Do It Later' });
-    const target = p.doc.querySelectorAll((next as { selector: string }).selector);
-    expect(target).toHaveLength(1);
-    expect(target[0].textContent?.trim()).toBe('Do It Later');
+    const c = hdfcAdapter.classify(p);
+    expect(hdfcAdapter.next({ kind: 'balance', account: SAVINGS }, p, c)).toEqual({ type: 'blocked', reason: 'unknown_page' });
+    expect(hdfcAdapter.logout!(p, c)).toBeNull();
+    // And the host refuses any action while it shows: a blocker matches it.
+    expect(hdfcAdapter.blockers.some((b) => p.doc.querySelector(b))).toBe(true);
+  });
+
+  it("HDFC's logout confirmation is the one real-app dialog the host lets the app tap in", () => {
+    const confirm = page(URL.accounts, read('logout-confirm-mobile.html'));
+    expect(hdfcAdapter.blockers.some((b) => confirm.doc.querySelector(b))).toBe(false);
+    const asOther = page(URL.accounts, read('logout-confirm-mobile.html').replace(/<img[^>]*alt="Logout Icon"[^>]*>/, ''));
+    expect(hdfcAdapter.blockers.some((b) => asOther.doc.querySelector(b))).toBe(true);
+  });
+
+  it('an FD principal with paise keeps them', () => {
+    const paise = read('fds-desktop.html').replace('<span class="integer">50,000</span><span class="decimal-separator">.</span><span class="decimals">00</span>', '<span class="integer">50,000</span><span class="decimal-separator">.</span><span class="decimals">50</span>');
+    expect(paise).not.toBe(read('fds-desktop.html'));
+    expect(hdfcAdapter.extractFds(page(URL.fds, paise), SAVINGS)[0]).toEqual({ principal: 50_000.5, maturityDate: '2028-03-05' });
   });
 
   it('the accounts list address is a logged-in page', () => {
@@ -193,7 +207,9 @@ function realHost(clock: ConstructorParameters<typeof FakeHost>[0]['clock'], log
   };
   if (layout === 'desktop') {
     add(URL.dashboard, dash, { [SEL.accounts]: { goto: URL.accounts } });
-    add(URL.accounts, acc, { [SEL.fdRd]: { goto: `${URL.accounts}#fd-menu` }, [SEL.logout]: { goto: URL.loggedOut } });
+    // The confirmation is the same component at both widths (bb-logout-confirm-modal): the saved phone copy.
+    add(URL.accounts, acc, { [SEL.fdRd]: { goto: `${URL.accounts}#fd-menu` }, [SEL.logout]: { goto: `${URL.accounts}#logout` } });
+    add(`${URL.accounts}#logout`, read('logout-confirm-mobile.html'), { [SEL.logoutConfirm]: { goto: URL.loggedOut } });
     add(`${URL.accounts}#fd-menu`, read('accounts-desktop-fd-menu.html'), { [SEL.fixedDeposit]: { goto: URL.fds } });
     add(URL.fds, fds, { [SEL.accounts]: { goto: URL.accounts } });
   } else {
@@ -231,7 +247,7 @@ describe("HDFC's real app through the engine (auto): login, every balance, the F
     expect(saves['acc-2345']).toMatchObject({ balance: 200_000 });
     const clicks = r.host.clicks();
     expect(clicks).not.toContain(SEL.showBalance);
-    expect(clicks.slice(-(layout === 'mobile' ? 2 : 1))).toEqual(layout === 'mobile' ? [SEL.logout, SEL.logoutConfirm] : [SEL.logout]);
+    expect(clicks.slice(-2)).toEqual([SEL.logout, SEL.logoutConfirm]);
     expect((await r.host.windows()).find((w) => w.focused)?.url).toBe(URL.loggedOut);
   });
 

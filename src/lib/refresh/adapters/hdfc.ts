@@ -34,7 +34,8 @@
  *   with the WebView's own user agent, as a person would.
  *
  * After login (every mode): every "Do It Later" popup is dismissed with its
- * own button, the .bb-switch__slider toggle HDFC.py clicked is never touched,
+ * own button (synthetic pages only: on the real app that popup has not been
+ * seen yet, so it stops the read like any other dialog), the .bb-switch__slider toggle HDFC.py clicked is never touched,
  * and any other dialog stops the read. A missing optional button is skipped;
  * a missing required one ends that step as layout_changed (no guessing, no
  * empty FD list from a page that could not be read).
@@ -154,9 +155,6 @@ const REAL = {
   // The header's logout icon, then its confirmation ("Are you sure you want to logout?").
   logout: 'bb-header-additional div.logout-icon-container[role="button"][aria-label="Logout"]',
   logoutConfirm: 'ngb-modal-window [role="alertdialog"] button.btn-primary',
-  // The buttons of an ng-bootstrap modal (Do It Later is one; its position differs between HDFC's
-  // two variants of that popup, so the selector is built from the button found: doItLaterSelector).
-  modalButtons: 'ngb-modal-window .bb-button-bar > button',
   fdTitle: '.bb-product-kind__title',
 } as const;
 
@@ -188,10 +186,9 @@ const OWN_DIALOG_BUTTONS = [
   SEL.logoutConfirm,
   '#mfa-get-otp-btn',
   '#otp-submit-btn',
-  // The real app's modals (its logout confirmation, the two-step-verification popup with Do It
-  // Later): their buttons sit in a .bb-button-bar. Which of those the app taps is decided at the read,
-  // by text (logout, dialogStep); any other dialog still stops the read there.
-  '.bb-button-bar > button',
+  // The real app's logout confirmation, by its own icon (its buttons sit in the .bb-button-bar every
+  // HDFC modal uses, so they would exempt them all). Whether to tap it is decided at the read, by text.
+  'img[alt="Logout Icon"]',
 ];
 /**
  * Sent with every action; the host refuses to act while one matches an element that is rendered,
@@ -484,8 +481,6 @@ function signInTap(doc: Document, tapped: readonly string[]): Action | null {
 function dialogStep(doc: Document): Action | Stage | null {
   const dialogs = visibleDialogs(doc);
   if (dialogs.length === 0) return null;
-  const later = realDoItLater(doc);
-  if (later && dialogs.every((d) => d.contains(later.el))) return { type: 'click', selector: later.selector, label: 'Do It Later' };
   const buttons = Array.from(doc.querySelectorAll(SEL.doItLater));
   const button = buttons.length === 1 ? buttons[0] : null;
   if (button && isActionable(button) && /^do it later$/i.test(text(button)) && dialogs.every((d) => d.contains(button))) {
@@ -502,22 +497,6 @@ function realNav(doc: Document): 'open' | Action | null {
   if (doc.querySelector(REAL.navOpen)) return 'open';
   if (shown(doc, REAL.sidebarToggle)) return { type: 'click', selector: REAL.sidebarToggle, label: 'Menu' };
   return null;
-}
-
-/**
- * The real app's "Do It Later" (HDFC's popup offering the two-step verification upgrade, from its
- * public app code; the button's place in the bar differs between the popup's two variants): the one
- * showing modal button with exactly that text, and a selector that matches it alone.
- */
-function realDoItLater(doc: Document): { el: Element; selector: string } | null {
-  if (!realApp(doc)) return null;
-  const all = Array.from(doc.querySelectorAll(REAL.modalButtons)).filter((b) => /^do it later$/i.test(text(b)));
-  if (all.length !== 1 || !isActionable(all[0])) return null;
-  const el = all[0];
-  const index = Array.from(el.parentElement?.children ?? []).filter((c) => c.tagName === 'BUTTON').indexOf(el) + 1;
-  const selector = `${REAL.modalButtons}:nth-of-type(${index})`;
-  const hits = Array.from(doc.querySelectorAll(selector));
-  return hits.length === 1 && hits[0] === el ? { el, selector } : null;
 }
 
 function towardAccounts(doc: Document): Action | Stage {
@@ -538,7 +517,8 @@ function towardRealFds(doc: Document): Action | Stage {
   const nav = realNav(doc);
   if (nav && nav !== 'open') return nav;
   if (nav !== 'open') return { type: 'blocked', reason: 'unknown_page' };
-  const desktop = layoutOf(doc) === 'desktop';
+  // Whichever copy of the menu the page holds (the layout class and the menu copy are separate).
+  const desktop = !!doc.querySelector(REAL.fdRdDesktop) || (!doc.querySelector(REAL.fdRdMobile) && layoutOf(doc) === 'desktop');
   const toggle = desktop ? REAL.fdRdDesktop : REAL.fdRdMobile;
   const link = desktop ? REAL.fixedDepositDesktop : REAL.fixedDepositMobile;
   const menuOpen = doc.querySelector(toggle)?.getAttribute('aria-expanded') === 'true';
@@ -603,10 +583,11 @@ function realFdRows(doc: Document): FdRead[] | null {
   }
   return segments.map((raw) => {
     const t = raw.replace(/\s+/g, ' ');
-    const amount = /\u20b9\s*([\d,]+(?:\.\d{1,2})?)/.exec(t);
+    // The amount's parts are separate elements (symbol, integer, ".", decimals): spaces between them.
+    const amount = /\u20b9\s*([\d,]+)(?:\s*\.\s*(\d{1,2}))?/.exec(t);
     const dates = Array.from(t.matchAll(/Matures on (\d{1,2} [A-Za-z]{3} \d{4})/g));
     if (!amount || dates.length !== 1) return { principal: NaN, maturityDate: '' };
-    return { principal: parseAmount(amount[1]), maturityDate: parseDate(dates[0][1]) };
+    return { principal: parseAmount(amount[2] ? `${amount[1]}.${amount[2]}` : amount[1]), maturityDate: parseDate(dates[0][1]) };
   });
 }
 
