@@ -224,5 +224,25 @@ export function useBankData() {
         }
     }, [user, fetchDailyRecords]);
 
-    return { data, loading: loading || authLoading, dbUnavailable, getLatestRecord, saveData, saveAccount, deleteAccount, importData, getLatestDateWithData };
+    // A refresh saves its accounts one by one: reload quietly after each, one
+    // reload at a time, and once more if a save landed while one was running.
+    const reloadState = useRef({ running: false, again: false });
+    const reload = useCallback(async (): Promise<void> => {
+        const r = reloadState.current;
+        if (r.running) {
+            r.again = true;
+            return;
+        }
+        r.running = true;
+        try {
+            do {
+                r.again = false;
+                await fetchDailyRecords({ quiet: true });
+            } while (r.again);
+        } finally {
+            r.running = false;
+        }
+    }, [fetchDailyRecords]);
+
+    return { data, loading: loading || authLoading, dbUnavailable, getLatestRecord, saveData, saveAccount, deleteAccount, importData, getLatestDateWithData, reload };
 }

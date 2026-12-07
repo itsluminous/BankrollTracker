@@ -35,9 +35,36 @@ export interface AccountSave {
   fds?: FdRead[];
 }
 
+/** Why a sink did not save, as stored on the account's steps (refresh.error.<code>). */
+export const SAVE_ERROR_CODES = [
+  /** No answer, or an error without a known cause: the save may or may not have landed. */
+  'save_failed',
+  /** No stored account has this bank and the account's last 4 digits. */
+  'save_no_match',
+  /** More than one stored account matches, even with the holder name. */
+  'save_ambiguous',
+  /** The database refused the save (or the run or account is not the caller's); nothing was written. */
+  'save_refused',
+] as const;
+export type SaveErrorCode = (typeof SAVE_ERROR_CODES)[number];
+
+/**
+ * A sink's refusal with a reason the engine stores on the account's steps.
+ * It carries a code only, never the database's message, so no account number
+ * or other detail reaches refresh_steps. Any other error is stored as save_failed.
+ */
+export class SaveError extends Error {
+  constructor(readonly code: SaveErrorCode) {
+    if (!(SAVE_ERROR_CODES as readonly string[]).includes(code)) throw new TypeError(`not a save error code: ${String(code)}`);
+    super(code);
+    this.name = 'SaveError';
+  }
+}
+
 /**
  * Persists one account as soon as its reads finish, so a later failure
- * cannot lose it. Backed later by the upsert_daily_snapshot RPC.
+ * cannot lose it. In the app it is SupabaseResultSink (upsert_daily_snapshot).
+ * Throw SaveError to say why a save failed.
  */
 export interface ResultSink {
   saveAccount(save: AccountSave, signal?: AbortSignal): Promise<void>;

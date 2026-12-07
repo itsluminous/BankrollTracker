@@ -16,7 +16,7 @@ import {
   type LoginBlock,
 } from './attempts';
 import { materialize, planFull, planRetry } from './plan';
-import type { PromptRequest, ResultSink, UserPrompter } from './prompter';
+import { SaveError, type PromptRequest, type ResultSink, type UserPrompter } from './prompter';
 import { secretRef, SecretUnavailableError, type SecretRef } from './secrets';
 import { MAX_LEDGER_STEPS, MAX_REFUSED_SUBMITS, type RefreshRun, type RefreshStep, type RefreshStore } from './storage';
 import type {
@@ -1618,13 +1618,15 @@ export class RefreshEngine {
         { runId: ctx.run.run.id, bankLoginId: ctx.login.id, accountId: account.id, balance: p.balance, fds: p.fds },
         ctx.run.signal,
       );
-    } catch {
+    } catch (e) {
+      // Only the sink's own reason is stored; any other error says nothing safe to keep.
+      const code: ErrorCode = e instanceof SaveError ? e.code : 'save_failed';
       // Earlier steps of this account read fine but nothing was stored: mark them failed so a retry reads them again.
       for (const id of p.stepIds) {
         const s = ctx.run.steps.find((x) => x.id === id);
-        if (s && s.id !== ctx.step.id && s.status === 'done') await this.finishStep(ctx.run, s, 'failed', 'save_failed');
+        if (s && s.id !== ctx.step.id && s.status === 'done') await this.finishStep(ctx.run, s, 'failed', code);
       }
-      fail('save_failed');
+      fail(code);
     }
     p.saved = true;
     ctx.run.emit({

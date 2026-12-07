@@ -57,4 +57,30 @@ describe('useBankData', () => {
       });
     });
   });
+
+  describe('reload', () => {
+    it('reloads after a refresh save, one at a time, and once more for saves made meanwhile', async () => {
+      const order = supabase.from('daily_records').select().eq('user_id', 'test-user').order as jest.Mock;
+      order.mockResolvedValue({ data: [], error: null });
+      const { result } = renderHook(() => useBankData());
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      order.mockClear();
+
+      let finish!: () => void;
+      order.mockImplementationOnce(() => new Promise((ok) => { finish = () => ok({ data: [], error: null }); }));
+      order.mockResolvedValue({ data: [], error: null });
+      let first!: Promise<void>;
+      act(() => {
+        first = result.current.reload();
+        void result.current.reload();
+        void result.current.reload();
+      });
+      expect(order).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        finish();
+        await first;
+      });
+      expect(order).toHaveBeenCalledTimes(2);
+    });
+  });
 });

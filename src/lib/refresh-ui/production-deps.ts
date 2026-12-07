@@ -5,6 +5,7 @@ import type { GetUnlockedVault, RefreshDeps, RefreshPlatform } from './deps';
 import { defaultRefreshPlatform } from './android-platform';
 import { appPolicyStore } from './app-policy-store';
 import type { PolicyStore } from './local-policy-store';
+import { SupabaseResultSink } from './supabase-sink';
 import { SupabaseRefreshStore } from './supabase-store';
 import { vaultUnlocker, type VaultUnlock } from './vault-resolver';
 
@@ -25,17 +26,6 @@ export async function loadLoginTargets(client: SupabaseClient): Promise<LoginTar
       .map((a) => ({ id: a.id, kind: a.kind, last4: a.accountLast4, hasFds: a.hasFds })),
   }));
 }
-
-/**
- * Saving read balances needs upsert_daily_snapshot with the holder, bank and
- * full account number, which the platform task wires. Until then a save fails
- * and the step reports save_failed instead of pretending to have saved.
- */
-export const unwiredSink: ResultSink = {
-  async saveAccount() {
-    throw new Error('Saving refreshed balances is not wired on this platform yet');
-  },
-};
 
 /**
  * A v4 uuid. The tables take only uuids, and the engine's fallback id (used
@@ -69,7 +59,10 @@ export function productionRefreshDeps(o: {
   vault?: VaultUnlock;
   /** Overrides `vault` (tests and the dev preview). */
   getUnlockedVault?: GetUnlockedVault;
+  /** Overrides the Supabase sink (tests and the dev preview). */
   sink?: ResultSink;
+  /** Called after each read account is stored, so the dashboard can reload. */
+  onSaved?: () => void;
   /** Per-login policies; defaults to the app's shared store (bank_logins caps), which Settings reads too. */
   policies?: PolicyStore;
 }): RefreshDeps {
@@ -81,7 +74,7 @@ export function productionRefreshDeps(o: {
       device: platform?.device ?? 'Web app',
       policies: o.policies ?? appPolicyStore(o.client),
     }),
-    sink: o.sink ?? unwiredSink,
+    sink: o.sink ?? new SupabaseResultSink({ client: o.client, onSaved: o.onSaved }),
     loadLogins: () => loadLoginTargets(o.client),
     getUnlockedVault: o.getUnlockedVault ?? (o.vault ? vaultUnlocker(o.client, o.vault) : lockedVault),
     clock: systemClock,

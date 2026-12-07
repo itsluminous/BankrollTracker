@@ -3,7 +3,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { MemoryRefreshStore } from '@/lib/refresh';
 import { exampleLogin } from '@/lib/refresh/testing/scenario';
 import { pump, testDeps } from '@/lib/refresh-ui/testing/test-deps';
-import { loadLoginTargets, lockedVault, productionRefreshDeps, unwiredSink, uuidV4 } from '@/lib/refresh-ui/production-deps';
+import { loadLoginTargets, lockedVault, productionRefreshDeps, uuidV4 } from '@/lib/refresh-ui/production-deps';
+import { SupabaseResultSink } from '@/lib/refresh-ui/supabase-sink';
 import { fakeSupabase } from '@/lib/refresh-ui/testing/fake-supabase';
 import '@/lib/i18n';
 import { RefreshButton } from '../refresh-button';
@@ -116,11 +117,11 @@ describe('production deps', () => {
     ]);
   });
 
-  it('has no platform on the web, a locked vault and a sink that refuses until wired', async () => {
+  it('has no platform on the web, a locked vault and the Supabase sink', async () => {
     const deps = productionRefreshDeps({ client: fakeSupabase().client as SupabaseClient });
     expect(deps.platform).toBeNull();
     expect(await lockedVault()).toBeNull();
-    await expect(unwiredSink.saveAccount({ runId: 'r', bankLoginId: 'l', accountId: 'a', balance: 1 })).rejects.toThrow('not wired');
+    expect(deps.sink).toBeInstanceOf(SupabaseResultSink);
   });
 
   it('makes v4 uuids even without crypto.randomUUID', () => {

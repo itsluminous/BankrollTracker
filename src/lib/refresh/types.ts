@@ -114,6 +114,10 @@ export const ERROR_CODES = [
    */
   'login_blocked',
   'save_failed',
+  /** See SAVE_ERROR_CODES (prompter.ts): no stored account matches, more than one does, or the database refused. */
+  'save_no_match',
+  'save_ambiguous',
+  'save_refused',
   /** The vault was locked when the login needed its saved username or password; nothing was filled. */
   'vault_locked',
   /** The saved username or password could not be decrypted (damaged or changed row, other key); nothing was filled. */

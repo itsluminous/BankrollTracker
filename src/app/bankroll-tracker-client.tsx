@@ -56,7 +56,7 @@ export default function BankrollTrackerClient() {
   const searchParams = useSearchParams();
   const isMobile = useIsMobile();
 
-  const { data, loading, dbUnavailable, saveData, saveAccount, deleteAccount, getLatestDateWithData } = useBankData();
+  const { data, loading, dbUnavailable, saveData, saveAccount, deleteAccount, getLatestDateWithData, reload } = useBankData();
   // If loading hangs (e.g., paused Supabase project), detect it and show a note
   const watchdogUnavailable = useSupabaseWatchdog(loading);
   const { toast } = useToast();
@@ -70,8 +70,16 @@ export default function BankrollTrackerClient() {
   // which has no bank host, it explains that refresh runs in the Android app.
   // A run that fills a saved login asks for the vault through its own unlock prompt.
   const requestUnlock = React.useContext(VaultContext)?.requestUnlock;
+  // Each account a refresh stores reloads the dashboard, so the new balances show.
+  const reloadRef = React.useRef(reload);
+  reloadRef.current = reload;
   const refreshDeps = React.useMemo(
-    () => productionRefreshDeps({ client: supabase, ...(requestUnlock ? { vault: { requestUnlock } } : {}) }),
+    () =>
+      productionRefreshDeps({
+        client: supabase,
+        onSaved: () => void reloadRef.current(),
+        ...(requestUnlock ? { vault: { requestUnlock } } : {}),
+      }),
     [requestUnlock],
   );
 
