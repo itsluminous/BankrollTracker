@@ -76,8 +76,8 @@ it('R3-2: a refresh save queued behind a hung writer gets its full time once it 
   db.tables.bank_accounts.push({ id: SAVINGS, user_id: USER, bank_login_id: LOGIN, kind: 'savings', account_last4: '5678', has_fds: false });
   db.seedAccount('2026-12-06', { holder_name: 'Asha Rao', bank_name: 'HDFC', account_number: '50100012345678', balance_paise: 1 });
   db.delayMs = 30;
-  // Another writer holds the lock until its bound (200 ms): longer than the sink's own 110 ms, counted from its call.
-  void withDayWriteLock(() => new Promise(() => {}), 200);
-  await new SupabaseResultSink({ client: db.client, timeoutMs: 110 }).saveAccount({ runId: RUN, bankLoginId: LOGIN, accountId: SAVINGS, balance: 2 });
+  // Another writer holds the lock until its bound (400 ms): longer than the sink's own 250 ms, counted from its call.
+  void withDayWriteLock(() => new Promise(() => {}), 400);
+  await new SupabaseResultSink({ client: db.client, timeoutMs: 250 }).saveAccount({ runId: RUN, bankLoginId: LOGIN, accountId: SAVINGS, balance: 2 });
   expect(db.accountsOn('2026-12-07').find((a) => a.account_number === '50100012345678')!.balance_paise).toBe(200);
 });

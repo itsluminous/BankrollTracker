@@ -350,4 +350,20 @@ describe('production refresh sink', () => {
       expect(await pick(false)).toBe(await pick(true));
     });
   });
+
+  describe('subagent review of the disposition fixes', () => {
+    it('R4-1: a prefilled account renamed in the form updates the refreshed row instead of adding a second', async () => {
+      const db = store();
+      const known: Record<string, DailyRecord> = {
+        [YESTERDAY]: { date: YESTERDAY, accounts: db.accountsOn(YESTERDAY).map((a) => toAccount({ ...a, fixed_deposits: db.fdsOf(a.id as string) })) },
+      };
+      const prefill = JSON.parse(JSON.stringify(known[YESTERDAY].accounts));
+      await sinkOf(db).saveAccount({ runId: RUN, bankLoginId: HDFC_LOGIN, accountId: HDFC_SAVINGS, balance: 2000 });
+      prefill.find((a: { accountNumber: string }) => a.accountNumber === '50100012345678').bankName = 'HDFC Savings';
+      await persistManualDay({ client: db.client, userId: USER, date: TODAY, accounts: prefill, previousIds: [], known });
+      const hdfc = db.accountsOn(TODAY).filter((a) => String(a.account_number) === '50100012345678');
+      expect(hdfc).toHaveLength(1);
+      expect(hdfc[0]).toMatchObject({ bank_name: 'HDFC Savings', balance_paise: 200000, bank_account_id: HDFC_SAVINGS });
+    });
+  });
 });
