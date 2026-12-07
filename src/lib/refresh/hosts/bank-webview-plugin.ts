@@ -24,6 +24,9 @@ export type NativeErrorCode =
   | 'NOT_LOCKED'
   | 'ISOLATION_UNAVAILABLE'
   | 'SESSION_FAILED'
+  // The page showed an alert, confirm or prompt the app did not accept (only a bank's known notice is
+  // accepted); every later read or action in that window is refused, and the engine records host_error.
+  | 'PAGE_DIALOG'
   | 'SMS_UNAVAILABLE'
   | 'SMS_DECLINED'
   | 'SMS_TIMEOUT'

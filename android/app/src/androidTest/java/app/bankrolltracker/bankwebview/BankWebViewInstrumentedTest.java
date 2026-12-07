@@ -994,6 +994,89 @@ public class BankWebViewInstrumentedTest {
         return false;
     }
 
+    /** The test pages are local, so they stand in for the bank's origin with the same notice. */
+    private void useTestNotices() throws InterruptedException {
+        onMain(() -> c.setNoticesForTest(new PageDialogs(Collections.singletonMap(ORIGIN,
+            Collections.singletonList(new PageDialogs.Notice("click on ok to proceed"))))));
+    }
+
+    private void waitForEvent(String prefix) throws InterruptedException {
+        long end = SystemClock.uptimeMillis() + 15_000;
+        while (SystemClock.uptimeMillis() < end) {
+            synchronized (events) {
+                for (String e : events) if (e.startsWith(prefix)) return;
+            }
+            SystemClock.sleep(100);
+        }
+        throw new AssertionError("no event " + prefix + " in " + events);
+    }
+
+    private boolean hasEvent(String prefix) {
+        synchronized (events) {
+            for (String e : events) if (e.startsWith(prefix)) return true;
+        }
+        return false;
+    }
+
+    /** v0.1.6 left every alert to Android: the read below then waited until someone tapped OK. */
+    @Test
+    public void aKnownNoticeIsAcceptedAndReadsGoOn() throws Exception {
+        useTestNotices();
+        open("dialog.html?kind=alert&text=" + android.net.Uri.encode("Dear customer,\n1. Notices.\nClick on OK to proceed."));
+        waitForEvent("noticeAccepted:");
+        Res s = new Res();
+        activity.runOnUiThread(() -> c.snapshot(s));
+        assertTrue("the read waited on the alert", s.done.await(5, TimeUnit.SECONDS));
+        assertNull(s.code);
+        long end = SystemClock.uptimeMillis() + 5_000;
+        String html = String.valueOf(s.data.get("html"));
+        while (!html.contains("data-after-dialog=\"ok\"") && SystemClock.uptimeMillis() < end) {
+            SystemClock.sleep(150);
+            html = String.valueOf(call(r -> c.snapshot(r)).data.get("html"));
+        }
+        assertTrue("the page's script went on after the alert", html.contains("data-after-dialog=\"ok\""));
+        assertFalse(hasEvent("pageDialog:"));
+    }
+
+    @Test
+    public void anyOtherAlertIsLeftToThePersonAndStopsTheWindow() throws Exception {
+        useTestNotices();
+        open("dialog.html?kind=alert&text=" + android.net.Uri.encode("Your account is locked."));
+        waitForEvent("pageDialog:");
+        screenshot("dialog-unknown-alert");
+        assertFalse(hasEvent("noticeAccepted:"));
+        // The person dismisses Android's dialog; the window then takes no reads or actions.
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+        SystemClock.sleep(500);
+        assertEquals(Codes.PAGE_DIALOG, call(r -> c.snapshot(r)).code);
+        WindowState.Guard g = new WindowState.Guard(ORIGIN, "any", 0, Collections.<String>emptyList());
+        assertEquals(Codes.PAGE_DIALOG, call(r -> c.click("#go", g, r)).code);
+        assertEquals(Codes.PAGE_DIALOG, call(r -> c.navigate(BASE + "home.html", g, r)).code);
+    }
+
+    @Test
+    public void aConfirmIsNeverAnsweredByTheApp() throws Exception {
+        useTestNotices();
+        // Even with the known notice's text: a question is the person's to answer.
+        open("dialog.html?kind=confirm&text=" + android.net.Uri.encode("Click on OK to proceed."));
+        waitForEvent("pageDialog:");
+        assertFalse(hasEvent("noticeAccepted:"));
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+        SystemClock.sleep(500);
+        assertEquals(Codes.PAGE_DIALOG, call(r -> c.snapshot(r)).code);
+    }
+
+    @Test
+    public void theBanksOwnNoticesAreNotAcceptedFromAnotherOrigin() throws Exception {
+        // Production table (PNB's origin only): the same text from the test origin is left to the person.
+        open("dialog.html?kind=alert&text=" + android.net.Uri.encode("Dear customer, click on OK to proceed."));
+        waitForEvent("pageDialog:");
+        assertFalse(hasEvent("noticeAccepted:"));
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+        SystemClock.sleep(500);
+        assertEquals(Codes.PAGE_DIALOG, call(r -> c.snapshot(r)).code);
+    }
+
     private static int distinctColors(Bitmap b) {
         java.util.HashSet<Integer> seen = new java.util.HashSet<>();
         for (int y = 0; y < b.getHeight(); y += 4) {

@@ -26,6 +26,8 @@ public final class Codes {
     public static final String ISOLATION_UNAVAILABLE = "ISOLATION_UNAVAILABLE";
     /** The new login session's profile could not be created, so no bank opens. */
     public static final String SESSION_FAILED = "SESSION_FAILED";
+    /** The page showed an alert, confirm or prompt the app did not accept; nothing more runs in that window. */
+    public static final String PAGE_DIALOG = "PAGE_DIALOG";
     public static final String SMS_UNAVAILABLE = "SMS_UNAVAILABLE";
     public static final String SMS_DECLINED = "SMS_DECLINED";
     public static final String SMS_TIMEOUT = "SMS_TIMEOUT";

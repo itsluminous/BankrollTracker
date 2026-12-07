@@ -15,6 +15,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.ConsoleMessage;
 import android.webkit.CookieManager;
+import android.webkit.JsPromptResult;
+import android.webkit.JsResult;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -57,6 +59,12 @@ import java.util.Map;
  *   phone) and onPageStarted (anything that still committed, such as a
  *   redirect), which stops it and shows about:blank.
  * - Values passed to fill are never logged, stored in a field, or returned.
+ * - A page alert() blocks the page's script, and every read, until it is dismissed. During a
+ *   login session the app accepts by itself only a known bank notice from that bank's origin
+ *   ({@link PageDialogs}). Any other alert, and every confirm() or prompt(), is shown to the
+ *   person as Android's dialog, and the window is marked: every later read or action on it fails
+ *   PAGE_DIALOG, so the login stops instead of acting on a page the bank interrupted. The dialog
+ *   text is never logged, stored or returned.
  * - Each login session (setScope) runs in its own WebView profile
  *   ({@link BankSessions}): a new login starts with no cookies, web storage,
  *   cache or service workers from an earlier login (the new profile did not
@@ -138,6 +146,8 @@ public final class BankWebViewController {
     private boolean closed;
     /** Bumped by cancelWaits(); a wait loop stops when its generation is old. */
     private int waitGen;
+    /** The page alerts the app accepts by itself; tests replace it (no bank site is loaded in a test). */
+    private PageDialogs notices = PageDialogs.BANKS;
     /** Login sessions, one WebView profile each; created on the first setScope. */
     private BankSessions sessions;
     /** Bumped when a login session opens or ends; work started in an earlier session stops. */
@@ -146,6 +156,8 @@ public final class BankWebViewController {
     private static final class Win {
         final WindowState state;
         final WebView view;
+        /** The page showed an alert, confirm or prompt the app did not accept: nothing more runs here. */
+        boolean pageDialog;
 
         Win(WindowState state, WebView view) {
             this.state = state;
@@ -180,6 +192,18 @@ public final class BankWebViewController {
 
     static boolean isDebuggingLocked() {
         return debuggingLocked;
+    }
+
+    /** Instrumented tests only: their pages are local, so they name their own notices. */
+    void setNoticesForTest(PageDialogs p) {
+        notices = p;
+    }
+
+    /** True (and `r` failed PAGE_DIALOG) when the window showed a dialog the app did not accept. */
+    private static boolean refusedForDialog(Win w, Result r) {
+        if (w == null || !w.pageDialog) return false;
+        r.fail(Codes.PAGE_DIALOG);
+        return true;
     }
 
     // ---- scope and navigation -------------------------------------------------------
@@ -248,6 +272,7 @@ public final class BankWebViewController {
             return;
         }
         final Win target = w;
+        if (refusedForDialog(target, r)) return;
         if (target == null || !target.state.matchesNative(guard, target.view.getUrl(), scope)) {
             r.fail(Codes.PAGE_CHANGED);
             return;
@@ -301,6 +326,7 @@ public final class BankWebViewController {
             r.fail(Codes.NO_WINDOW);
             return;
         }
+        if (refusedForDialog(w, r)) return;
         final String url = urlOf(w);
         final String loadId = w.state.loadId();
         final int navSeq = w.state.navSeq();
@@ -402,6 +428,7 @@ public final class BankWebViewController {
             return;
         }
         Win w = focused();
+        if (refusedForDialog(w, r)) return;
         if (w == null || !w.state.matches(guard, w.view.getUrl(), scope)) {
             r.fail(Codes.PAGE_CHANGED);
             return;
@@ -426,6 +453,7 @@ public final class BankWebViewController {
             return;
         }
         Win w = focused();
+        if (refusedForDialog(w, r)) return;
         if (w == null || !w.state.matches(guard, w.view.getUrl(), scope)) {
             r.fail(Codes.PAGE_CHANGED);
             return;
@@ -544,6 +572,7 @@ public final class BankWebViewController {
             r.fail(Codes.NO_WINDOW);
             return;
         }
+        if (refusedForDialog(w, r)) return;
         final String url = urlOf(w);
         final String loadId = w.state.loadId();
         final String token = w.state.docToken(loadId);
@@ -1122,6 +1151,46 @@ public final class BankWebViewController {
         @Override
         public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
             return true;
+        }
+
+        /** A known notice from the page's own bank is accepted (it asks nothing); see the class comment. */
+        @Override
+        public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
+            Win w = winOf(view);
+            if (w == null || scope.isEmpty()) return false;
+            if (scope.allows(url) && notices.isKnownNotice(OriginPolicy.originOf(url), message)) {
+                result.confirm();
+                emit("noticeAccepted", w.state.id);
+                return true;
+            }
+            return leaveToPerson(w);
+        }
+
+        /** A question from the page is never answered by the app. */
+        @Override
+        public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
+            Win w = winOf(view);
+            return w != null && !scope.isEmpty() ? leaveToPerson(w) : false;
+        }
+
+        @Override
+        public boolean onJsPrompt(WebView view, String url, String message, String defaultValue, JsPromptResult result) {
+            Win w = winOf(view);
+            return w != null && !scope.isEmpty() ? leaveToPerson(w) : false;
+        }
+
+        /** Android shows its own dialog (false); the window takes no further reads or actions. */
+        private boolean leaveToPerson(Win w) {
+            if (!w.pageDialog) {
+                w.pageDialog = true;
+                emit("pageDialog", w.state.id);
+            }
+            return false;
+        }
+
+        private Win winOf(WebView view) {
+            for (Win w : wins) if (w.view == view) return w;
+            return null;
         }
 
         @Override
