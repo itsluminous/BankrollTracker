@@ -9,6 +9,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { format, parseISO } from 'date-fns';
 import { upsertDailySnapshot, validateSnapshotInput } from '@/lib/db/bank-refresh-repo';
 import type { SnapshotAccountInput } from '@/lib/db/bank-refresh-types';
+import { withDayWriteLock } from '@/lib/day-write-lock';
 import { AmountError, paiseToRupees, toPaise } from '@/lib/money';
 import type { Account, DailyRecord } from '@/lib/types';
 
@@ -138,7 +139,12 @@ export interface PersistDayInput {
  * added since the data was loaded is never removed. `changed` says whether
  * anything was written, so the caller knows to reload.
  */
-export async function persistManualDay(input: PersistDayInput): Promise<{ result: SaveResult; changed: boolean }> {
+export function persistManualDay(input: PersistDayInput): Promise<{ result: SaveResult; changed: boolean }> {
+    // One day write at a time in this app, so a refresh save never lands between this read and write.
+    return withDayWriteLock(() => persistManualDayLocked(input));
+}
+
+async function persistManualDayLocked(input: PersistDayInput): Promise<{ result: SaveResult; changed: boolean }> {
     const { client, userId, date, accounts, previousIds, known } = input;
     if (!userId) return { result: saveFailure('signed_out'), changed: false };
 
