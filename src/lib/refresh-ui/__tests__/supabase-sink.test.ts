@@ -4,7 +4,9 @@
  * upsert_daily_snapshot contract (paise, match by link then bank and number).
  */
 import { FakeDayStore } from '@/hooks/testing/fake-day-store';
+import { persistManualDay } from '@/lib/manual-save';
 import { productionRefreshDeps } from '../production-deps';
+import { SupabaseResultSink } from '../supabase-sink';
 
 const USER = '00000000-0000-4000-8000-0000000000aa';
 const RUN = '11111111-1111-4111-8111-111111111111';
@@ -150,5 +152,70 @@ describe('production refresh sink', () => {
     await expect(sinkOf(db).saveAccount({ runId: RUN, bankLoginId: HDFC_LOGIN, accountId: HDFC_SAVINGS, balance: 1 }))
       .rejects.toMatchObject({ code: 'save_refused' });
     expect(db.calls.some((c) => c.op === 'rpc')).toBe(false);
+  });
+
+  describe('independent review round', () => {
+    it('does not overwrite a manual save made while it saves a new day (P1)', async () => {
+      const db = store();
+      let manual: Promise<unknown> | null = null;
+      db.beforeCall = (call) => {
+        if (call.op !== 'rpc' || manual) return;
+        // kupraki saves today's SBI by hand just before the refresh's write.
+        manual = persistManualDay({
+          client: db.client, userId: USER, date: TODAY, previousIds: [], known: {},
+          accounts: [{ id: 'typed', holderName: 'Ravi Rao', bankName: 'SBI', accountNumber: '11112222', balance: 999999, fds: [], bankAccountId: null }],
+        });
+      };
+      await sinkOf(db).saveAccount({ runId: RUN, bankLoginId: HDFC_LOGIN, accountId: HDFC_SAVINGS, balance: 2 });
+      await manual;
+      expect(row(db, TODAY, '11112222').balance_paise).toBe(99999900);
+      expect(row(db, TODAY, '50100012345678').balance_paise).toBe(200);
+    });
+
+    it('fills a day that exists with no accounts like a new day (P2)', async () => {
+      const db = store();
+      db.seedDay(TODAY);
+      await sinkOf(db).saveAccount({ runId: RUN, bankLoginId: HDFC_LOGIN, accountId: HDFC_SAVINGS, balance: 2 });
+      expect(db.accountsOn(TODAY).map((a) => a.account_number).sort()).toEqual(['0123000104321', '11112222', '50100012345678', '50200099999012']);
+    });
+
+    it('refuses a single bank and last-4 match of another holder (P3)', async () => {
+      const db = store();
+      db.tables.accounts = db.tables.accounts.filter((a) => a.account_number !== '50100012345678');
+      db.seedAccount(YESTERDAY, { holder_name: 'Ravi Rao', bank_name: 'HDFC', account_number: '50100099995678', balance_paise: 123 });
+      await expect(sinkOf(db).saveAccount({ runId: RUN, bankLoginId: HDFC_LOGIN, accountId: HDFC_SAVINGS, balance: 2000 }))
+        .rejects.toMatchObject({ code: 'save_no_match' });
+      expect(row(db, YESTERDAY, '50100099995678')).toMatchObject({ balance_paise: 123, bank_account_id: null });
+      expect(db.calls.some((c) => c.op === 'rpc')).toBe(false);
+    });
+
+    it('matches the holder by first name, so a shorter name in Settings still finds the row', async () => {
+      const db = store();
+      db.tables.bank_logins.find((l) => l.id === HDFC_LOGIN)!.holder_name = 'asha';
+      await sinkOf(db).saveAccount({ runId: RUN, bankLoginId: HDFC_LOGIN, accountId: HDFC_SAVINGS, balance: 2 });
+      expect(row(db, TODAY, '50100012345678').balance_paise).toBe(200);
+    });
+
+    it('still saves when the previous day has rows the database would refuse, leaving those out (P4)', async () => {
+      const db = store();
+      db.seedAccount(YESTERDAY, { holder_name: 'Ravi Rao', bank_name: 'sbi', account_number: '11112222', balance_paise: 1 });
+      db.seedAccount(YESTERDAY, { holder_name: '', bank_name: 'ICICI', account_number: '42', balance_paise: 5 });
+      await sinkOf(db).saveAccount({ runId: RUN, bankLoginId: HDFC_LOGIN, accountId: HDFC_SAVINGS, balance: 2 });
+      expect(db.accountsOn(TODAY).map((a) => a.account_number).sort()).toEqual(['0123000104321', '50100012345678', '50200099999012']);
+    });
+
+    it('reloads the dashboard after a save whose answer was lost, since it may have landed', async () => {
+      const db = store();
+      const onSaved = jest.fn();
+      db.loseNextAnswer('upsert_daily_snapshot', { message: 'TypeError: Failed to fetch' });
+      await expect(new SupabaseResultSink({ client: db.client, onSaved }).saveAccount({ runId: RUN, bankLoginId: HDFC_LOGIN, accountId: HDFC_SAVINGS, balance: 2 }))
+        .rejects.toMatchObject({ code: 'save_failed' });
+      expect(onSaved).toHaveBeenCalledTimes(1);
+      // A refusal answered by the database changed nothing: no reload.
+      db.failNext('rpc', 'upsert_daily_snapshot', { message: 'refused', code: '21000' });
+      await expect(new SupabaseResultSink({ client: db.client, onSaved }).saveAccount({ runId: RUN, bankLoginId: HDFC_LOGIN, accountId: HDFC_SAVINGS, balance: 2 }))
+        .rejects.toMatchObject({ code: 'save_refused' });
+      expect(onSaved).toHaveBeenCalledTimes(1);
+    });
   });
 });
