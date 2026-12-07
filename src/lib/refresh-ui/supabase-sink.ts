@@ -7,7 +7,7 @@ import {
   validateSnapshotInput,
 } from '@/lib/db/bank-refresh-repo';
 import type { Bank, SnapshotAccountInput, SnapshotFd } from '@/lib/db/bank-refresh-types';
-import { withDayWriteLock } from '@/lib/day-write-lock';
+import { DAY_WRITE_HOLD_MS, withDayWriteLock } from '@/lib/day-write-lock';
 import { DAY_COLUMNS } from '@/lib/manual-save';
 import { toPaise } from '@/lib/money';
 import { SaveError, type AccountSave, type ResultSink, type SaveErrorCode } from '@/lib/refresh';
@@ -26,6 +26,8 @@ export interface SupabaseResultSinkOptions {
   client: SupabaseClient;
   /** Called after each account is stored, so the dashboard can reload. Its errors are ignored. */
   onSaved?: () => void;
+  /** A save still waiting after this long fails as save_failed and frees the day write lock. */
+  timeoutMs?: number;
 }
 
 /** Bank names the person may have typed for a bank, lower-case, spaces collapsed. */
@@ -36,11 +38,38 @@ const BANK_NAME: Record<Bank, RegExp> = {
 
 const normalize = (s: unknown) => String(s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 
-/** Same holder: the first word of the name agrees, so "Asha" in Settings finds "Asha Rao". */
-function sameHolder(a: unknown, b: unknown): boolean {
-  const first = (x: unknown) => normalize(x).split(' ')[0];
-  return first(a) !== '' && first(a) === first(b);
+/** Titles dropped before holder names are compared. */
+const TITLES = new Set(['mr', 'mrs', 'ms', 'miss', 'dr', 'smt', 'shri', 'sri', 'shrimati', 'kumari', 'km', 'prof', 'master']);
+
+/** A holder name as words: Unicode-normalised, lower-case, punctuation and titles removed. */
+function holderTokens(name: unknown): string[] {
+  return String(name ?? '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
+    .filter((t) => t !== '' && !TITLES.has(t));
 }
+
+/**
+ * Same holder: every word of the shorter name matches its own word of the
+ * longer one, a single letter matching a word it starts. So "Asha", "A. Rao",
+ * "Rao Asha" and "Mrs. Asha Rao" are all "Asha Rao", and "Arun Rao" is not.
+ */
+function sameHolder(a: unknown, b: unknown): boolean {
+  const x = holderTokens(a);
+  const y = holderTokens(b);
+  if (x.length === 0 || y.length === 0) return false;
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  const pool = [...long];
+  return short.every((t) => {
+    const i = pool.findIndex((u) => u === t || (t.length === 1 && u.startsWith(t)) || (u.length === 1 && t.startsWith(u)));
+    if (i < 0) return false;
+    pool.splice(i, 1);
+    return true;
+  });
+}
+
+const sameFullHolder = (a: unknown, b: unknown) => holderTokens(a).join(' ') === holderTokens(b).join(' ');
 
 /** The key upsert_daily_snapshot matches a row by: bank name (spaces trimmed, any case) and number. */
 const matchKey = (bankName: unknown, accountNumber: unknown) =>
@@ -53,6 +82,20 @@ function utf8Bytes(s: string): number {
     n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
   }
   return n;
+}
+
+/** Bytes of an account as upsertDailySnapshot sends it (its snake_case keys). */
+function rpcBytes(a: SnapshotAccountInput): number {
+  return utf8Bytes(
+    JSON.stringify({
+      bank_account_id: a.bankAccountId ?? null,
+      holder_name: a.holderName,
+      bank_name: a.bankName,
+      account_number: a.accountNumber,
+      balance_paise: a.balancePaise,
+      ...(a.fds !== undefined ? { fds: a.fds.map((fd) => ({ principal_paise: fd.principalPaise, maturity_date: fd.maturityDate })) } : {}),
+    }),
+  );
 }
 
 /** An answer from Supabase carries a code: the request was refused and changed nothing. */
@@ -94,18 +137,20 @@ function carried(row: Row): SnapshotAccountInput {
  * account only by bank, holder and last 4 digits, so the sink saves into the
  * person's own stored row for it: the row linked to the bank account (set by
  * the first refresh save), else the one unlinked row of that bank whose
- * account number ends in those 4 digits and whose holder's first name is the
- * login's (the full name breaks a tie). The newest day with a candidate is
+ * account number ends in those 4 digits and whose holder is the login's
+ * (sameHolder; the full name breaks a tie). The newest day with a candidate is
  * used, up to LOOKBACK_DAYS days with a record back.
  *
  * On the run's date the row keeps its holder, bank name and number and gets
  * the read balance (in paise) and the link. A value not read this run keeps
  * the stored one. If the date has no accounts yet (no record, or every account
  * removed), the last earlier day's other accounts are copied in unchanged in
- * the same call, as the entry form does, so the day's total stays whole; rows
- * the database would refuse are left out. The read and the write run under
+ * the same call, as the entry form does, so the day's total stays whole; an
+ * account listed twice is carried once, and a row the database would refuse
+ * (an empty name, past the size limits) is left out. The read and the write run under
  * the app's day write lock (day-write-lock.ts), so a manual save in this app
- * never lands between them. Failures are SaveError codes only.
+ * never lands between them; a save still waiting after timeoutMs fails as
+ * save_failed and frees the lock. Failures are SaveError codes only.
  *
  * The run's abort signal is not used: what was already read is saved even
  * after a stop, so a stopped run keeps its reads.
@@ -120,9 +165,11 @@ export class SupabaseResultSink implements ResultSink {
     const { date, bank, holder, last4 } = await this.lookup(save);
     // Set when the write was sent: a save_failed after it may have landed, so the dashboard reloads.
     let sent = false;
+    const timeoutMs = this.o.timeoutMs ?? DAY_WRITE_HOLD_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       // Read the day and write it under the app's day lock, so a manual save cannot land in between.
-      await withDayWriteLock(async () => {
+      const work = withDayWriteLock(async () => {
         const days = await this.days(date);
         // A day that exists with no accounts (all removed) is filled like a new day.
         const today = days.find((d) => d.date === date && d.accounts.length > 0) ?? null;
@@ -144,10 +191,18 @@ export class SupabaseResultSink implements ResultSink {
         } catch (e) {
           refuse(answered(e) ? 'save_refused' : 'save_failed');
         }
+      }, timeoutMs);
+      // A request that never answers: give up waiting, as for a lost answer.
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new SaveError('save_failed')), timeoutMs);
       });
+      work.catch(() => undefined);
+      await Promise.race([work, deadline]);
     } catch (e) {
       if (sent && e instanceof SaveError && e.code === 'save_failed') this.notify();
       throw e;
+    } finally {
+      clearTimeout(timer);
     }
     this.notify();
   }
@@ -189,28 +244,28 @@ export class SupabaseResultSink implements ResultSink {
    * save; so are rows past the RPC's account and size limits.
    */
   private carryable(date: string, rows: Row[], found: Row, read: SnapshotAccountInput): SnapshotAccountInput[] {
-    const keyCount = new Map<string, number>();
-    for (const r of rows) {
-      const k = matchKey(r.bank_name, r.account_number);
-      keyCount.set(k, (keyCount.get(k) ?? 0) + 1);
-    }
-    const readKey = matchKey(read.bankName, read.accountNumber);
+    const seenKeys = new Set([matchKey(read.bankName, read.accountNumber)]);
+    const seenLinks = new Set([read.bankAccountId]);
     const out: SnapshotAccountInput[] = [];
-    let bytes = utf8Bytes(JSON.stringify(read));
+    // The array's brackets and commas, then each account.
+    let bytes = 2 + rpcBytes(read);
     for (const r of rows) {
       if (r === found || out.length >= MAX_SNAPSHOT_ACCOUNTS - 1) continue;
+      // An account listed twice is carried once (the first copy the database accepts).
       const k = matchKey(r.bank_name, r.account_number);
-      if (k === readKey || keyCount.get(k) !== 1 || r.bank_account_id === read.bankAccountId) continue;
+      const link = r.bank_account_id ?? null;
+      if (seenKeys.has(k) || (link !== null && seenLinks.has(link))) continue;
       const c = carried(r);
       try {
         validateSnapshotInput(date, [c]);
       } catch {
         continue;
       }
-      // Leave room for the RPC's own key names (snake_case is longer).
-      const size = utf8Bytes(JSON.stringify(c)) * 2;
+      const size = 1 + rpcBytes(c);
       if (bytes + size > MAX_SNAPSHOT_PAYLOAD_BYTES) continue;
       bytes += size;
+      seenKeys.add(k);
+      if (link !== null) seenLinks.add(link);
       out.push(c);
     }
     return out;
@@ -256,22 +311,26 @@ export class SupabaseResultSink implements ResultSink {
   }
 
   private findRow(days: Day[], accountId: string, bank: Bank, holder: string, last4: string): { day: Day; row: Row } {
+    let otherHolder = false;
     for (const day of days) {
       const linked = day.accounts.find((r) => r.bank_account_id === accountId);
       if (linked) return { day, row: linked };
-      // Only a row of the login's own holder: one person's account never takes another's balance.
-      let matches = day.accounts.filter(
+      const candidates = day.accounts.filter(
         (r) =>
           (r.bank_account_id === null || r.bank_account_id === undefined) &&
           BANK_NAME[bank].test(normalize(r.bank_name)) &&
-          String(r.account_number ?? '').replace(/\D/g, '').endsWith(last4) &&
-          sameHolder(r.holder_name, holder),
+          String(r.account_number ?? '').replace(/\D/g, '').endsWith(last4),
       );
-      if (matches.length === 0) continue;
-      if (matches.length > 1) matches = matches.filter((r) => normalize(r.holder_name) === normalize(holder));
+      // Only a row of the login's own holder: one person's account never takes another's balance.
+      let matches = candidates.filter((r) => sameHolder(r.holder_name, holder));
+      if (matches.length === 0) {
+        otherHolder ||= candidates.length > 0;
+        continue;
+      }
+      if (matches.length > 1) matches = matches.filter((r) => sameFullHolder(r.holder_name, holder));
       if (matches.length !== 1) return refuse('save_ambiguous');
       return { day, row: matches[0] };
     }
-    return refuse('save_no_match');
+    return refuse(otherHolder ? 'save_holder_differs' : 'save_no_match');
   }
 }

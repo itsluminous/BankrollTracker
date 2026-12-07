@@ -180,12 +180,12 @@ describe('production refresh sink', () => {
       expect(db.accountsOn(TODAY).map((a) => a.account_number).sort()).toEqual(['0123000104321', '11112222', '50100012345678', '50200099999012']);
     });
 
-    it('refuses a single bank and last-4 match of another holder (P3)', async () => {
+    it('refuses a single bank and last-4 match of another holder, naming the holder (P3)', async () => {
       const db = store();
       db.tables.accounts = db.tables.accounts.filter((a) => a.account_number !== '50100012345678');
       db.seedAccount(YESTERDAY, { holder_name: 'Ravi Rao', bank_name: 'HDFC', account_number: '50100099995678', balance_paise: 123 });
       await expect(sinkOf(db).saveAccount({ runId: RUN, bankLoginId: HDFC_LOGIN, accountId: HDFC_SAVINGS, balance: 2000 }))
-        .rejects.toMatchObject({ code: 'save_no_match' });
+        .rejects.toMatchObject({ code: 'save_holder_differs' });
       expect(row(db, YESTERDAY, '50100099995678')).toMatchObject({ balance_paise: 123, bank_account_id: null });
       expect(db.calls.some((c) => c.op === 'rpc')).toBe(false);
     });
@@ -197,12 +197,12 @@ describe('production refresh sink', () => {
       expect(row(db, TODAY, '50100012345678').balance_paise).toBe(200);
     });
 
-    it('still saves when the previous day has rows the database would refuse, leaving those out (P4)', async () => {
+    it('still saves when the previous day has rows the database would refuse, carrying a twice-listed account once (P4)', async () => {
       const db = store();
       db.seedAccount(YESTERDAY, { holder_name: 'Ravi Rao', bank_name: 'sbi', account_number: '11112222', balance_paise: 1 });
       db.seedAccount(YESTERDAY, { holder_name: '', bank_name: 'ICICI', account_number: '42', balance_paise: 5 });
       await sinkOf(db).saveAccount({ runId: RUN, bankLoginId: HDFC_LOGIN, accountId: HDFC_SAVINGS, balance: 2 });
-      expect(db.accountsOn(TODAY).map((a) => a.account_number).sort()).toEqual(['0123000104321', '50100012345678', '50200099999012']);
+      expect(db.accountsOn(TODAY).map((a) => a.account_number).sort()).toEqual(['0123000104321', '11112222', '50100012345678', '50200099999012']);
     });
 
     it('reloads the dashboard after a save whose answer was lost, since it may have landed', async () => {

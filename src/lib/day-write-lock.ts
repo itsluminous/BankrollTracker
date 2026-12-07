@@ -5,11 +5,30 @@
  * across the read and the write keeps one from landing between the other's
  * read and write and being overwritten by stale rows. It does not cover
  * another device, which only a database-side rule could.
+ *
+ * A holder keeps the lock at most `holdMs` (a request that never answers must
+ * not block every later save); after that the next writer goes ahead.
  */
-let tail: Promise<unknown> = Promise.resolve();
+export const DAY_WRITE_HOLD_MS = 30_000;
 
-export function withDayWriteLock<T>(fn: () => Promise<T>): Promise<T> {
-  const run = tail.then(() => fn());
-  tail = run.catch(() => undefined);
+let tail: Promise<void> = Promise.resolve();
+
+export function withDayWriteLock<T>(fn: () => Promise<T>, holdMs: number = DAY_WRITE_HOLD_MS): Promise<T> {
+  const prior = tail;
+  const run = prior.then(() => fn());
+  const settled = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  tail = prior.then(
+    () =>
+      new Promise<void>((release) => {
+        const timer = setTimeout(release, holdMs);
+        void settled.then(() => {
+          clearTimeout(timer);
+          release();
+        });
+      }),
+  );
   return run;
 }

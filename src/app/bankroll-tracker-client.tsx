@@ -72,8 +72,8 @@ export default function BankrollTrackerClient() {
   // A run that fills a saved login asks for the vault through its own unlock prompt.
   const requestUnlock = React.useContext(VaultContext)?.requestUnlock;
   // Each account a refresh stores reloads the dashboard, so the new balances show;
-  // while the entry form is open the reload waits until it closes.
-  const reloadAfterRefreshSave = useDeferredReload(reload, isEditing);
+  // while the entry form is shown the reload waits until it closes.
+  const reloadAfterRefreshSave = useDeferredReload(reload, isEditing && view === "dashboard");
   const refreshDeps = React.useMemo(
     () =>
       productionRefreshDeps({

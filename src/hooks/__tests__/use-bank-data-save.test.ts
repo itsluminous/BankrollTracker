@@ -247,7 +247,7 @@ describe('single-account edit and removal', () => {
 });
 
 describe('a new day filled from the previous one', () => {
-  it('carries the refresh link, so a refresh row of the day is updated rather than duplicated', async () => {
+  it('never duplicates a refresh row of the day, and keeps its newer balance over an unchanged prefill', async () => {
     seedRefreshedDay();
     const { result } = await loaded();
     const next = new Date(2026, 11, 6);
@@ -260,7 +260,8 @@ describe('a new day filled from the previous one', () => {
     await act(async () => { await result.current.saveData(next, { accounts: prefilled }); });
     const rows = db.accountsOn('2026-12-06');
     expect(rows).toHaveLength(2);
-    expect(rows.filter((a) => a.bank_name === 'PNB')).toEqual([expect.objectContaining({ bank_account_id: LINK, balance_paise: 123456 })]);
+    // The prefilled PNB row was left as filled: the balance the refresh stored since stays.
+    expect(rows.filter((a) => a.bank_name === 'PNB')).toEqual([expect.objectContaining({ bank_account_id: LINK, balance_paise: 200000 })]);
     // The previous day is untouched.
     expect(db.accountsOn(DAY)).toHaveLength(2);
   });

@@ -43,6 +43,8 @@ export const SAVE_ERROR_CODES = [
   'save_no_match',
   /** More than one stored account matches, even with the holder name. */
   'save_ambiguous',
+  /** A stored account of this bank ends in these digits, but under another holder name. */
+  'save_holder_differs',
   /** The database refused the save (or the run or account is not the caller's); nothing was written. */
   'save_refused',
 ] as const;

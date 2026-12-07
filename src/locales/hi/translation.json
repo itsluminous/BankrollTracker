@@ -229,6 +229,7 @@
       "save_failed": "The balance was read but could not be saved.",
       "save_no_match": "Read but not saved: none of your recent days has an account of this bank and holder ending in these 4 digits. Add it once by hand; later refreshes update it.",
       "save_ambiguous": "Read but not saved: more than one account of this bank and holder ending in these 4 digits is on a recent day. Remove the extra one, or give each its full account number.",
+      "save_holder_differs": "Read but not saved: a recent day has an account of this bank ending in these 4 digits, but under another holder name. Use the same holder name in Settings and on the day, then refresh again.",
       "save_refused": "Read but not saved: the database refused the save, so nothing was changed.",
       "vault_locked": "The vault was locked, so the saved login was not filled.",
       "credentials_unreadable": "The saved login could not be decrypted, so nothing was filled. Edit or re-add it in Settings.",

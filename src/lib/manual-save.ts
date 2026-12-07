@@ -169,6 +169,7 @@ async function persistManualDayLocked(input: PersistDayInput): Promise<{ result:
 
         const kept = new Set<string>();
         const snapshot: SnapshotAccountInput[] = [];
+        const prefilled = new Set<SnapshotAccountInput>();
         for (const acc of accounts) {
             const item: SnapshotAccountInput = {
                 bankAccountId: byId.get(acc.id)?.bankAccountId ?? acc.bankAccountId ?? null,
@@ -194,6 +195,20 @@ async function persistManualDayLocked(input: PersistDayInput): Promise<{ result:
                 throw new AmountError('negative', 'The amount cannot be negative');
             }
             snapshot.push(item);
+            // Filled from another day and left unchanged (the entry form's prefill): if a refresh
+            // stored this account on the day since the data was loaded, its newer value stays.
+            if (!loaded && stored && sameAccount(stored, item)) prefilled.add(item);
+        }
+
+        if (prefilled.size > 0) {
+            const newer = await rowsAddedSinceLoad(client, userId, date, dayRows);
+            for (const item of [...prefilled]) {
+                const row = newer.find((r) =>
+                    item.bankAccountId ? r.bank_account_id === item.bankAccountId : matchKey(r.bank_name, r.account_number) === matchKey(item.bankName, item.accountNumber));
+                if (!row) continue;
+                kept.add(row.id);
+                snapshot.splice(snapshot.indexOf(item), 1);
+            }
         }
 
         if (snapshot.length > 0) {
@@ -233,6 +248,19 @@ async function persistManualDayLocked(input: PersistDayInput): Promise<{ result:
         }
         return { result: saveFailure(reason), changed };
     }
+}
+
+/** The day's stored rows that were not in what the person loaded (a refresh wrote them since). */
+async function rowsAddedSinceLoad(client: SupabaseClient, userId: string, date: string, dayRows: Account[]): Promise<any[]> {
+    const { data, error } = await client
+        .from('daily_records')
+        .select(DAY_COLUMNS)
+        .eq('user_id', userId)
+        .eq('record_date', date)
+        .maybeSingle();
+    if (error) throw error;
+    const seen = new Set(dayRows.map((r) => r.id));
+    return (((data as any)?.accounts ?? []) as any[]).filter((r) => !seen.has(r.id));
 }
 
 function sameAccount(loaded: Account, item: SnapshotAccountInput): boolean {
