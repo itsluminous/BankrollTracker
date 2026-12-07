@@ -94,6 +94,10 @@ manifest() {
   "$bt/aapt2" dump xmltree --file AndroidManifest.xml "$1"
 }
 
+# Debug-only probe components in a manifest dump. dex_counts names the same
+# package (com.itsluminous.bankroll.probe) as a dex class descriptor.
+probe_component_pattern='BankProbe|com\.itsluminous\.bankroll\.probe'
+
 failures=0
 fail() {
   echo "FAIL: $*"
@@ -109,7 +113,6 @@ read -r rel_classes rel_probe < <(dex_counts "$release_apk" 'classes*.dex') || {
 rel_launchers=$(grep -c 'android.intent.category.LAUNCHER' <<<"$rel_manifest" || true)
 rel_nsc=$(grep -c 'networkSecurityConfig' <<<"$rel_manifest" || true)
 rel_debuggable=$(grep -c 'debuggable' <<<"$rel_manifest" || true)
-probe_component_pattern='BankProbe|com\.itsluminous\.bankroll\.probe'
 rel_probe_components=$(grep -c -E "$probe_component_pattern" <<<"$rel_manifest" || true)
 assets_dir=$(mktemp -d "$work/assets.XXXXXX")
 unzip -q -o "$release_apk" 'assets/*' -d "$assets_dir" || true
@@ -171,12 +174,12 @@ if [ -n "$debug_apk" ]; then
   echo "=== positive control (debug): $debug_apk ==="
   [ -f "$debug_apk" ] || { echo "no such file: $debug_apk" >&2; exit 2; }
   read -r _ dbg_probe < <(dex_counts "$debug_apk" 'classes*.dex') || { echo "could not read dex files in $debug_apk" >&2; exit 2; }
-  dbg_manifest=$(manifest "$debug_apk")
+  dbg_manifest=$(manifest "$debug_apk") || { echo "could not read the manifest of $debug_apk" >&2; exit 2; }
   dbg_launchers=$(grep -c 'android.intent.category.LAUNCHER' <<<"$dbg_manifest" || true)
   dbg_probe_components=$(grep -c -E "$probe_component_pattern" <<<"$dbg_manifest" || true)
   echo "probe classes: $dbg_probe, LAUNCHER entries: $dbg_launchers, probe components: $dbg_probe_components"
   [ "$dbg_probe" -gt 0 ] || fail "debug APK has no probe classes, so this check cannot see the probe"
-  [ "$dbg_probe_components" -gt 0 ] || fail "debug APK manifest has no probe components, so this check cannot see them"
+  [ "$dbg_probe_components" -gt 0 ] || fail "debug APK manifest has no probe components, so the release manifest check cannot see them"
   [ "$dbg_launchers" -ge 2 ] || fail "debug APK has $dbg_launchers LAUNCHER entries, expected the probe's too"
 fi
 
