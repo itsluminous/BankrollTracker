@@ -203,15 +203,20 @@ async function persistManualDayLocked(input: PersistDayInput): Promise<{ result:
         if (prefilled.size > 0) {
             const newer = await rowsAddedSinceLoad(client, userId, date, dayRows);
             for (const [item, from] of prefilled) {
+                // The refresh's row for this account: by its link, else by the bank and number the
+                // prefill had (the person may have renamed it in the form) or now has.
+                const keys = new Set([matchKey(from.bankName, from.accountNumber), matchKey(item.bankName, item.accountNumber)]);
                 const row = newer.find((r) =>
-                    item.bankAccountId ? r.bank_account_id === item.bankAccountId : matchKey(r.bank_name, r.account_number) === matchKey(item.bankName, item.accountNumber));
+                    item.bankAccountId ? r.bank_account_id === item.bankAccountId : keys.has(matchKey(r.bank_name, r.account_number)));
                 if (!row) continue;
                 if (sameAccount(from, item)) {
                     snapshot.splice(snapshot.indexOf(item), 1);
                     continue;
                 }
+                // Write onto the refresh's row (by its link), so a rename updates it rather than adding a second.
+                if (!item.bankAccountId && row.bank_account_id) item.bankAccountId = row.bank_account_id;
                 // Changed in part: keep the refreshed balance and FDs the person did not change.
-                if (item.balancePaise === toPaise(from.balance, { allowNegative: true })) {
+                if (sameBalance(from, item)) {
                     item.balancePaise = row.balance_paise != null ? Number(row.balance_paise) : toPaise(Number(row.balance), { allowNegative: true });
                 }
                 if (sameFds(from, item)) delete item.fds;
@@ -268,6 +273,14 @@ async function rowsAddedSinceLoad(client: SupabaseClient, userId: string, date: 
     if (error) throw error;
     const seen = new Set(dayRows.map((r) => r.id));
     return (((data as any)?.accounts ?? []) as any[]).filter((r) => !seen.has(r.id));
+}
+
+function sameBalance(loaded: Account, item: SnapshotAccountInput): boolean {
+    try {
+        return toPaise(loaded.balance, { allowNegative: true }) === item.balancePaise;
+    } catch {
+        return false;
+    }
 }
 
 function sameFds(loaded: Account, item: SnapshotAccountInput): boolean {

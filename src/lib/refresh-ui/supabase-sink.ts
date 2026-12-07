@@ -53,9 +53,11 @@ function holderTokens(name: unknown): string[] {
 /**
  * Same holder: every word of the shorter name matches its own word of the
  * longer one, a single letter matching a word it starts. A one-word name must
- * be the longer name's first word, so "Asha" finds "Asha Rao" but a bare
- * surname ("Rao") finds no one. So "A. Rao", "Rao Asha" and "Mrs. Asha Rao"
- * are all "Asha Rao", and "Arun Rao" is not.
+ * be the longer name's first word, so "Asha" finds "Asha Rao" and "Rao" does
+ * not find "Arun Rao" (it would find a surname-first "Rao Arun": the order of
+ * a name cannot be told apart). "A. Rao", "Rao Asha" and "Mrs. Asha Rao" are
+ * all "Asha Rao", and "Arun Rao" is not; "A. Rao" also fits "Arun Rao", so an
+ * initial is only as safe as the bank and last 4 digits that also have to match.
  */
 function sameHolder(a: unknown, b: unknown): boolean {
   const x = holderTokens(a);
