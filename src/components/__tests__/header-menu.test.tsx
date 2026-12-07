@@ -3,6 +3,8 @@ import { MemoryRefreshStore } from '@/lib/refresh';
 import { exampleLogin } from '@/lib/refresh/testing/scenario';
 import { pump, testDeps } from '@/lib/refresh-ui/testing/test-deps';
 import '@/lib/i18n';
+import en from '../../locales/en/translation.json';
+import hi from '../../locales/hi/translation.json';
 import { HeaderMenu } from '../header-menu';
 
 beforeAll(() => {
@@ -84,15 +86,7 @@ describe('HeaderMenu', () => {
     render(<HeaderMenu deps={testDeps({ web: true })} onAddByHand={() => undefined} onLogout={() => undefined} />);
     await flush();
     const menu = await openMenu();
-    // In the browser Next's Link cancels the click to navigate client-side, and a cancelled click
-    // makes Radix skip its own close-on-select. Cancel it here the same way.
-    const cancel = (e: Event) => e.preventDefault();
-    document.addEventListener('click', cancel, true);
-    try {
-      await choose(within(menu).getByRole('menuitem', { name: 'Settings' }));
-    } finally {
-      document.removeEventListener('click', cancel, true);
-    }
+    await choose(within(menu).getByRole('menuitem', { name: 'Settings' }));
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     expect(trigger()).toHaveAttribute('aria-expanded', 'false');
   });
@@ -113,7 +107,7 @@ describe('HeaderMenu', () => {
     const menu = await openMenu();
     const focusTarget = jest.spyOn(trigger(), 'focus');
     await choose(within(menu).getByRole('menuitem', { name: 'Refresh balances' }));
-    // The dialog opens after the menu has handed focus back to the 3-dot button.
+    // Focus is put back on the 3-dot button as the menu closes, not left on a row that is gone.
     expect(focusTarget).toHaveBeenCalled();
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     expect(screen.getByText('Refresh runs in the Android app')).toBeInTheDocument();
@@ -180,4 +174,11 @@ describe('HeaderMenu', () => {
     expect(partialRow.querySelector('svg')?.getAttribute('class')).toContain('text-destructive');
     expect(partialRow.querySelector('.bg-destructive')).not.toBeNull();
   }, 30_000);
+
+  it('has the 3-dot button names in both languages', () => {
+    for (const lang of [en, hi]) {
+      expect(lang.bankroll.more).toBeTruthy();
+      expect(lang.bankroll.moreWithStatus).toContain('{{status}}');
+    }
+  });
 });
