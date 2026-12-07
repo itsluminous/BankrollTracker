@@ -533,15 +533,21 @@ public class BankWebViewCoreTest {
         text.add(new int[] {0xfff3f3f4, 0xfff3f3f4, 0xff3e2723, 0xfff3f3f4}, 4);
         assertFalse(text.isUniform());
 
-        // One channel apart is enough (a red stroke on a grey ground).
+        // A red stroke on a grey ground: green and blue far apart, red the same.
         ColourRange red = new ColourRange();
         red.add(new int[] {0xffdddddd, 0xffdd2020}, 2);
         assertFalse(red.isUniform());
 
-        // Only the first n pixels count.
+        // Only the first n pixels count; n past the array or below zero is cut to the array.
         ColourRange part = new ColourRange();
         part.add(new int[] {0xffffffff, 0xff000000}, 1);
         assertTrue(part.isUniform());
+        ColourRange over = new ColourRange();
+        over.add(new int[] {0xffffffff}, 5);
+        over.add(new int[] {0xff000000}, -1);
+        assertTrue(over.isUniform());
+        over.add(new int[] {0xff000000}, 1);
+        assertFalse(over.isUniform());
 
         // Exactly the limit apart is still one colour; one more is not.
         ColourRange edge = new ColourRange();

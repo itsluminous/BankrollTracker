@@ -415,6 +415,13 @@ public class BankWebViewInstrumentedTest {
             }
             Res img = call(r -> c.captureRect("img[id=\"dynamicImage\"]", r));
             assertNull(img.code);
+            // The case under test: the layout viewport is the page's width, much wider than the
+            // part on screen, and that part is scrolled inside it (on master this gave a crop of
+            // the wrong size in the wrong place).
+            String vp = pageJs("innerWidth+','+visualViewport.width+','+visualViewport.offsetLeft");
+            String[] f = vp.replace("\"", "").split(",");
+            assertTrue("round " + round + ": a wide layout viewport " + vp,
+                Double.parseDouble(f[0]) > 1.5 * Double.parseDouble(f[1]) && Double.parseDouble(f[2]) > 0);
             byte[] png = Base64.decode((String) img.data.get("base64"), Base64.DEFAULT);
             Bitmap bmp = BitmapFactory.decodeByteArray(png, 0, png.length);
             assertNotNull(bmp);
@@ -442,6 +449,19 @@ public class BankWebViewInstrumentedTest {
         open("wide-captcha.html");
         waitFor("wide-captcha.html");
         assertEquals(Codes.CAPTURE_FAILED, call(r -> c.captureRect("#flat", r)).code);
+    }
+
+    /** Evaluates a JavaScript expression in the bank view and returns its JSON result. */
+    private String pageJs(String expr) throws Exception {
+        android.webkit.WebView view = (android.webkit.WebView) gateLayout().getChildAt(0);
+        String[] out = new String[1];
+        CountDownLatch l = new CountDownLatch(1);
+        onMain(() -> view.evaluateJavascript(expr, v -> {
+            out[0] = v;
+            l.countDown();
+        }));
+        assertTrue(l.await(5, TimeUnit.SECONDS));
+        return out[0];
     }
 
     private static boolean near(int p, int rgb) {

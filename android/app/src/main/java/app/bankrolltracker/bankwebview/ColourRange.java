@@ -21,6 +21,7 @@ final class ColourRange {
 
     /** Adds the first n ARGB pixels of px. Alpha is ignored: crops are drawn over opaque white. */
     void add(int[] px, int n) {
+        n = Math.max(0, Math.min(n, px.length));
         for (int i = 0; i < n; i++) {
             int p = px[i];
             int r = (p >> 16) & 0xff;
@@ -33,7 +34,7 @@ final class ColourRange {
             if (b < minB) minB = b;
             if (b > maxB) maxB = b;
         }
-        count += Math.max(0, n);
+        count += n;
     }
 
     /** True when no pixel was added, or all of them are one colour within MAX_SPREAD. */

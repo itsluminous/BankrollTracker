@@ -654,10 +654,11 @@ public final class BankWebViewController {
             canvas.translate(-x - w.view.getScrollX(), -y - w.view.getScrollY());
             w.view.draw(canvas);
             // A crop of one colour holds no picture (the page drew nothing there): report it as
-            // not copied, so the person reads the CAPTCHA on the page instead of a blank box.
+            // not copied, so the person reads the CAPTCHA on the page instead of a blank box. The
+            // scan stops at the first row that shows two colours.
             ColourRange range = new ColourRange();
             int[] row = new int[cw];
-            for (int ry = 0; ry < ch; ry++) {
+            for (int ry = 0; ry < ch && range.isUniform(); ry++) {
                 bmp.getPixels(row, 0, cw, 0, ry, cw, 1);
                 range.add(row, cw);
             }
