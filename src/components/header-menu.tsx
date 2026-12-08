@@ -84,6 +84,8 @@ export function HeaderMenuButton({ badge, onRefresh, onLogout }: { badge: Refres
       >
         <DropdownMenuItem
           data-badge={badge}
+          // A partly failed refresh keeps its red icon and dot readable while the row is focused.
+          className={cn(badge === 'partial' && 'focus:bg-destructive/10 focus:text-foreground focus:ring-1 focus:ring-inset focus:ring-destructive')}
           onSelect={() => {
             refreshChosen.current = true;
           }}

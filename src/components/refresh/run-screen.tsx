@@ -159,7 +159,7 @@ export function RunScreen(props: RunScreenProps) {
   let stepLine: string;
   switch (step.kind) {
     case 'security':
-      icon = <ShieldAlert className="h-5 w-5 shrink-0 text-destructive dark:text-red-400" aria-hidden />;
+      icon = <ShieldAlert className="h-5 w-5 shrink-0 text-destructive" aria-hidden />;
       stepLine = t('refresh.security.title', { bank: view.securityStop?.label ?? '' });
       break;
     case 'needs':
@@ -303,7 +303,7 @@ function SecurityAlert({ view }: { view: RunView }) {
   const { t } = useTranslation();
   if (!view.securityStop) return null;
   return (
-    <Alert variant="destructive" data-testid="security-alert" className="dark:text-red-400 [&>svg]:dark:text-red-400">
+    <Alert variant="destructive" data-testid="security-alert">
       <ShieldAlert className="h-4 w-4" aria-hidden />
       <AlertDescription>
         {t('refresh.security.body', { bank: view.securityStop.label })}

@@ -52,7 +52,6 @@ export function LoginBlockNotice({ block, where, onClear, canClear }: LoginBlock
       variant="destructive"
       data-testid={`block-${block.bankLoginId}`}
       data-cleared="false"
-      className="dark:text-red-400 [&>svg]:dark:text-red-400"
     >
       <ShieldAlert className="h-4 w-4" aria-hidden />
       <AlertTitle>{t('refresh.block.title', vars)}</AlertTitle>
@@ -75,7 +74,7 @@ export function LoginBlockNotice({ block, where, onClear, canClear }: LoginBlock
                 {t('refresh.block.keep')}
               </Button>
             </div>
-            {failed && <p className="text-sm text-destructive dark:text-red-400">{t('refresh.block.clearFailed')}</p>}
+            {failed && <p className="text-sm text-destructive">{t('refresh.block.clearFailed')}</p>}
           </div>
         )}
       </AlertDescription>

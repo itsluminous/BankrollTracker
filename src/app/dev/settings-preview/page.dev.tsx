@@ -7,7 +7,7 @@
  * and vault screens against an in-memory fake Supabase client with synthetic
  * data, and makes no network call.
  *
- * Query: ?theme=dark|light  &state=list|locked|absent|setup|setup-error|unlock|unlock-error|
+ * Query: ?theme=dark|light (absent: the app's own theme wiring)  &state=list|locked|absent|setup|setup-error|unlock|unlock-error|
  *   add|edit|password|delete|change|reset|empty|modes|capped
  */
 import * as React from 'react';
@@ -20,6 +20,7 @@ import { SettingsView } from '@/components/settings/settings-view';
 import { LoginPolicyContext } from '@/components/settings/login-mode-control';
 import type { LoginMode } from '@/lib/db/bank-refresh-types';
 import type { LoginPolicySource, LoginPolicyView } from '@/lib/settings/login-mode';
+import { applyPreviewTheme, previewTheme } from '@/lib/dev-preview/preview-theme';
 
 const PREVIEW_USER = '00000000-0000-4000-8000-00000000d3a0';
 const PREVIEW_PASSPHRASE = 'preview vault passphrase';
@@ -166,11 +167,11 @@ function StateDriver({ state }: { state: string }) {
 function SettingsPreview() {
   const params = useSearchParams();
   const state = params.get('state') ?? 'list';
-  const theme = params.get('theme') === 'dark' ? 'dark' : 'light';
+  const theme = previewTheme(params.get('theme'));
   const [db, setDb] = React.useState<FakeSupabase | null>(null);
 
   React.useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
+    applyPreviewTheme(theme);
   }, [theme]);
 
   React.useEffect(() => {

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 8.0+: the navigation bar takes the app background (light or night), with
+         dark buttons in the light theme (SystemBars sets them; windowLightNavigationBar from 8.1). -->
+    <color name="navigation_bar">@color/app_background</color>
+</resources>

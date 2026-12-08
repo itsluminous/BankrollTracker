@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- src/app/globals.css: the background token in .dark -->
+    <color name="app_background">#171A1C</color>
+    <color name="splash_background">#171A1C</color>
+</resources>

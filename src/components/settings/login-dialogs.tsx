@@ -274,7 +274,7 @@ export function LoginDialog({ open, onOpenChange, initial, usernameUnknown, onSu
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className="ml-auto text-destructive hover:text-destructive"
+                    className="ml-auto text-destructive hover:bg-destructive/10 hover:text-destructive"
                     onClick={() => accounts.remove(i)}
                     aria-label={t('settings.form.removeAccount')}
                   >

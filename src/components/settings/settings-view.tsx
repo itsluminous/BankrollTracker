@@ -97,7 +97,7 @@ function LoginCard({
               <Button
                 size="icon"
                 variant="outline"
-                className="h-9 w-9 text-destructive hover:text-destructive"
+                className="h-9 w-9 text-destructive hover:bg-destructive/10 hover:text-destructive"
                 onClick={onDelete}
                 aria-label={t('settings.deleteNamed', { login: loginLabel(item) })}
               >

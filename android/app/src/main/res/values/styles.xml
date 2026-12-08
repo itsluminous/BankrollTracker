@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Base application theme. -->
     <style name="AppTheme" parent="Theme.AppCompat.Light.DarkActionBar">
@@ -9,14 +9,26 @@
         <item name="colorAccent">@color/colorAccent</item>
     </style>
 
+    <!-- The theme the app runs in (BridgeActivity sets it). DayNight, so the WebView reports
+         prefers-color-scheme: dark when the phone is dark; the app then draws its own dark theme
+         (algorithmic darkening stays off, see MainActivity). The window and the bars take the
+         app's background colour (values-night for dark), so nothing around the page clashes. -->
     <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
         <item name="android:background">@null</item>
+        <item name="android:windowBackground">@color/app_background</item>
+        <item name="android:statusBarColor">@color/app_background</item>
+        <item name="android:navigationBarColor">@color/navigation_bar</item>
+        <item name="android:windowLightStatusBar">@bool/light_system_bars</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">@bool/light_system_bars</item>
     </style>
 
 
+    <!-- The launch screen. Its image (drawable/splash, drawable-night for dark) and, on
+         Android 12 and later, the system splash background follow the phone's theme. -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="android:background">@drawable/splash</item>
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
     </style>
 </resources>

@@ -8,7 +8,7 @@
  * in-memory stand-in for the database, with synthetic accounts. It makes no
  * network call.
  *
- * Query: ?theme=light|dark  &state=entry|refused
+ * Query: ?theme=light|dark (absent: the app's own theme wiring)  &state=entry|refused
  *   entry   - the save goes through; the stored rows below show the paise.
  *   refused - the next save is refused as the live function refuses an
  *             ambiguous match.
@@ -21,6 +21,7 @@ import { FakeDayStore } from '@/hooks/testing/fake-day-store';
 import { DAY_COLUMNS, persistManualDay, toAccount } from '@/lib/manual-save';
 import { formatPaise } from '@/lib/money';
 import type { DailyRecord } from '@/lib/types';
+import { applyPreviewTheme, previewTheme } from '@/lib/dev-preview/preview-theme';
 
 const PREVIEW_USER = '00000000-0000-4000-8000-00000000d3a1';
 const DAY = '2026-12-05';
@@ -76,14 +77,14 @@ function StoredRows({ db, version }: { db: FakeDayStore; version: number }) {
 
 function ManualSavePreview() {
   const params = useSearchParams();
-  const theme = params.get('theme') === 'dark' ? 'dark' : 'light';
+  const theme = previewTheme(params.get('theme'));
   const state = params.get('state') === 'refused' ? 'refused' : 'entry';
   const db = React.useMemo(() => seed(), []);
   const [known, setKnown] = React.useState<Record<string, DailyRecord> | null>(null);
   const [version, setVersion] = React.useState(0);
 
   React.useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
+    applyPreviewTheme(theme);
   }, [theme]);
 
   React.useEffect(() => {

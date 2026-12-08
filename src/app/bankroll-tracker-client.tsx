@@ -208,7 +208,7 @@ export default function BankrollTrackerClient() {
                     <DialogTrigger asChild>
                       <Button
                         variant="ghost"
-                        className="text-xl font-semibold text-foreground p-0 h-auto underline text-blue-600"
+                        className="text-xl font-semibold text-foreground p-0 h-auto underline text-blue-600 dark:text-primary dark:hover:text-accent-foreground"
                       >
                         {date ? format(date, "dd MMMM yyyy") : ""}
                       </Button>

@@ -77,7 +77,7 @@ export function LoginRowCard({ row, view, bankOf }: { row: LoginRow; view: RunVi
         </p>
       )}
       {row.timedOut && (
-        <p className="flex items-center gap-2 text-xs font-medium text-destructive dark:text-red-400" data-testid="timed-out">
+        <p className="flex items-center gap-2 text-xs font-medium text-destructive" data-testid="timed-out">
           <AlertTriangle className="h-4 w-4" aria-hidden />
           {t('refresh.timedOut')}
         </p>

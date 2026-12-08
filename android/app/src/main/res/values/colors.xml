@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The web app's background token (src/app/globals.css, the light background token) behind the
+         WebView and under the status and navigation bars. values-night has the dark one. -->
+    <color name="app_background">#F2F5F8</color>
+    <!-- The navigation bar. Black below Android 8.0 (API 26), which cannot draw dark navigation
+         buttons on a light bar; values-v26 gives the background colour. -->
+    <color name="navigation_bar">#000000</color>
+    <!-- The launch screen behind the icon (white, as the splash images). -->
+    <color name="splash_background">#FFFFFF</color>
+</resources>

@@ -8,7 +8,7 @@
  * bundled pack, so the logos can be checked in both themes. It makes no
  * network call.
  *
- * Query: ?theme=light|dark  &state=day|edit|pack
+ * Query: ?theme=light|dark (absent: the app's own theme wiring)  &state=day|edit|pack
  *   day  - the daily view's account list (default)
  *   edit - the account edit dialog open on the first account
  *   pack - every bundled logo with its name
@@ -21,6 +21,7 @@ import { AccountEditDialog } from '@/components/account-edit-dialog';
 import { BankLogo } from '@/components/bank-logo';
 import { BANK_LOGO_PACK, type BankLogoKey } from '@/lib/bank-logos';
 import type { Account, DailyRecord } from '@/lib/types';
+import { applyPreviewTheme, previewTheme } from '@/lib/dev-preview/preview-theme';
 
 const account = (n: number, bankName: string, balance: number): Account => ({
   id: `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`,
@@ -45,12 +46,12 @@ const RECORD: DailyRecord = {
 
 function BankLogosPreview() {
   const params = useSearchParams();
-  const theme = params.get('theme') === 'dark' ? 'dark' : 'light';
+  const theme = previewTheme(params.get('theme'));
   const state = params.get('state') ?? 'day';
   const [editOpen, setEditOpen] = React.useState(state === 'edit');
 
   React.useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
+    applyPreviewTheme(theme);
   }, [theme]);
 
   if (state === 'pack') {

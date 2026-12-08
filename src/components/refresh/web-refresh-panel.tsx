@@ -30,7 +30,7 @@ export function WebRefreshPanel({ lastRun, unfinished, loadFailed = false, login
       </Alert>
       <div className="space-y-2 text-sm">
         {loadFailed ? (
-          <p className="text-destructive dark:text-red-400" data-testid="web-load-failed">{t('refresh.web.loadFailed')}</p>
+          <p className="text-destructive" data-testid="web-load-failed">{t('refresh.web.loadFailed')}</p>
         ) : lastRun ? (
           <p data-testid="web-last-run">
             {t('refresh.web.lastRun', {

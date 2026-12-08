@@ -162,7 +162,7 @@ function DataEntryFormView({ initialData, onSave, selectedDate, onCancel, getLat
             toast({
                 title: t('dataEntry.dataSaved'),
                 description: t('dataEntry.dataSavedDesc', { date: format(selectedDate, "PPP") }),
-                className: "bg-accent text-accent-foreground",
+                variant: "success",
             });
         } finally {
             setSaving(false);
@@ -229,7 +229,7 @@ function DataEntryFormView({ initialData, onSave, selectedDate, onCancel, getLat
                       />
                     </div>
                   </div>
-                  <Button type="button" variant="ghost" size="icon" onClick={() => remove(accountIndex)} data-testid={`delete-account-${accountIndex}`}>
+                  <Button type="button" variant="ghost" size="icon" className="hover:bg-destructive/10" onClick={() => remove(accountIndex)} data-testid={`delete-account-${accountIndex}`}>
                       <Trash2 className="h-4 w-4 text-destructive" />
                   </Button>
               </CardHeader>
@@ -361,7 +361,7 @@ function FDFormArray({ accountIndex, form, control, selectedDate }: { accountInd
                      </Tooltip>
                    </TooltipProvider>
                  )}
-                 <Button type="button" variant="ghost" size="icon" onClick={() => remove(fdIndex)} className="shrink-0 mb-1">
+                 <Button type="button" variant="ghost" size="icon" onClick={() => remove(fdIndex)} className="shrink-0 mb-1 hover:bg-destructive/10">
                     <Trash2 className="h-4 w-4 text-destructive" />
                 </Button>
               </div>

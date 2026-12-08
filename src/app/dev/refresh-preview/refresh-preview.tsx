@@ -27,6 +27,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import type { Scene } from './scene-names';
 import { PREVIEW_CODES, PREVIEW_CREDS, PREVIEW_LOCKING_BANK, previewHost, previewLogins, seedPartialRun, tick, type PreviewScenario } from './scenes';
+import { applyPreviewTheme, type PreviewTheme } from '@/lib/dev-preview/preview-theme';
 
 
 interface PageView {
@@ -260,7 +261,7 @@ async function drive(scene: Scene, clock: FakeClock, ctl: () => RefreshControlle
   }
 }
 
-type PreviewProps = { pages: Record<string, FakePage>; scene: Scene; theme: 'light' | 'dark' };
+type PreviewProps = { pages: Record<string, FakePage>; scene: Scene; theme: PreviewTheme };
 
 export function RefreshPreview(props: PreviewProps) {
   return VAULT_SCENES.includes(props.scene) ? <WithPreviewVault {...props} /> : <RefreshPreviewInner {...props} pv={null} />;
@@ -314,7 +315,7 @@ function RefreshPreviewInner({ pages, scene, theme, pv }: PreviewProps & { pv: P
   const [open, setOpen] = useState(true);
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
+    applyPreviewTheme(theme);
   }, [theme]);
 
   // offer, web and summary need a partly failed run already stored for today.

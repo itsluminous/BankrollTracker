@@ -56,9 +56,13 @@ body {
     --muted: 210 10% 20%;
     --muted-foreground: 0 0% 63.9%;
     --accent: 124 42% 64%;
-    --accent-foreground: 0 0% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 0 0% 98%;
+    /* Dark text on the green accent (success toasts, focused menu rows, the
+       calendar's today): white on it is 1.9:1. */
+    --accent-foreground: 210 10% 10%;
+    /* A red that reads as text on the dark background (6.4:1), with dark text
+       on it where it fills a button or badge; the old dark red was 1.8:1. */
+    --destructive: 0 91% 71%;
+    --destructive-foreground: 210 10% 10%;
     --border: 210 10% 25%;
     --input: 210 10% 25%;
     --ring: 207 82% 69%;
@@ -79,6 +83,13 @@ body {
 }
 
 @layer base {
+  /* Native controls (inputs, scrollbars, date pickers) follow the theme. */
+  :root {
+    color-scheme: light;
+  }
+  .dark {
+    color-scheme: dark;
+  }
   * {
     @apply border-border;
   }

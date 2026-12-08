@@ -15,7 +15,10 @@
 # - mipmap-<density>/ic_launcher.png and ic_launcher_round.png for every
 #   density, for Android 7.x (API 24-25), which has no adaptive icons.
 # - drawable*/splash.png: the picture centred on white, at the sizes already
-#   there.
+#   there, and for each one a dark copy in the matching -night folder
+#   (drawable-night, drawable-port-night-xxhdpi, ...): the picture in the dark
+#   theme's foreground on its background (src/app/globals.css .dark), shown
+#   when the phone is in dark mode.
 #
 # The SVG must be what public/icon-512x512.svg is today: a 24x24 viewBox, a
 # stroke-only drawing (fill="none", stroke="currentColor") made of <path>
@@ -34,6 +37,8 @@ res="$repo_root/android/app/src/main/res"
 FG='#000000'  # stroke colour: currentColor in the website icon
 BG='#FFFFFF'  # background: the web manifest's background_color
 EDGE='#E0E0E0' # thin outline so the white legacy icon shows on a white wallpaper
+NIGHT_FG='#FAFAFA' # dark theme --foreground (0 0% 98%)
+NIGHT_BG='#171A1C' # dark theme --background (210 10% 10%), values-night/colors.xml
 
 command -v rsvg-convert >/dev/null || { echo "rsvg-convert is required (brew install librsvg)" >&2; exit 2; }
 for tool in awk cmp; do command -v "$tool" >/dev/null || { echo "$tool is required" >&2; exit 2; }; done
@@ -78,9 +83,9 @@ OFFSET=$(awk -v s="$SCALE" 'BEGIN { print 54 - 12 * s }')
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-glyph() { # glyph <x> <y> <size>: the website SVG as a nested element
+glyph() { # glyph <x> <y> <size> [colour]: the website SVG as a nested element
   printf '<svg x="%s" y="%s" width="%s" height="%s" viewBox="0 0 24 24" fill="none" stroke="%s" stroke-width="%s" stroke-linecap="%s" stroke-linejoin="%s">%s</svg>' \
-    "$1" "$2" "$3" "$3" "$FG" "$stroke_width" "$linecap" "$linejoin" "$(printf '%s' "$paths" | tr '\n' ' ')"
+    "$1" "$2" "$3" "$3" "${4:-$FG}" "$stroke_width" "$linecap" "$linejoin" "$(printf '%s' "$paths" | tr '\n' ' ')"
 }
 
 render() { # render <svg-file> <out.png> <width> <height>
@@ -159,17 +164,36 @@ png_size() {
     file "$1" | sed -E 's/.*, ([0-9]+) x ([0-9]+),.*/\1 \2/'
   fi
 }
-find "$res" -path '*/drawable*' -name splash.png | sort | while IFS= read -r splash; do
-  read -r w h <<<"$(png_size "$splash")"
+splash_svg() { # splash_svg <w> <h> <background> <foreground>
+  local w=$1 h=$2 short size
   short=$(( w < h ? w : h ))
   size=$(( short / 4 ))
-  cat > "$tmp/splash.svg" <<EOF
+  cat <<EOF
 <svg xmlns="http://www.w3.org/2000/svg" width="$w" height="$h" viewBox="0 0 $w $h">
-<rect width="$w" height="$h" fill="$BG"/>
-$(glyph $(( (w - size) / 2 )) $(( (h - size) / 2 )) "$size")
+<rect width="$w" height="$h" fill="$3"/>
+$(glyph $(( (w - size) / 2 )) $(( (h - size) / 2 )) "$size" "$4")
 </svg>
 EOF
+}
+# The -night folder for a splash folder: the night qualifier goes after the
+# orientation and before the density (Android's qualifier order).
+night_dir() {
+  local name
+  name=$(basename "$1")
+  case "$name" in
+    drawable) echo drawable-night ;;
+    drawable-port-*|drawable-land-*) echo "${name%-*}-night-${name##*-}" ;;
+    *) echo "drawable-night-${name#drawable-}" ;;
+  esac
+}
+find "$res" -path '*/drawable*' -name splash.png ! -path '*-night*' | sort | while IFS= read -r splash; do
+  read -r w h <<<"$(png_size "$splash")"
+  splash_svg "$w" "$h" "$BG" "$FG" > "$tmp/splash.svg"
   render "$tmp/splash.svg" "$splash" "$w" "$h"
+  night="$res/$(night_dir "$(dirname "$splash")")"
+  mkdir -p "$night"
+  splash_svg "$w" "$h" "$NIGHT_BG" "$NIGHT_FG" > "$tmp/splash-night.svg"
+  render "$tmp/splash-night.svg" "$night/splash.png" "$w" "$h"
 done
 
 echo "Android icons regenerated from $svg"

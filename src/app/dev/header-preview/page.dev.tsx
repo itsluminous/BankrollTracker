@@ -1,5 +1,5 @@
 /**
- * Dev-only route /dev/header-preview?badge=idle|running|needs_you|partial&theme=light|dark&view=dashboard|trend.
+ * Dev-only route /dev/header-preview?badge=idle|running|needs_you|partial&theme=light|dark (absent: the app's own theme wiring)&view=dashboard|trend.
  *
  * This file is a page only when next.config's pageExtensions include
  * `dev.tsx`, which they do only under `next dev` (see
@@ -9,6 +9,7 @@
 import { notFound } from 'next/navigation';
 import type { RefreshBadge } from '@/hooks/use-refresh-controller';
 import { HeaderPreview } from './header-preview';
+import { previewTheme } from '@/lib/dev-preview/preview-theme';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +19,7 @@ export default async function HeaderPreviewPage({ searchParams }: { searchParams
   if (process.env.NODE_ENV !== 'development') notFound();
   const params = await searchParams;
   const badge = typeof params.badge === 'string' && (BADGES as readonly string[]).includes(params.badge) ? (params.badge as RefreshBadge) : 'idle';
-  const theme = params.theme === 'dark' ? 'dark' : 'light';
+  const theme = previewTheme(params.theme);
   const view = params.view === 'trend' ? 'trend' : 'dashboard';
   return <HeaderPreview key={`${badge}-${theme}-${view}`} badge={badge} theme={theme} view={view} />;
 }

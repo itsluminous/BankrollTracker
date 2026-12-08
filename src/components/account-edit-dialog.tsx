@@ -109,7 +109,7 @@ export function AccountEditDialog({ account, selectedDate, open, onOpenChange, o
       toast({
         title: t('dataEntry.accountDeleted'),
         description: t('dataEntry.accountDeletedDesc'),
-        className: "bg-accent text-accent-foreground",
+        variant: "success",
       })
       onOpenChange(false)
     } finally {
@@ -145,7 +145,7 @@ export function AccountEditDialog({ account, selectedDate, open, onOpenChange, o
       toast({
         title: t('dataEntry.dataSaved'),
         description: t('dataEntry.dataSavedDesc', { date: format(selectedDate, "PPP") }),
-        className: "bg-accent text-accent-foreground",
+        variant: "success",
       })
       onOpenChange(false)
     } finally {
@@ -345,7 +345,7 @@ function FDFormArray({ form, control, selectedDate }: { form: any; control: any;
                   </Tooltip>
                 </TooltipProvider>
               )}
-              <Button type="button" variant="ghost" size="icon" onClick={() => remove(fdIndex)} className="shrink-0 mb-1">
+              <Button type="button" variant="ghost" size="icon" onClick={() => remove(fdIndex)} className="shrink-0 mb-1 hover:bg-destructive/10">
                 <Trash2 className="h-4 w-4 text-destructive" />
               </Button>
             </div>

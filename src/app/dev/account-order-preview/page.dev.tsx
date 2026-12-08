@@ -8,7 +8,7 @@
  * reads them, from an in-memory stand-in for the database with synthetic
  * accounts. It makes no network call.
  *
- * Query: ?theme=light|dark  &order=settings|stored  &view=day|form
+ * Query: ?theme=light|dark (absent: the app's own theme wiring)  &order=settings|stored  &view=day|form
  *   order=settings - the accounts in the app's order (Settings logins first).
  *   order=stored   - the accounts in the order the database returned them,
  *                    which is what the dashboard showed before the fix.
@@ -23,6 +23,7 @@ import { FakeDayStore } from '@/hooks/testing/fake-day-store';
 import { loadAccountOrder, sortDayAccounts } from '@/lib/account-order';
 import { DAY_COLUMNS, toAccount } from '@/lib/manual-save';
 import type { DailyRecord } from '@/lib/types';
+import { applyPreviewTheme, previewTheme } from '@/lib/dev-preview/preview-theme';
 
 const PREVIEW_USER = '00000000-0000-4000-8000-00000000d3a2';
 const DAYS = ['2026-12-01', '2026-12-02'];
@@ -71,14 +72,14 @@ async function load(db: FakeDayStore, sorted: boolean): Promise<Record<string, D
 
 function AccountOrderPreview() {
   const params = useSearchParams();
-  const theme = params.get('theme') === 'dark' ? 'dark' : 'light';
+  const theme = previewTheme(params.get('theme'));
   const sorted = params.get('order') !== 'stored';
   const view = params.get('view') === 'form' ? 'form' : 'day';
   const db = React.useMemo(() => seed(), []);
   const [days, setDays] = React.useState<Record<string, DailyRecord> | null>(null);
 
   React.useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
+    applyPreviewTheme(theme);
   }, [theme]);
 
   React.useEffect(() => {

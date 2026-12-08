@@ -33,6 +33,7 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.webkit.Profile;
 import androidx.webkit.ProfileStore;
+import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
@@ -1133,6 +1134,9 @@ public final class BankWebViewController {
         // login page can take a minute or more), a WebView shows the app theme's background, which
         // is black when the phone is in dark mode.
         view.setBackgroundColor(Color.WHITE);
+        // The bank's pages as the bank styles them: never darkened by Android, also when the app and
+        // the phone are dark (the default for apps targeting Android 13+; set so it cannot drift).
+        neverDarken(s);
         // User agent left at the WebView default.
         cookies.setAcceptCookie(true);
         cookies.setAcceptThirdPartyCookies(view, true);
@@ -1144,6 +1148,16 @@ public final class BankWebViewController {
         view.setWebViewClient(new Client(state));
         view.setWebChromeClient(new Chrome());
         return view;
+    }
+
+    /** No algorithmic (or, on an older WebView, forced) darkening of the bank's page. */
+    @SuppressWarnings("deprecation")
+    private static void neverDarken(WebSettings s) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(s, false);
+        } else if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
+            WebSettingsCompat.setForceDark(s, WebSettingsCompat.FORCE_DARK_OFF);
+        }
     }
 
     /** 204: the navigation is dropped and the current page stays, without contacting the other site. */

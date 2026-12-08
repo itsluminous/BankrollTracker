@@ -13,12 +13,13 @@ import { DashboardHeader } from '@/components/dashboard-header';
 import { HeaderMenuButton } from '@/components/header-menu';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { applyPreviewTheme, type PreviewTheme } from '@/lib/dev-preview/preview-theme';
 
-export function HeaderPreview({ badge, theme, view: initialView }: { badge: RefreshBadge; theme: 'light' | 'dark'; view: 'dashboard' | 'trend' }) {
+export function HeaderPreview({ badge, theme, view: initialView }: { badge: RefreshBadge; theme: PreviewTheme; view: 'dashboard' | 'trend' }) {
   const isMobile = useIsMobile();
   const [view, setView] = useState(initialView);
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
+    applyPreviewTheme(theme);
   }, [theme]);
   return (
     <div className="flex min-h-screen w-full flex-col bg-background">
@@ -32,7 +33,7 @@ export function HeaderPreview({ badge, theme, view: initialView }: { badge: Refr
         <Card>
           <CardHeader>
             <CardTitle>
-              <span className="text-xl font-semibold text-blue-600 underline">7 December 2026</span>
+              <span className="text-xl font-semibold text-blue-600 underline dark:text-primary">7 December 2026</span>
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">

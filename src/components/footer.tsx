@@ -24,7 +24,7 @@ const Footer = () => {
   return (
     <footer className="flex flex-wrap justify-between items-center p-4 border-t text-sm gap-4">
       <div className="flex items-center gap-4">
-        <Link href="https://github.com/itsluminous/BankrollTracker" target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">
+        <Link href="https://github.com/itsluminous/BankrollTracker" target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline dark:text-primary">
           {t('footer.repository')}
         </Link>
       </div>
