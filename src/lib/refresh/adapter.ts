@@ -36,7 +36,19 @@ export type Goal =
  * description shown to the user ("Open Accounts"), never text from the page.
  */
 export type Action =
-  | { type: 'click'; selector: string; label: string }
+  | {
+      type: 'click';
+      selector: string;
+      label: string;
+      /**
+       * The blockers for this one click, in place of the adapter's `blockers` (same limits). Only for
+       * a click INSIDE a dialog that `blockers` rightly refuse (HDFC's two-step-verification popup):
+       * the same blockers with that dialog let through, so every other action stays refused while it
+       * shows. An empty list is ignored and the adapter's own blockers apply. Like `blockers`, this is
+       * the adapter's own code: the engine does not judge what the list lets through.
+       */
+      blockers?: readonly string[];
+    }
   | { type: 'navigate'; url: string; label: string }
   | { type: 'waitFor'; condition: WaitCondition; timeoutMs: number; label: string };
 

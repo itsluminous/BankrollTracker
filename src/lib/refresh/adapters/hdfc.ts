@@ -33,9 +33,9 @@
  * - No anti-detection of any kind: the app drives the page the person sees,
  *   with the WebView's own user agent, as a person would.
  *
- * After login (every mode): every "Do It Later" popup is dismissed with its
- * own button (synthetic pages only: on the real app that popup has not been
- * seen yet, so it stops the read like any other dialog), the .bb-switch__slider toggle HDFC.py clicked is never touched,
+ * After login (every mode): HDFC's two-step-verification popup is dismissed
+ * with its own "Do It Later" button, on each of its two screens (REAL_DO_IT_LATER;
+ * on the synthetic pages, the guessed SEL.doItLater), the .bb-switch__slider toggle HDFC.py clicked is never touched,
  * and any other dialog stops the read. A missing optional button is skipped;
  * a missing required one ends that step as layout_changed (no guessing, no
  * empty FD list from a page that could not be read).
@@ -53,7 +53,7 @@
  */
 import type { Action, BankAdapter, CaptchaForm, CodeForm, FdPagePosition, Goal, LoginForm, ParsedPage, Stage, UrlState } from '../adapter';
 import type { WaitCondition } from '../host';
-import { isActionable, isHiddenShell } from '../dom';
+import { isActionable, isHiddenShell, isRendered } from '../dom';
 import type { AccountKind, AccountRead, AccountTarget, Classification, FdRead, Layout, PageNotice, View } from '../types';
 
 const ORIGIN = 'https://now.hdfc.bank.in';
@@ -110,7 +110,7 @@ const SEL = {
   mobileMenu: 'button[data-role="mobile-menu"]',
   logout: 'button[data-role="logout"]', // HDFC.py: button "Logout"
   logoutConfirm: 'button[data-role="logout-confirm"]', // HDFC.py: a second "Logout"
-  doItLater: 'button[data-role="do-it-later"]', // HDFC.py: button "Do It Later"
+  doItLater: 'button[data-role="do-it-later"]', // HDFC.py: button "Do It Later" (SYNTHETIC pages only; see REAL_DO_IT_LATER)
   // Accounts (from HDFC.py).
   accountsOverview: '[data-role="accounts-overview"]', // guess
   multiTile: 'bb-multiple-account-product-tile-ui',
@@ -176,6 +176,30 @@ const REAL = {
   fdNextPage: 'bb-pagination-ui ngb-pagination li.page-item:not(.disabled) > a.page-link[aria-label="Next"]',
 } as const;
 
+/**
+ * HDFC's two-step-verification upgrade popup ("Make your transactions more secure", Secure Now / Do It
+ * Later), which HDFC shows after some logins (seen on the owner's phone 2026-12-08; HDFC.py tapped its
+ * "Do It Later" up to three times). Its markup is from HDFC's public app code (component
+ * bb-mfa-enablement, inside the ngb-modal-window every HDFC popup opens in): Do It Later on the first
+ * screen shows a second one in the same popup ("Secure your transactions later?") whose own Do It Later
+ * closes it. The buttons swap places and colours between the two screens (Secure Now first on the
+ * first, Do It Later first on the second), so a button is never chosen by its place or colour alone:
+ * the adapter taps one only when it is the one button named "Do It Later" in the one dialog showing
+ * (realDoItLater), and each selector below also names its screen, so it cannot reach Secure Now on the
+ * other screen if the popup changes between the read and the tap.
+ */
+const TWO_STEP = {
+  // The first screen: its lock picture (templateLogo; bbAdobeCdn may put a CDN address before the path).
+  first: '.bb-common-content-image-block > img[src*="security-lock.svg"]',
+  // The second screen: the error container, the button bar, then "Visit Profile > Security Center ...".
+  later: '.otp-error-container ~ .bb-button-bar ~ span.d-block.bb-subtitle.text-info.mt-4.text-center',
+} as const;
+const REAL_DO_IT_LATER = [
+  // Also by the colour each Do It Later has on its screen (bbButton's btn-secondary / btn-primary).
+  `ngb-modal-window .p-4:has(> ${TWO_STEP.first}) > .bb-button-bar > button.btn-secondary:nth-child(2)`,
+  `ngb-modal-window .p-4:has(> ${TWO_STEP.later}) > .bb-button-bar > button.btn-primary:nth-child(1)`,
+].join(', ');
+
 const NOT_HIDDEN = [
   ':not([hidden])',
   ':not([inert])',
@@ -209,7 +233,8 @@ const OWN_DIALOG_BUTTONS = [
   'img[alt="Logout Icon"]',
 ];
 /**
- * Sent with every action; the host refuses to act while one matches an element that is rendered,
+ * Sent with every action but the Do It Later tap (which carries DO_IT_LATER_BLOCKERS); the host
+ * refuses to act while one matches an element that is rendered,
  * so a prompt that appears between the engine's read and its click stops the click. (The sign-in
  * page always holds an empty div#multi-tab-active-session-alert-modal[aria-modal]: it matches
  * below but has no visible box, so the host lets the sign-in go on; it blocks once HDFC shows
@@ -221,11 +246,38 @@ const OWN_DIALOG_BUTTONS = [
 /** Inside an element its own markup hides: not showing, so not a blocker. */
 /** (HDFC's slow-internet banner counts as hidden here too: a notice, not a prompt; see NETWORK_BANNER.) */
 const HIDDEN_ANCESTOR = `:not(:is([hidden], [inert], [aria-hidden="true"], [style*="display: none"], [style*="display:none"], ${NETWORK_BANNER}) *)`;
-const BLOCKERS: readonly string[] = [
+/** The update-password form and a Reset Password control in a dialog: block every action. */
+const SECURITY_BLOCKERS: readonly string[] = [
   `${SEL.passwordUpdateForm}${NOT_HIDDEN}${HIDDEN_ANCESTOR}`,
   ...SHOWING_DIALOGS.map((d) => `${d}${HIDDEN_ANCESTOR} ${SEL.resetPassword}`),
+];
+const BLOCKERS: readonly string[] = [
+  ...SECURITY_BLOCKERS,
   ...SHOWING_DIALOGS.map(
     (d) => `${d}${HIDDEN_ANCESTOR}:not(:has(${OWN_DIALOG_BUTTONS.join(',')}))`,
+  ),
+];
+/**
+ * The blockers for the Do It Later tap alone (the click action carries them; every other action keeps
+ * BLOCKERS, under which HDFC's two-step-verification popup blocks, so nothing else is tapped while it
+ * shows). As BLOCKERS, except that the one dialog a rendered dialog may be is that popup, on either of
+ * its screens: any other dialog at the moment of the tap (a security prompt that came up after the
+ * read) refuses it. Unlike BLOCKERS these ignore aria-hidden and inert: while a popup shows, HDFC's
+ * app (ng-bootstrap) marks everything else aria-hidden, a popup opened before it included, and such a
+ * dialog under the popup must refuse the tap too. A dialog only aria-hidden is still drawn, so the
+ * host, which judges on the real layout, counts it. Also any ngb-modal-window (HDFC's popup windows)
+ * but the popup's own. Written compactly to fit the Android plugin (at most 16 blockers of at most 512
+ * characters): role$=dialog for "dialog" and "alertdialog"; no :not(dialog), since a closed <dialog>
+ * is display none, which the host never counts as showing, and an open one blocks as dialog[open].
+ */
+const NOT_UNDRAWN = ':not(:is([hidden],[style*="display: none"],[style*="display:none"],[style*="visibility: hidden"],[style*="visibility:hidden"]))';
+const UNDRAWN_ANCESTOR = `:not(:is([hidden],[style*="display: none"],[style*="display:none"],${NETWORK_BANNER}) *)`;
+const DO_IT_LATER_BLOCKERS: readonly string[] = [
+  // The update-password form and a Reset Password control in a dialog, aria-hidden or not.
+  `${SEL.passwordUpdateForm}${NOT_UNDRAWN}${UNDRAWN_ANCESTOR}`,
+  ...['[role$=dialog]', '[aria-modal=true]', 'dialog[open]', '.bb-modal', '.modal.show'].map((d) => `${d}${NOT_UNDRAWN}${UNDRAWN_ANCESTOR} ${SEL.resetPassword}`),
+  ...['[role$=dialog]', '[aria-modal=true]', 'dialog[open]', '.bb-modal', '.modal.show', 'ngb-modal-window'].map(
+    (d) => `${d}${NOT_UNDRAWN}${UNDRAWN_ANCESTOR}:not(:has(${TWO_STEP.first},${TWO_STEP.later}))`,
   ),
 ];
 
@@ -492,11 +544,70 @@ function signInTap(doc: Document, tapped: readonly string[]): Action | null {
   return null;
 }
 
+/** Controls a person can press: what an accessibility tree calls a button. */
+const BUTTON_ROLE = 'button, [role="button"], input[type="button"], input[type="submit"]';
+const DO_IT_LATER = /^do it later$/;
+
+/** A control's name as a person reads it: its text (an input's value), any aria-label and title too. */
+function namesOf(el: Element): string[] {
+  const own = el.tagName === 'INPUT' ? (el.getAttribute('value') ?? '') : (el.textContent ?? '');
+  return [own, el.getAttribute('aria-label'), el.getAttribute('title')].filter((n): n is string => n !== null).map((n) => n.replace(/\s+/g, ' ').trim().toLowerCase());
+}
+
 /**
- * A dialog on a logged-in page. Only "Do It Later" is ever tapped, with its own button, when
- * every showing dialog holds that one button; any other dialog stops the read untouched.
+ * HDFC's two-step-verification popup on a logged-in page of HDFC's real app: Do It Later, matched as
+ * HDFC.py matched it (a button named "Do It Later", any case and spacing), and only when all of this
+ * holds: the address is one of HDFC's logged-in pages; exactly one dialog shows, and no other is drawn
+ * under it (aria-hidden or not); exactly one control
+ * in it is named Do It Later (every name it has says so); and REAL_DO_IT_LATER, the selector the host
+ * clicks, matches that button and nothing else on the page; and no password notice is on the page under
+ * it. The tap carries DO_IT_LATER_BLOCKERS, so
+ * the host refuses it if any other dialog shows by then. This popup while its window is not shown
+ * (closing, or still opening) is waited on. Null when no dialog shows; anything else stops the read.
+ * Whether the popup is a security prompt was judged before (classify), on its text.
  */
-function dialogStep(doc: Document): Action | Stage | null {
+function realDoItLater(page: ParsedPage): Action | Stage | null {
+  const doc = page.doc;
+  const dialogs = visibleDialogs(doc);
+  if (dialogs.length === 0) return null;
+  // Its callers already ask for the real app; checked again here, so this can never tap anywhere else.
+  if (!realApp(doc) || urlStateOf(page.url) !== 'post_login') return { type: 'blocked', reason: 'unknown_page' };
+  // ng-bootstrap marks a popup's window .show once it has drawn and takes that off while it closes:
+  // this popup in that state is waited on (any other dialog stops the read, below).
+  if (dialogs.every((d) => !!d.closest('ngb-modal-window:not(.show)') && !!d.querySelector(`${TWO_STEP.first}, ${TWO_STEP.later}`))) {
+    return { type: 'waitFor', condition: { kind: 'selector', selector: 'html:not(:has(ngb-modal-window:not(.show)))' }, timeoutMs: LOADER_WAIT_MS, label: 'HDFC popup' };
+  }
+  if (dialogs.length !== 1) return { type: 'blocked', reason: 'unknown_page' };
+  // Any other dialog drawn on the page, also one HDFC's app marked aria-hidden under the popup (a popup
+  // opened before it, a prompt in the page): stop, nothing tapped; a security prompt when it reads as one.
+  const popup = dialogs[0];
+  const others = Array.from(doc.querySelectorAll(`${SEL.dialog}, ngb-modal-window`)).filter(
+    (d) => !popup.contains(d) && !d.contains(popup) && isRendered(d) && !isHiddenShell(d) && !d.closest(`.d-none, ${NETWORK_BANNER}`),
+  );
+  if (others.some((d) => DIALOG_SECURITY_TEXT.test(text(d)) || !!d.querySelector(SEL.resetPassword))) return { type: 'blocked', reason: 'security_prompt' };
+  if (others.length > 0) return { type: 'blocked', reason: 'unknown_page' };
+  const named = Array.from(popup.querySelectorAll(BUTTON_ROLE)).filter((b) => shownOnPage(b) && namesOf(b).some((n) => DO_IT_LATER.test(n)));
+  const button = named.length === 1 ? named[0] : null;
+  if (!button || !namesOf(button).every((n) => DO_IT_LATER.test(n))) return { type: 'blocked', reason: 'unknown_page' };
+  const targets = Array.from(doc.querySelectorAll(REAL_DO_IT_LATER));
+  if (targets.length !== 1 || targets[0] !== button) return { type: 'blocked', reason: 'unknown_page' };
+  // A password notice on the page under the popup: HDFC's app marks everything under a popup
+  // aria-hidden, so classify (which reads only what shows) does not see it. Stop, nothing tapped.
+  const under = Array.from(doc.querySelectorAll('[role="alert"], h1, h2, h3, legend')).filter(
+    (el) => !popup.contains(el) && !el.closest('[hidden], [style*="display: none"], [style*="display:none"], .d-none'),
+  );
+  if (under.some((el) => PAGE_SECURITY_TEXT.test(text(el)))) return { type: 'blocked', reason: 'security_prompt' };
+  return { type: 'click', selector: REAL_DO_IT_LATER, label: 'Do It Later', blockers: DO_IT_LATER_BLOCKERS };
+}
+
+/**
+ * A dialog on a logged-in page. HDFC's real app: realDoItLater. The synthetic pages: only their
+ * guessed Do It Later button is ever tapped, when every showing dialog holds that one button; any
+ * other dialog stops the read untouched.
+ */
+function dialogStep(page: ParsedPage): Action | Stage | null {
+  const doc = page.doc;
+  if (realApp(doc)) return realDoItLater(page);
   const dialogs = visibleDialogs(doc);
   if (dialogs.length === 0) return null;
   const buttons = Array.from(doc.querySelectorAll(SEL.doItLater));
@@ -822,8 +933,13 @@ export const hdfcAdapter: BankAdapter = {
         if (urlStateOf(page.url) === 'post_login' && loadingShown(doc)) return waitFor(SEL.mainNav, 'the page');
         // The real app between two pages (its router has the new address, the page is not drawn
         // yet): wait for a page this adapter knows, bounded; the engine reads again after each wait.
-        // A dialog over it is judged at the next read like anywhere else.
-        if (urlStateOf(page.url) === 'post_login' && realApp(doc) && visibleDialogs(doc).length === 0) return waitFor(REAL_PAGES, 'HDFC page');
+        if (urlStateOf(page.url) === 'post_login' && realApp(doc)) {
+          // HDFC's two-step-verification popup can come up before the page under it is drawn: its
+          // Do It Later is tapped there too (any goal: the address is already a logged-in page).
+          const popup = realDoItLater(page);
+          if (popup) return popup;
+          return waitFor(REAL_PAGES, 'HDFC page');
+        }
         return { type: 'blocked', reason: 'unknown_page' };
       case 'otp':
         return { type: 'needs_user', kind: 'otp' };
@@ -849,7 +965,7 @@ export const hdfcAdapter: BankAdapter = {
     }
     if (goal.kind === 'login') return { type: 'ready' };
     // A dialog on a logged-in page is handled before anything is read or clicked under it.
-    const dialog = dialogStep(doc);
+    const dialog = dialogStep(page);
     if (dialog) return dialog;
     if (goal.kind === 'balance') {
       if (c.view === 'accounts') {

@@ -1500,7 +1500,9 @@ export class RefreshEngine {
         this.act(ctx, `Click "${safeLabel(action.label)}"`);
         let acted = true;
         try {
-          await this.host.click(action.selector, this.guard(ctx, at), ctx.run.signal);
+          // A click's own blockers (a tap inside the one dialog the adapter's blockers refuse), never none.
+          const own = Array.isArray(action.blockers) && action.blockers.length > 0 ? action.blockers : undefined;
+          await this.host.click(action.selector, this.guard(ctx, at, own), ctx.run.signal);
         } catch (e) {
           if (!(e instanceof PageChangedError)) throw e;
           acted = false;
@@ -1830,8 +1832,8 @@ export class RefreshEngine {
     if (!this.isAllowedUrl(adapter, url)) fail('unexpected_origin');
   }
 
-  private guard(ctx: StepCtx, s: PageState): ActGuard {
-    return { origin: s.origin, loadId: s.loadId, navSeq: s.navSeq, blockers: ctx.adapter.blockers };
+  private guard(ctx: StepCtx, s: PageState, blockers: readonly string[] = ctx.adapter.blockers): ActGuard {
+    return { origin: s.origin, loadId: s.loadId, navSeq: s.navSeq, blockers };
   }
 
   // ---- status, events, summary ----------------------------------------------

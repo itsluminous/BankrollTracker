@@ -181,7 +181,7 @@ describe("HDFC's real logged-in pages: what the adapter reads", () => {
     expect(hdfcAdapter.logout!(other, hdfcAdapter.classify(other))).toBeNull();
   });
 
-  it("any other dialog on the real app, HDFC's two-step-verification popup with Do It Later included (not seen live yet), stops the read untouched", () => {
+  it("any other dialog on the real app stops the read untouched, even one with a Do It Later button (HDFC's two-step-verification popup is told apart by its own markup: hdfc-two-step-popup.test.ts)", () => {
     const popup = read('logout-confirm-mobile.html')
       .replace('Are you sure you want to logout?', 'Make your transactions more secure. Upgrade your Two-Step Verification.')
       .replace(/<img[^>]*alt="Logout Icon"[^>]*>/, '')
