@@ -1,30 +1,27 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { render, act } from '@testing-library/react';
-import { SystemBarsStyle } from '@capacitor/core';
-import { DARK_QUERY, THEME_STORAGE_KEY, setThemePreference } from '@/lib/theme';
+import { render, act, renderHook } from '@testing-library/react';
+import { DARK_QUERY, THEME_STORAGE_KEY, clearPageThemeChoice, setThemePreference } from '@/lib/theme';
 
-const mockSetStyle = jest.fn((_options: unknown) => Promise.resolve());
+const mockSetMode = jest.fn((_options: unknown) => Promise.resolve());
 let mockNative = false;
 
-jest.mock('@capacitor/core', () => {
-  const actual = jest.requireActual('@capacitor/core');
-  return { ...actual, SystemBars: { setStyle: (o: unknown) => mockSetStyle(o) } };
-});
+jest.mock('@/lib/app-theme-plugin', () => ({ getAppThemePlugin: () => ({ setMode: (o: unknown) => mockSetMode(o) }) }));
 jest.mock('@/lib/platform', () => ({ isNativeApp: () => mockNative }));
 
 // Imported after the mocks.
-import { ThemeSync, systemBarsStyleFor } from '../theme-sync';
+import { ThemeSync, useThemeState } from '../theme-sync';
 
 let dark = false;
 const listeners = new Set<() => void>();
 
 beforeEach(() => {
-  mockSetStyle.mockClear();
+  mockSetMode.mockClear();
   mockNative = false;
   dark = false;
   listeners.clear();
   localStorage.clear();
+  clearPageThemeChoice(window);
   document.documentElement.className = '';
   window.matchMedia = jest.fn((q: string) => ({
     media: q,
@@ -51,27 +48,47 @@ describe('ThemeSync', () => {
     expect(listeners.size).toBe(0);
   });
 
-  it('never calls the native bars in a browser', () => {
+  it('never calls the native plugin in a browser', () => {
     render(<ThemeSync />);
     flipSystem(true);
-    expect(mockSetStyle).not.toHaveBeenCalled();
+    act(() => { setThemePreference(window, 'dark'); });
+    expect(mockSetMode).not.toHaveBeenCalled();
   });
 
-  it('in the app, leaves the bars to Android while following the system and sets them for a manual choice', () => {
+  it('in the app, tells the activity each choice, and "system" while following the phone', () => {
     mockNative = true;
     render(<ThemeSync />);
-    expect(mockSetStyle).toHaveBeenLastCalledWith({ style: SystemBarsStyle.Default });
+    expect(mockSetMode).toHaveBeenLastCalledWith({ mode: 'system' });
     act(() => { setThemePreference(window, 'dark'); });
-    expect(mockSetStyle).toHaveBeenLastCalledWith({ style: SystemBarsStyle.Dark });
+    expect(mockSetMode).toHaveBeenLastCalledWith({ mode: 'dark' });
     act(() => { setThemePreference(window, 'light'); });
-    expect(mockSetStyle).toHaveBeenLastCalledWith({ style: SystemBarsStyle.Light });
+    expect(mockSetMode).toHaveBeenLastCalledWith({ mode: 'light' });
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
+    act(() => { setThemePreference(window, 'system'); });
+    expect(mockSetMode).toHaveBeenLastCalledWith({ mode: 'system' });
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
   });
 
-  it('maps theme states to bar styles', () => {
-    expect(systemBarsStyleFor({ theme: 'dark', preference: 'system' })).toBe(SystemBarsStyle.Default);
-    expect(systemBarsStyleFor({ theme: 'dark', preference: 'dark' })).toBe(SystemBarsStyle.Dark);
-    expect(systemBarsStyleFor({ theme: 'light', preference: 'light' })).toBe(SystemBarsStyle.Light);
+  it('does not call the activity again when only the phone theme changes under a manual choice', () => {
+    mockNative = true;
+    render(<ThemeSync />);
+    act(() => { setThemePreference(window, 'dark'); });
+    mockSetMode.mockClear();
+    // The activity's own night mode makes the WebView report dark; nothing changes for the page.
+    flipSystem(true);
+    flipSystem(false);
+    expect(mockSetMode).not.toHaveBeenCalled();
+  });
+});
+
+describe('useThemeState', () => {
+  it('reports the choice and the theme, and follows changes', () => {
+    const { result } = renderHook(() => useThemeState());
+    expect(result.current).toEqual({ theme: 'light', preference: 'system' });
+    flipSystem(true);
+    expect(result.current).toEqual({ theme: 'dark', preference: 'system' });
+    act(() => { setThemePreference(window, 'light'); });
+    expect(result.current).toEqual({ theme: 'light', preference: 'light' });
   });
 });
 

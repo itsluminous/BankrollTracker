@@ -31,7 +31,11 @@
     "moreWithStatus": "और विकल्प ({{status}})",
     "selectDate": "तारीख चुनें",
     "viewOrEnterData": "बैलेंस डेटा देखें या दर्ज करें।",
-    "balanceTrend": "बैलेंस ट्रेंड"
+    "balanceTrend": "बैलेंस ट्रेंड",
+    "theme": "थीम",
+    "themeSystem": "सिस्टम (फ़ोन या ब्राउज़र के अनुसार)",
+    "themeLight": "लाइट",
+    "themeDark": "डार्क"
   },
   "dataEntry": {
     "principalMin": "मूलधन सकारात्मक होना चाहिए",

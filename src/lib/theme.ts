@@ -56,11 +56,29 @@ export function applyTheme(doc: Document, theme: Theme): void {
 }
 
 /**
+ * This page's own choice, kept in memory next to storage: it wins even when
+ * storage refused to keep it, and every sync in the page reads the same one.
+ * A choice made in another tab (a `storage` event) clears it.
+ */
+const pageChoice = new WeakMap<Window, ThemePreference>();
+
+/** Forgets this page's in-memory choice (tests start each case from storage alone). */
+export function clearPageThemeChoice(win: Window): void {
+  pageChoice.delete(win);
+}
+
+/** The current choice: this page's own, else the stored one, else 'system'. */
+export function currentThemePreference(win: Window): ThemePreference {
+  return pageChoice.get(win) ?? readThemePreference(() => win.localStorage);
+}
+
+/**
  * Stores a manual choice ('system' removes it) and tells this page's
  * startThemeSync. Returns false when storage refused the write; the theme
  * still changes for this page.
  */
 export function setThemePreference(win: Window, preference: ThemePreference): boolean {
+  pageChoice.set(win, preference);
   let stored = true;
   try {
     if (preference === 'system') win.localStorage.removeItem(THEME_STORAGE_KEY);
@@ -81,12 +99,10 @@ export type ThemeState = { theme: Theme; preference: ThemePreference };
  */
 export function startThemeSync(win: Window, onChange?: (s: ThemeState) => void): () => void {
   const mql = typeof win.matchMedia === 'function' ? win.matchMedia(DARK_QUERY) : null;
-  const storage = () => win.localStorage;
-  let override: ThemePreference | null = null;
   let last: ThemeState | null = null;
 
   const update = () => {
-    const preference = override ?? readThemePreference(storage);
+    const preference = currentThemePreference(win);
     const theme = resolveTheme(preference, mql?.matches === true);
     applyTheme(win.document, theme);
     if (!last || last.theme !== theme || last.preference !== preference) {
@@ -97,7 +113,7 @@ export function startThemeSync(win: Window, onChange?: (s: ThemeState) => void):
   const onSystem = () => update();
   const onStorage = (e: StorageEvent) => {
     if (e.key === null || e.key === THEME_STORAGE_KEY) {
-      override = null;
+      pageChoice.delete(win);
       update();
     }
   };
@@ -105,7 +121,7 @@ export function startThemeSync(win: Window, onChange?: (s: ThemeState) => void):
     const p = (e as CustomEvent<unknown>).detail;
     if (p !== 'light' && p !== 'dark' && p !== 'system') return;
     // The page's own choice wins even when storage refused to keep it.
-    override = p;
+    pageChoice.set(win, p);
     update();
   };
 

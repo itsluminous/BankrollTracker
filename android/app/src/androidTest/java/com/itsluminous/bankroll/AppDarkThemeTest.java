@@ -62,8 +62,26 @@ public class AppDarkThemeTest {
         return out.toString();
     }
 
+    /** No app-level night mode held by the system (Android 12+) from an earlier run. */
+    private static void clearApplicationNightMode() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) return;
+        android.app.UiModeManager ui = (android.app.UiModeManager) InstrumentationRegistry.getInstrumentation().getTargetContext()
+            .getSystemService(android.content.Context.UI_MODE_SERVICE);
+        if (ui != null) ui.setApplicationNightMode(android.app.UiModeManager.MODE_NIGHT_AUTO);
+    }
+
+    /** True when the app's own (application) resources are in night mode, as the system resolves them. */
+    private static boolean applicationNight() {
+        int ui = InstrumentationRegistry.getInstrumentation().getTargetContext().getApplicationContext()
+            .getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+        return ui == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
     @Before
     public void rememberNightMode() throws Exception {
+        clearApplicationNightMode();
+        InstrumentationRegistry.getInstrumentation().getTargetContext()
+            .getSharedPreferences("app_theme", android.content.Context.MODE_PRIVATE).edit().clear().commit();
         // "Night mode: yes" -> "yes"
         String out = shell("cmd uimode night").trim();
         int colon = out.lastIndexOf(':');
@@ -73,7 +91,19 @@ public class AppDarkThemeTest {
 
     @After
     public void tearDown() throws Exception {
-        if (scenario != null) scenario.close();
+        if (scenario != null) {
+            // Leave no manual choice behind for the next test (page storage and the activity's copy).
+            try {
+                if (activity != null) chooseInPage("system");
+                SystemClock.sleep(500);
+            } catch (Throwable ignored) {
+                // The page may be gone; the stored copy is cleared below.
+            }
+            scenario.close();
+        }
+        InstrumentationRegistry.getInstrumentation().getTargetContext()
+            .getSharedPreferences("app_theme", android.content.Context.MODE_PRIVATE).edit().clear().commit();
+        clearApplicationNightMode();
         shell("cmd uimode night " + nightBefore);
     }
 
@@ -165,6 +195,84 @@ public class AppDarkThemeTest {
         scenario.onActivity(a -> activity = a);
         assertSame("the activity was not restarted", before, activity);
         assertEquals("the window is the light background", DAY_BACKGROUND, windowBackground());
+        assertTrue("dark status bar icons on the light background", waitForLightStatusBars(true, 5_000));
+    }
+
+    /** Waits until the page has loaded the app (ThemeSync runs in its root layout). */
+    private void waitForApp() throws InterruptedException {
+        long end = SystemClock.uptimeMillis() + 20_000;
+        while (SystemClock.uptimeMillis() < end) {
+            if ("true".equals(eval("document.readyState === 'complete' && !!window.Capacitor"))) return;
+            SystemClock.sleep(250);
+        }
+        throw new AssertionError("the app's page did not load");
+    }
+
+    /** The choice as the app's 3-dot menu makes it (src/lib/theme.ts setThemePreference). */
+    private void chooseInPage(String mode) throws InterruptedException {
+        String store = "system".equals(mode)
+            ? "localStorage.removeItem('bankroll.theme');"
+            : "localStorage.setItem('bankroll.theme', '" + mode + "');";
+        eval(store + "window.dispatchEvent(new CustomEvent('bankroll:themechange', { detail: '" + mode + "' })); true");
+    }
+
+    private boolean waitForWindowBackground(int colour, long timeoutMs) throws InterruptedException {
+        long end = SystemClock.uptimeMillis() + timeoutMs;
+        while (SystemClock.uptimeMillis() < end) {
+            if (windowBackground() == colour) return true;
+            SystemClock.sleep(250);
+        }
+        return windowBackground() == colour;
+    }
+
+    /**
+     * A manual Dark choice with the phone light: the window and bars turn dark without restarting the
+     * activity, the next launch opens dark, and System goes back to the phone's light theme.
+     */
+    @Test
+    public void aManualChoiceInTheMenuSetsTheWindowAndBarsAndTheNextLaunch() throws Exception {
+        shell("cmd uimode night no");
+        SystemClock.sleep(1500);
+        scenario = ActivityScenario.launch(MainActivity.class);
+        scenario.onActivity(a -> activity = a);
+        waitForApp();
+        // A clean start: no choice in the page's storage from an earlier run.
+        chooseInPage("system");
+        assertTrue(waitForWindowBackground(DAY_BACKGROUND, 10_000));
+
+        Activity before = activity;
+        chooseInPage("dark");
+        assertTrue("the window turns dark", waitForWindowBackground(NIGHT_BACKGROUND, 10_000));
+        assertTrue("the WebView is told: the page sees prefers-color-scheme: dark", waitForDark(true, 10_000));
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            assertTrue("the system holds the app's Dark choice (the launch splash follows it)", applicationNight());
+        }
+        assertTrue("light status bar icons on the dark background", waitForLightStatusBars(false, 5_000));
+        scenario.onActivity(a -> activity = a);
+        assertSame("the activity was not restarted", before, activity);
+
+        // Any other configuration change (a rotation, say) keeps the bar icons right for the choice.
+        CountDownLatch rotated = new CountDownLatch(1);
+        activity.runOnUiThread(() -> {
+            activity.onConfigurationChanged(new android.content.res.Configuration(activity.getResources().getConfiguration()));
+            rotated.countDown();
+        });
+        assertTrue(rotated.await(10, TimeUnit.SECONDS));
+        assertTrue("light status bar icons still, after another configuration change", waitForLightStatusBars(false, 5_000));
+
+        scenario.close();
+        scenario = ActivityScenario.launch(MainActivity.class);
+        scenario.onActivity(a -> activity = a);
+        assertEquals("the next launch opens dark", NIGHT_BACKGROUND, windowBackground());
+
+        waitForApp();
+        chooseInPage("system");
+        assertTrue("System follows the light phone again", waitForWindowBackground(DAY_BACKGROUND, 10_000));
+        assertTrue("the page sees the phone's light theme again", waitForDark(false, 10_000));
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            assertFalse("the system no longer holds a choice for the app", applicationNight());
+        }
+        assertEquals("and draws it", "false", eval("document.documentElement.classList.contains('dark')"));
         assertTrue("dark status bar icons on the light background", waitForLightStatusBars(true, 5_000));
     }
 }

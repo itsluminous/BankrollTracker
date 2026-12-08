@@ -8,6 +8,8 @@ import {
   THEME_INIT_SCRIPT,
   THEME_STORAGE_KEY,
   applyTheme,
+  clearPageThemeChoice,
+  currentThemePreference,
   readThemePreference,
   resolveTheme,
   setThemePreference,
@@ -62,6 +64,7 @@ function blockStorage() {
 beforeEach(() => {
   jest.restoreAllMocks();
   localStorage.clear();
+  clearPageThemeChoice(window);
   root().className = '';
   root().removeAttribute('style');
   document.head.innerHTML = '<meta name="theme-color" content="#ffffff">';
@@ -253,6 +256,20 @@ describe('startThemeSync', () => {
     expect(isDark()).toBe(true);
     expect(root().className).toBe('dark');
     stop();
+  });
+
+  it('shares the page choice with a sync started later, so it is not reverted', () => {
+    blockStorage();
+    const first = startThemeSync(window);
+    setThemePreference(window, 'dark');
+    expect(currentThemePreference(window)).toBe('dark');
+    // The menu's hook mounts after the choice: storage cannot tell it, the shared page choice does.
+    const seen: ThemeState[] = [];
+    const second = startThemeSync(window, (s) => seen.push(s));
+    expect(seen).toEqual([{ theme: 'dark', preference: 'dark' }]);
+    expect(isDark()).toBe(true);
+    first();
+    second();
   });
 
   it('works with a WebView that only has addListener', () => {

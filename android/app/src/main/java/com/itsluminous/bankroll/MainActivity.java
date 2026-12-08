@@ -8,11 +8,15 @@ import android.webkit.WebView;
 
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewFeature;
 
 import com.getcapacitor.BridgeActivity;
 
+import com.itsluminous.bankroll.apptheme.AppThemePlugin;
+import com.itsluminous.bankroll.apptheme.ThemeMode;
 import com.itsluminous.bankroll.bankwebview.BankWebViewPlugin;
 import com.itsluminous.bankroll.screenawake.ScreenAwakePlugin;
 
@@ -24,6 +28,9 @@ public class MainActivity extends BridgeActivity {
         // Local plugins must be registered before the bridge is created.
         registerPlugin(BankWebViewPlugin.class);
         registerPlugin(ScreenAwakePlugin.class);
+        registerPlugin(AppThemePlugin.class);
+        // The theme chosen in the app's menu (system, light or dark), before anything is drawn.
+        getDelegate().setLocalNightMode(ThemeMode.stored(this));
         super.onCreate(savedInstanceState);
         nightMode = nightMode(getResources().getConfiguration());
         WebView web = bridge != null ? bridge.getWebView() : null;
@@ -33,8 +40,9 @@ public class MainActivity extends BridgeActivity {
 
     /**
      * The activity handles uiMode itself (AndroidManifest configChanges), so turning the phone's dark
-     * theme on or off does not restart it (a restart would end a running bank refresh). The theme is
-     * re-read so the WebView's prefers-color-scheme, the window and the bars follow the change.
+     * theme on or off, or a choice in the app's menu (AppThemePlugin), does not restart it (a restart
+     * would end a running bank refresh). The theme is re-read so the WebView's prefers-color-scheme,
+     * the window and the bars follow the change.
      */
     @Override
     public void onConfigurationChanged(@NonNull Configuration newConfig) {
@@ -43,7 +51,15 @@ public class MainActivity extends BridgeActivity {
         nightMode = night;
         if (changed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) getTheme().rebase();
         super.onConfigurationChanged(newConfig);
-        if (changed) applyThemeColours();
+        if (changed) {
+            // A change from the app's own menu (AppCompat's local night mode) reaches only the
+            // activity; the WebView re-reads prefers-color-scheme on its own configuration change.
+            WebView web = bridge != null ? bridge.getWebView() : null;
+            if (web != null) web.dispatchConfigurationChanged(getResources().getConfiguration());
+        }
+        // Every time, not only when the night mode changed: Capacitor's SystemBars re-applies the
+        // style it resolved at launch on any configuration change (rotation included).
+        applyThemeColours();
     }
 
     /**
@@ -65,7 +81,11 @@ public class MainActivity extends BridgeActivity {
         return c.uiMode & Configuration.UI_MODE_NIGHT_MASK;
     }
 
-    /** The app's background colour (values / values-night) behind the page and under the bars (navigation_bar: see values-v26). */
+    /**
+     * The app's background colour (values / values-night) behind the page and under the bars
+     * (navigation_bar: see values-v26), and bar icons that read on it. Run after Capacitor's
+     * SystemBars plugin re-applies its own, possibly stale, style on a configuration change.
+     */
     @SuppressWarnings("deprecation") // status/navigation bar colours: ignored on Android 15+, used below it
     private void applyThemeColours() {
         int bg = ContextCompat.getColor(this, R.color.app_background);
@@ -73,6 +93,10 @@ public class MainActivity extends BridgeActivity {
         w.getDecorView().setBackgroundColor(bg);
         w.setStatusBarColor(bg);
         w.setNavigationBarColor(ContextCompat.getColor(this, R.color.navigation_bar));
+        boolean light = getResources().getBoolean(R.bool.light_system_bars);
+        WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(w, w.getDecorView());
+        bars.setAppearanceLightStatusBars(light);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) bars.setAppearanceLightNavigationBars(light);
         WebView web = bridge != null ? bridge.getWebView() : null;
         if (web != null) web.setBackgroundColor(bg);
     }
