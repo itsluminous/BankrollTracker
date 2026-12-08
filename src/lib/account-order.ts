@@ -95,8 +95,8 @@ export function sortDayAccounts(accounts: Account[], order: AccountOrder): Accou
 /**
  * Reads the Settings order for the signed-in user (RLS limits both tables to
  * their own rows; the user_id filter only repeats that). Never throws: if
- * either read fails, every account is ordered as if typed by hand, which is
- * still the same order on every date.
+ * either read fails it logs a warning and every account is ordered as if
+ * typed by hand, which is still the same order on every date.
  */
 export async function loadAccountOrder(client: SupabaseClient, userId: string): Promise<AccountOrder> {
   try {
@@ -104,10 +104,15 @@ export async function loadAccountOrder(client: SupabaseClient, userId: string): 
       client.from('bank_logins').select('id,sort_order,created_at').eq('user_id', userId),
       client.from('bank_accounts').select('id,bank_login_id,created_at').eq('user_id', userId),
     ]);
-    if (logins?.error || accounts?.error) return new Map();
+    if (logins?.error || accounts?.error) {
+      // Only the message: the Settings order falls back to the hand-typed order.
+      console.warn('Account order: could not read the Settings order:', (logins?.error ?? accounts?.error)?.message);
+      return new Map();
+    }
     if (!Array.isArray(logins?.data) || !Array.isArray(accounts?.data)) return new Map();
     return buildAccountOrder(logins.data as LoginOrderRow[], accounts.data as BankAccountOrderRow[]);
-  } catch {
+  } catch (error) {
+    console.warn('Account order: could not read the Settings order:', error instanceof Error ? error.message : String(error));
     return new Map();
   }
 }
