@@ -5,6 +5,7 @@ import type { DailyRecord, Account } from '@/lib/types';
 import { format, parseISO, isValid } from 'date-fns';
 import { supabase, checkSupabaseConnection } from '@/lib/supabase';
 import { DAY_COLUMNS, persistManualDay, saveFailure, toAccount, type SaveResult } from '@/lib/manual-save';
+import { loadAccountOrder, sortDayAccounts } from '@/lib/account-order';
 import { useAuth } from './use-auth';
 
 export type { SaveErrorReason, SaveResult } from '@/lib/manual-save';
@@ -28,11 +29,16 @@ export function useBankData() {
 
         if (!options.quiet) setLoading(true);
         try {
-            const { data: records, error } = await supabase
-                .from('daily_records')
-                .select(DAY_COLUMNS)
-                .eq('user_id', user.id)
-                .order('record_date', { ascending: false });
+            // The day's accounts come back in no defined order; the Settings
+            // order is read with them so every date lists them the same way.
+            const [{ data: records, error }, accountOrder] = await Promise.all([
+                supabase
+                    .from('daily_records')
+                    .select(DAY_COLUMNS)
+                    .eq('user_id', user.id)
+                    .order('record_date', { ascending: false }),
+                loadAccountOrder(supabase, user.id),
+            ]);
 
             if (error) {
                 throw error;
@@ -43,7 +49,7 @@ export function useBankData() {
                 const dateStr = format(parseISO(record.record_date), 'yyyy-MM-dd');
                 formattedData[dateStr] = {
                     date: dateStr,
-                    accounts: (record.accounts ?? []).map(toAccount),
+                    accounts: sortDayAccounts((record.accounts ?? []).map(toAccount), accountOrder),
                 };
             });
             setData(formattedData);
@@ -127,14 +133,17 @@ export function useBankData() {
         const dateStr = format(beforeDate, 'yyyy-MM-dd');
 
         try {
-            const { data: record, error } = await supabase
-                .from('daily_records')
-                .select(DAY_COLUMNS)
-                .eq('user_id', user.id)
-                .lt('record_date', dateStr) // Get records before the specified date
-                .order('record_date', { ascending: false })
-                .limit(1)
-                .single();
+            const [{ data: record, error }, accountOrder] = await Promise.all([
+                supabase
+                    .from('daily_records')
+                    .select(DAY_COLUMNS)
+                    .eq('user_id', user.id)
+                    .lt('record_date', dateStr) // Get records before the specified date
+                    .order('record_date', { ascending: false })
+                    .limit(1)
+                    .single(),
+                loadAccountOrder(supabase, user.id),
+            ]);
 
             if (error && error.code !== 'PGRST116') { // PGRST116 means no rows found
                 throw error;
@@ -144,7 +153,7 @@ export function useBankData() {
 
             return {
                 date: format(parseISO(record.record_date), 'yyyy-MM-dd'),
-                accounts: ((record as any).accounts ?? []).map(toAccount),
+                accounts: sortDayAccounts(((record as any).accounts ?? []).map(toAccount), accountOrder),
             };
 
         } catch (error) {
