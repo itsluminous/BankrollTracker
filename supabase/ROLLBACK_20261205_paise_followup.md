@@ -11,7 +11,7 @@ Three backup tables, taken inside the migration's transaction after the pre-flig
 |---|---|
 | `public.backup_paise_20261205_accounts` | `public.accounts` (all columns as they were, without `balance_paise`) |
 | `public.backup_paise_20261205_fixed_deposits` | `public.fixed_deposits` (without `principal_paise`) |
-| `public.backup_paise_20261205_refresh_steps` | `public.refresh_steps` (without `step_order`, `retry_of`) |
+| `public.backup_paise_20261205_refresh_steps` | `public.refresh_steps` (without `step_order`, `retry_of`). Dropped by migration 20261209000000_purge_refresh_history (refresh history only). |
 
 They have RLS on, no policy, and no grants to `anon`, `authenticated` or `service_role`. `bank_logins` is not backed up: the migration only adds empty columns to it and rewrites no row.
 
@@ -86,7 +86,7 @@ Rows that differ were changed after the migration by the app (a save or a refres
 Once they are no longer needed:
 
 ```sql
-drop table public.backup_paise_20261205_refresh_steps;
+drop table if exists public.backup_paise_20261205_refresh_steps; -- already gone once 20261209000000_purge_refresh_history is applied
 drop table public.backup_paise_20261205_fixed_deposits;
 drop table public.backup_paise_20261205_accounts;
 ```

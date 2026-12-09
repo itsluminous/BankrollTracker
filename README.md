@@ -33,6 +33,7 @@ This project uses Supabase for data storage and authentication. To set up your S
 3.  **Set up Database Schema**:
     *   Go to `SQL Editor` in your Supabase project.
     *   Create the `daily_records`, `accounts`, and `fixed_deposits` tables, and set up Row Level Security (RLS) policies by executing the SQL commands from the `DB_Setup.sql` file in this repository.
+    *   Its last section schedules a nightly job (Supabase Cron, `pg_cron`, available on the Free plan) that deletes refresh history older than 10 days. Balances, deposits and settings are never purged. An existing project runs `supabase/migrations/20261209000000_purge_refresh_history.sql` instead; see [docs/purge-refresh-history.md](docs/purge-refresh-history.md).
 4.  **Enable Email Authentication**:
     *   Go to `Authentication > Providers`.
     *   Enable `Email` as an authentication provider.

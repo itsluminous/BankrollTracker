@@ -980,3 +980,61 @@ begin
   return jsonb_build_object('daily_record_id', v_record_id, 'accounts', v_results);
 end
 $$;
+
+ -- =====================================================================
+ -- Nightly purge of refresh history older than 10 days (fresh install).
+ -- Run after the paise section above. Needs the pg_cron extension, which
+ -- Supabase provides on every plan (this section enables it; so does
+ -- Integrations > Cron). It creates the same end state as
+ -- supabase/migrations/20261209000000_purge_refresh_history.sql, without the
+ -- guard and the backup drop. The purge deletes only refresh_runs (their
+ -- refresh_steps follow by cascade); it never touches balances, deposits or
+ -- configuration. See docs/purge-refresh-history.md. Section numbers below
+ -- match the migration's.
+ -- =====================================================================
+
+-- 1. Supabase Cron.
+create extension if not exists pg_cron with schema pg_catalog;
+
+-- 2. The purge. Runs as the caller; only the cron job (as the tables' owner) calls it.
+create or replace function public.purge_refresh_history(p_keep_days integer default 10)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_cutoff timestamptz;
+  v_cutoff_date date;
+  v_runs integer;
+begin
+  if p_keep_days is null or p_keep_days < 10 or p_keep_days > 3650 then
+    raise exception 'purge_refresh_history: p_keep_days must be 10 to 3650' using errcode = '22023';
+  end if;
+  v_cutoff := now() - make_interval(days => p_keep_days);
+  v_cutoff_date := current_date - p_keep_days;
+
+  with recursive keep as (
+    select r.id, r.parent_run_id, r.user_id
+    from public.refresh_runs r
+    where r.started_at >= v_cutoff or r.record_date >= v_cutoff_date
+    union
+    select p.id, p.parent_run_id, p.user_id
+    from public.refresh_runs p
+    join keep k on p.id = k.parent_run_id and p.user_id = k.user_id
+  ), gone as (
+    delete from public.refresh_runs r
+    where r.started_at < v_cutoff and r.record_date < v_cutoff_date
+      and not exists (select 1 from keep k where k.id = r.id and k.user_id = r.user_id)
+    returning r.id
+  )
+  select count(*) into v_runs from gone;
+
+  return jsonb_build_object('runs_deleted', v_runs);
+end
+$$;
+
+revoke all on function public.purge_refresh_history(integer) from public, anon, authenticated, service_role;
+
+-- 3. Nightly at 21:30 UTC (03:00 IST). Scheduling the same name again updates the job.
+select cron.schedule('purge-refresh-history', '30 21 * * *', $$select public.purge_refresh_history(10)$$);
