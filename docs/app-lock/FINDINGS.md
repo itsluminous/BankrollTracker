@@ -1,7 +1,7 @@
 # App lock: findings (Phase 1, design only)
 
 ## Outcome
-PersonalFinance does not lock the app. It masks amounts behind an eye button and checks the phone's screen lock through the browser's WebAuthn API, and that check lets the amounts through in every failure case except a user cancel. Copied into the BankrollTracker Android app it would most likely reveal balances with no prompt at all. The app-lock design worker recommends a full-screen lock after time away, driven by a small native prompt plugin, kept separate from the vault, and held back while a bank refresh runs.
+PersonalFinance only masks amounts, and its screen-lock check reveals them in every failure case except a user cancel, so copying it would protect nothing in the Android app. **kupraki decided (2026-12-09):** lock the whole app after time away, with the Android biometric library, and keep balances out of the recent-apps screen. DESIGN.md is updated to that decision.
 
 ## How PersonalFinance does it (LIVE, HEAD 4b151ff; added in 0bc7646)
 - **API:** a throwaway `navigator.credentials.create` with `userVerification: 'required'` ([balance-visibility.tsx:80-101](/Users/kupraki/repo/PersonalFinance/components/balance-visibility.tsx:80)). No npm dependency.
@@ -16,9 +16,10 @@ PersonalFinance does not lock the app. It masks amounts behind an eye button and
 - **Vault:** keep separate (LIVE). The vault guards stored bank logins, not balances, which come from Supabase whenever kupraki is signed in ([app-providers.tsx:20-27](/Users/kupraki/repo/BankrollTracker.worktrees/app-lock/src/components/app-providers.tsx:20)). Its unused `DeviceUnlock` seam ([vault-context.ts:14-19](/Users/kupraki/repo/BankrollTracker.worktrees/app-lock/src/components/vault/vault-context.ts:14)) can later reuse the same native prompt plugin.
 - **Supabase auth:** the lock sits inside the signed-in area only; the login page is not locked.
 - **Running refresh:** the lock must cover the screen, not unmount it, because the refresh controller and any OTP or captcha wait live in React state (INFERRED from [refresh-button.tsx:56-81](/Users/kupraki/repo/BankrollTracker.worktrees/app-lock/src/components/refresh/refresh-button.tsx:56)). A lock that falls due during a refresh waits until the refresh ends.
-- **Bank WebView:** it is a native window drawn above the app WebView ([BankWebViewController.java:803-816](/Users/kupraki/repo/BankrollTracker.worktrees/app-lock/android/app/src/main/java/com/itsluminous/bankroll/bankwebview/BankWebViewController.java:803)), so a web lock screen cannot cover it (INFERRED). FLAG_SECURE, set natively, hides both from recent apps and screenshots.
+- **Bank WebView:** a native window above the app WebView ([BankWebViewController.java:803-816](/Users/kupraki/repo/BankrollTracker.worktrees/app-lock/android/app/src/main/java/com/itsluminous/bankroll/bankwebview/BankWebViewController.java:803)), so a web lock screen cannot cover it (INFERRED).
+- **Recent apps (kupraki's addition):** `FLAG_SECURE` on the activity window blanks the recents preview for the app and the bank windows, from the first frame, whenever the app lock is on. It also blocks screenshots (INFERRED, Android docs).
 - **Dependencies PersonalFinance uses that this app lacks:** none. Its approach adds no npm package.
-- **Dependency the recommended design needs (kupraki's approval):** `androidx.biometric:biometric:1.4.0`, Apache-2.0, latest stable on Google Maven (LIVE). It pulls `kotlin-stdlib 2.2.20` into a Java app. Alternatives: `1.1.0` (Apache-2.0, no Kotlin), or no library at all using the framework prompt on Android 11+ and `KeyguardManager` on Android 7-10.
+- **New dependency, approved by kupraki:** `androidx.biometric:biometric:1.4.0`, Apache-2.0, latest stable (LIVE). It pulls `kotlin-stdlib 2.2.20`. Fallback if Gradle shows a clash: `1.1.0` (Apache-2.0, no Kotlin).
 
 ## Confidence
 HIGH for the PersonalFinance behaviour and the fail-open result. MEDIUM for the Android-specific claims marked INFERRED.
@@ -27,11 +28,11 @@ HIGH for the PersonalFinance behaviour and the fail-open result. MEDIUM for the 
 RAN. The PersonalFinance check was copied verbatim and run under seven simulated environments with Node 24, outside PersonalFinance. It revealed in six of seven; only a user cancel kept amounts hidden (`probe-output.txt`).
 
 ## Decisions to evaluate
-- Full-screen lock rather than masked amounts. If overruled, every screen that prints an amount needs masking, and the bank window is left uncovered.
 - Lock separate from the vault. If overruled, one prompt would also unlock bank logins.
 - A lock that falls due during a refresh waits for the refresh to end. If overruled, a lock would hide an OTP or captcha prompt mid-login.
 - The lock fails closed: no screen lock means the setting cannot be turned on, and a removed screen lock asks for the account password. If overruled, it behaves like PersonalFinance.
 - Desktop browser lock is off by default. If overruled, laptop users get a prompt each visit.
+- Recents and screenshots are blocked together while the lock is on; no "Allow screenshots" switch. If overruled, Android 13+ can hide only the recents preview and allow screenshots.
 
 ## Open questions (default taken)
 - Timeout length: default 5 minutes, choices 0/1/5/15.
@@ -41,7 +42,7 @@ RAN. The PersonalFinance check was copied verbatim and run under seven simulated
 ## Alternatives rejected
 - Copy PersonalFinance as is: fails open in the Android WebView.
 - WebAuthn inside the Android WebView: needs `androidx.credentials` 1.6.0-beta02 (a beta) and an uncertain rpId for `https://localhost`.
-- Lock every time the app is left (Option 3 in the mockups): kept as an option, not recommended, because quick switches to an OTP SMS would prompt each time.
+- Masked amounts with an eye button, and lock every time the app is left: not chosen by kupraki.
 
 ## Evidence
 - `FINDINGS.md`, `DESIGN.md`, `app-lock-mockups.html`
@@ -50,4 +51,4 @@ RAN. The PersonalFinance check was copied verbatim and run under seven simulated
 
 ## Residuals
 - The Android behaviour was not run on a phone.
-- Mockup frames are 360 px phone and 1100 px desktop.
+- Implementation is Phase 2.

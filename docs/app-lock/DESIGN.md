@@ -1,6 +1,6 @@
 # App lock: design for the implementer
 
-Status: Phase 1 design. Nothing here is implemented. The recommended option (full-screen lock after time away) is assumed; kupraki's choice on the decision card overrides it. FINDINGS.md holds the evidence; this file holds the build plan.
+Status: Phase 1 design, nothing implemented. **Decided by kupraki on 2026-12-09:** lock the whole app after time away, using `androidx.biometric:biometric:1.4.0`, and keep balances out of the recent-apps screen. FINDINGS.md holds the evidence; this file holds the build plan.
 
 ## 1. Goal and non-goals
 
@@ -43,15 +43,15 @@ Methods (Capacitor `@PluginMethod`):
 
 The plugin keeps no secret and no state; the web layer owns all lock state. It must never resolve `ok` on an error path (fail closed). This is the main difference from PersonalFinance.
 
-### 3.2 Prompt implementation: three routes, pick one on approval
+### 3.2 Prompt implementation: route 1 approved
 
 1. **`androidx.biometric:biometric:1.4.0`** (Apache-2.0). `BiometricPrompt` with `BIOMETRIC_STRONG | DEVICE_CREDENTIAL` on API 30+, `BIOMETRIC_WEAK | DEVICE_CREDENTIAL` on 28-29, and the library's own credential fallback below. Requires `MainActivity` to be a `FragmentActivity`; Capacitor's `BridgeActivity` extends `AppCompatActivity`, which is one. Pulls `kotlin-stdlib 2.2.20`, `lifecycle-process 2.8.7` and others; run `./gradlew :app:dependencies --configuration releaseRuntimeClasspath` first and check for Kotlin version clashes with Capacitor 8.3.8.
 2. **`androidx.biometric:biometric:1.1.0`** (Apache-2.0). Same API, no Kotlin. Older, and `BIOMETRIC_STRONG | DEVICE_CREDENTIAL` is not supported below API 30 in this version; use `setDeviceCredentialAllowed(true)` there.
 3. **No library.** API 30+: framework `android.hardware.biometrics.BiometricPrompt` with `setAllowedAuthenticators(BIOMETRIC_STRONG | DEVICE_CREDENTIAL)`. API 24-29: `KeyguardManager.createConfirmDeviceCredentialIntent(title, subtitle)` launched with the activity-result API; this shows the phone's PIN/pattern screen, and on most phones offers fingerprint there too. More code, two paths to test, no new dependency.
 
-The design worker's preference is route 1 if the Gradle report shows no clash, otherwise route 3. Route 2 is the fallback if kupraki wants a library but no Kotlin.
+kupraki approved route 1. If the Gradle report shows a Kotlin clash with Capacitor, use route 2 (same library family, no Kotlin) and tell kupraki; do not switch to route 3 without asking.
 
-Add to `android/app/build.gradle` dependencies block (:90-101) only for routes 1 or 2.
+Add `implementation "androidx.biometric:biometric:1.4.0"` to the `android/app/build.gradle` dependencies block (:90-101).
 
 ### 3.3 Web plugin (browser)
 
@@ -88,11 +88,15 @@ Rules:
 - Auto-prompt: on entering `locked`, call `authenticate()` once after the overlay paints (`requestAnimationFrame`). On cancel, wait for the Unlock button. Do not loop.
 - Sign out button on the lock screen calls the existing Supabase sign-out; that clears the lock as the tree unmounts.
 
-### 3.5 FLAG_SECURE
+### 3.5 Recent apps and FLAG_SECURE (kupraki's requirement)
 
-- On when the app lock setting is on, from app start (`setSecureWindow(true)` in the provider's first effect, and also read natively in `MainActivity.onCreate` from Capacitor Preferences or SharedPreferences so the very first frame and the first thumbnail are covered).
-- Separate setting? Default: tie it to the app lock setting, with an extra row "Allow screenshots" (off). Overrule if kupraki takes screenshots of the dashboard often.
-- Note: FLAG_SECURE also blanks the bank WebViews in screenshots and screen recordings, which affects bug reports.
+kupraki asked that balances never show in the recent-apps screen.
+
+- Whenever the app lock setting is on, the activity window carries `FLAG_SECURE`. Android then shows a blank preview in recent apps and blocks screenshots and screen recording, for the app WebView and the bank windows alike.
+- It must be set before the first frame: `MainActivity.onCreate` reads a native flag (SharedPreferences key `app_lock_enabled`, written by `AppLockPlugin` whenever the setting changes) and calls `getWindow().setFlags(FLAG_SECURE, FLAG_SECURE)` before `super.onCreate` draws. The web layer calling `setSecureWindow` alone is too late for a cold start.
+- Turning the lock off clears the flag at once and in `onCreate`.
+- No "Allow screenshots" switch in this version. If kupraki later wants screenshots, Android 13+ offers `Activity.setRecentsScreenshotEnabled(false)`, which hides only the recents preview; below Android 13 the two cannot be separated.
+- Side effect to mention in release notes: screenshots for bug reports stop working while the lock is on.
 
 ### 3.6 Vault relationship
 
@@ -107,13 +111,14 @@ Add an "App lock" card to `src/components/settings/settings-view.tsx`, above the
 | Lock with the phone's screen lock | Switch | Fingerprint, face or PIN, as when you unlock the phone. |
 | Lock after the app is away for | Select (Immediately / 1 / 5 / 15 min) | A refresh in progress is never interrupted. |
 | Also lock in desktop browsers | Switch (web only, default off) | Uses Touch ID or Windows Hello where the computer has it. |
-| Allow screenshots | Switch (native only, default off) | When off, the recent-apps preview and screenshots are blank. |
 
 Turning the main switch on calls `authenticate()` first; it is only saved on success. Turning it off also requires `authenticate()`.
 
-Storage key: `bankroll-app-lock` in `localStorage` (`{ enabled, timeoutMs, desktop, allowScreenshots }`), mirrored to native SharedPreferences for FLAG_SECURE at launch.
+The main switch's help text on Android adds: "Balances are also hidden in recent apps, and screenshots are blocked."
 
-i18n keys (follow the app's existing string location): `appLock.title`, `appLock.enable`, `appLock.enableHelp`, `appLock.timeout`, `appLock.timeoutHelp`, `appLock.desktop`, `appLock.desktopHelp`, `appLock.allowScreenshots`, `appLock.allowScreenshotsHelp`, `appLock.locked`, `appLock.lockedHelp`, `appLock.unlock`, `appLock.signOut`, `appLock.noScreenLock`, `appLock.lockout`, `appLock.promptTitle`, `appLock.promptSubtitle`.
+Storage key: `bankroll-app-lock` in `localStorage` (`{ enabled, timeoutMs, desktop }`); `enabled` is mirrored to native SharedPreferences `app_lock_enabled` for FLAG_SECURE at launch.
+
+i18n keys (follow the app's existing string location): `appLock.title`, `appLock.enable`, `appLock.enableHelp`, `appLock.timeout`, `appLock.timeoutHelp`, `appLock.desktop`, `appLock.desktopHelp`, `appLock.recentsHelp`, `appLock.locked`, `appLock.lockedHelp`, `appLock.unlock`, `appLock.signOut`, `appLock.noScreenLock`, `appLock.lockout`, `appLock.promptTitle`, `appLock.promptSubtitle`.
 
 ## 5. Lock screen UI
 
@@ -131,14 +136,14 @@ Jest + React Testing Library:
 - Web authenticator: `create()` rejection of any kind returns false.
 
 Android (instrumented or manual checklist, Phase 2):
-- FLAG_SECURE: recent-apps thumbnail blank; screenshot blocked.
+- Recent apps: with the lock on, the preview is blank on cold start, after a resume, and while a bank window is open; screenshot blocked. With the lock off, the preview shows normally.
 - Cold start, resume after timeout, cancel, five failures, no screen lock, screen lock removed after enabling.
 - Refresh with an OTP wait: switch to SMS app and back past the timeout; refresh keeps waiting, lock shows only after it ends.
-- API 24, 29 and 34+ devices or emulators for route 3.
+- API 24, 29 and 34+ devices or emulators (prompt behaviour differs across these).
 
 ## 7. Rollout
 
-1. kupraki picks the option and the dependency route.
+1. Done: kupraki picked the full-screen lock after time away, the biometric library, and hidden recents.
 2. Native plugin + FLAG_SECURE, behind the setting (default off).
 3. Provider, lock screen, Settings card, tests.
 4. Manual Android checklist, then a release build.
