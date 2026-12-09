@@ -31,6 +31,15 @@
  USING (auth.uid() = user_id);
 
 
+ -- accounts: one balance row per account per day, under daily_records; the
+ -- day's FDs are rows in fixed_deposits. Not the same as bank_accounts (below),
+ -- which lists the accounts set up for refresh in Settings. A row refresh has
+ -- read is linked to its bank_accounts row by bank_account_id (added further
+ -- down); deleting that bank_accounts row sets the link to null and keeps the
+ -- balance row. A refresh saves an account only if it already has an accounts
+ -- row on that day or a recent earlier day; on a new day it copies that row
+ -- (and the last earlier day's other accounts) forward with the values read.
+ -- It never creates a row from bank_accounts alone.
  -- Create accounts table
  CREATE TABLE public.accounts (
      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -139,6 +148,12 @@ create table public.bank_logins (
   constraint bank_logins_id_user_id_key unique (id, user_id)
 );
 
+-- bank_accounts: an account set up in Settings under a bank login (bank_logins,
+-- credentials encrypted), used as a refresh target. It holds no balances; those
+-- are per-day rows in accounts, linked back by accounts.bank_account_id, which
+-- is set to null when this row is deleted. A refresh saves an account only if
+-- it already has an accounts row on that day or a recent earlier day; it never
+-- creates a row from bank_accounts alone.
 create table public.bank_accounts (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,

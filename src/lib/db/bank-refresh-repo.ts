@@ -318,6 +318,8 @@ function toRefreshStep(row: RefreshStepRow): RefreshStep {
 /**
  * Save the given accounts for one day in one transaction. Accounts not listed
  * are untouched. An account without `fds` keeps its FDs; `fds: []` clears them.
+ * Writes daily_records (creating the day if missing), accounts and
+ * fixed_deposits; never bank_accounts.
  */
 export async function upsertDailySnapshot(
   client: SupabaseClient,
@@ -441,6 +443,10 @@ export async function deleteVaultKey(client: SupabaseClient): Promise<void> {
 }
 
 // ---- bank_logins / bank_accounts -------------------------------------------
+// bank_accounts lists the accounts set up under a bank login in Settings, the
+// refresh targets. It holds no balances: those are the per-day accounts rows,
+// linked by accounts.bank_account_id, which is set to null when a bank_accounts
+// row is deleted. See DB_Setup.sql.
 
 export async function listBankLogins(client: SupabaseClient): Promise<BankLogin[]> {
   const { data, error } = await client

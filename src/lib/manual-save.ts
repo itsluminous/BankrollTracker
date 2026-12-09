@@ -32,7 +32,12 @@ export type SaveErrorReason =
 export type SaveResult = { ok: true } | { ok: false; reason: SaveErrorReason; message: string };
 
 // The day with its accounts and FDs. Amounts are read in paise: the rupee
-// columns are rounded copies kept for the older app.
+// columns are rounded copies kept for the older app. These are the per-day
+// accounts rows, not bank_accounts (the Settings refresh targets);
+// bank_account_id links a row to its bank_accounts row. It is set per row: a
+// row a refresh saved, or one copied forward from such a row, carries it;
+// earlier days' rows from before that stay null, and every row goes null once
+// that bank_accounts row is deleted.
 export const DAY_COLUMNS = `
     id,
     record_date,

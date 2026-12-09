@@ -10,6 +10,11 @@ import { useAuth } from './use-auth';
 
 export type { SaveErrorReason, SaveResult } from '@/lib/manual-save';
 
+/**
+ * The dashboard's days. Reads and writes the per-day accounts rows (with
+ * daily_records and fixed_deposits); bank_accounts, the Settings refresh
+ * targets, is only read for the display order. See DB_Setup.sql.
+ */
 export function useBankData() {
     const { user, loading: authLoading } = useAuth();
     const [data, setData] = useState<Record<string, DailyRecord>>({});

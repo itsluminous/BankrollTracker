@@ -146,6 +146,13 @@ function carried(row: Row): SnapshotAccountInput {
  * (sameHolder; the full name breaks a tie). The newest day with a candidate is
  * used, up to LOOKBACK_DAYS days with a record back.
  *
+ * The two tables (see DB_Setup.sql): bank_accounts is the Settings entry read
+ * here as the refresh target; accounts holds the per-day balance rows written
+ * here, linked back by bank_account_id. With no stored row to save into, the
+ * save is refused (save_no_match, or save_holder_differs when the only match
+ * is another holder's): a refresh never creates an account from bank_accounts
+ * alone.
+ *
  * On the run's date the row keeps its holder, bank name and number and gets
  * the read balance (in paise) and the link. A value not read this run keeps
  * the stored one. If the date has no accounts yet (no record, or every account
