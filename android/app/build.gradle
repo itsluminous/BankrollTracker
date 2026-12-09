@@ -95,6 +95,8 @@ dependencies {
     // Approved by the owner: bank WebView helpers and SMS User Consent (no SMS permission).
     implementation "androidx.webkit:webkit:$androidxWebkitVersion"
     implementation "com.google.android.gms:play-services-auth-api-phone:$playServicesAuthApiPhoneVersion"
+    // Approved by the owner (2026-12-09): the app lock's fingerprint, face or screen lock prompt.
+    implementation "androidx.biometric:biometric:$androidxBiometricVersion"
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"

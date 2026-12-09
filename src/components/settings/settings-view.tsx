@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { BankLogo } from '@/components/bank-logo';
 import { VaultCard } from '@/components/vault/vault-card';
+import { AppLockCard } from '@/components/app-lock/app-lock-card';
 import { useVault } from '@/components/vault/vault-context';
 import { ErrorNote } from '@/components/vault/vault-dialogs';
 import { toSettingsError, type SettingsErrorCode } from '@/lib/settings/errors';
@@ -119,7 +120,7 @@ type Dialog =
   | { kind: 'delete'; item: LoginWithAccounts }
   | null;
 
-/** The Settings screen (Option 1 of the refresh design): login Cards plus the vault card. */
+/** The Settings screen (Option 1 of the refresh design): login Cards, the app lock card and the vault card. */
 export function SettingsView() {
   const { t } = useTranslation();
   const vault = useVault();
@@ -246,6 +247,7 @@ export function SettingsView() {
             )}
           </CardContent>
         </Card>
+        <AppLockCard />
         <VaultCard />
       </main>
 

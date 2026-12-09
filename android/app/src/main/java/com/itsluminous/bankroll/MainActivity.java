@@ -15,6 +15,8 @@ import androidx.webkit.WebViewFeature;
 
 import com.getcapacitor.BridgeActivity;
 
+import com.itsluminous.bankroll.applock.AppLockPlugin;
+import com.itsluminous.bankroll.applock.SecureWindow;
 import com.itsluminous.bankroll.apptheme.AppThemePlugin;
 import com.itsluminous.bankroll.apptheme.ThemeMode;
 import com.itsluminous.bankroll.bankwebview.BankWebViewPlugin;
@@ -29,6 +31,10 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(BankWebViewPlugin.class);
         registerPlugin(ScreenAwakePlugin.class);
         registerPlugin(AppThemePlugin.class);
+        registerPlugin(AppLockPlugin.class);
+        // With the app lock on, the window is secure from the first frame: recent apps show a blank
+        // preview and screenshots are blocked, for the app and the bank windows of a refresh alike.
+        SecureWindow.apply(getWindow(), SecureWindow.stored(this));
         // The theme chosen in the app's menu (system, light or dark), before anything is drawn.
         getDelegate().setLocalNightMode(ThemeMode.stored(this));
         super.onCreate(savedInstanceState);

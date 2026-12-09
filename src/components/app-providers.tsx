@@ -1,10 +1,11 @@
 "use client";
 
 import * as React from 'react';
-import { usePathname } from 'next/navigation';
-import { supabase } from '@/lib/supabase';
+import { usePathname, useRouter } from 'next/navigation';
+import { supabase, verifyAccountPassword } from '@/lib/supabase';
 import { useAuth } from '@/hooks/use-auth';
 import { VaultProvider } from '@/components/vault/vault-provider';
+import { AppLockProvider } from '@/components/app-lock/app-lock-provider';
 import { RefreshPolicyProvider } from '@/components/refresh-policy-provider';
 
 /** Dev-only preview routes (src/app/dev, *.dev.tsx) mount their own fake client. */
@@ -16,13 +17,31 @@ export const DEV_PREVIEW_PREFIX = '/dev/';
  * deps ask it for the passphrase when a run fills a saved login, and decrypt
  * each field only when the bank page is filled (refresh-ui/vault-resolver).
  * RefreshPolicyProvider gives Settings the refresh engine's login cap.
+ * AppLockProvider covers a signed-in app with the app lock (a signed-out
+ * sign-in page is never locked); it sits around the vault and is separate
+ * from it.
  */
 function RealProviders({ children }: { children: React.ReactNode }) {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
+  const router = useRouter();
+  const email = user?.email ?? null;
+  // From the lock screen: this device's session only. A failed sign-out (offline) throws, so the
+  // lock screen says so instead of leaving for a sign-in page that would still be signed in.
+  const signOut = React.useCallback(async () => {
+    const { error } = await supabase.auth.signOut({ scope: 'local' });
+    if (error) throw error;
+    router.push('/auth/login');
+  }, [router]);
+  const verifyPassword = React.useCallback(
+    async (password: string) => (email ? verifyAccountPassword(email, password) : false),
+    [email],
+  );
   return (
-    <VaultProvider client={supabase} userId={user?.id ?? null}>
-      <RefreshPolicyProvider client={supabase}>{children}</RefreshPolicyProvider>
-    </VaultProvider>
+    <AppLockProvider userId={user?.id ?? null} authLoading={loading} onSignOut={signOut} verifyPassword={verifyPassword}>
+      <VaultProvider client={supabase} userId={user?.id ?? null}>
+        <RefreshPolicyProvider client={supabase}>{children}</RefreshPolicyProvider>
+      </VaultProvider>
+    </AppLockProvider>
   );
 }
 

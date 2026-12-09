@@ -16,6 +16,7 @@ import { RunScreen } from '@/components/refresh/run-screen';
 import { pump, testDeps } from '@/lib/refresh-ui/testing/test-deps';
 import { createAndroidRefreshPlatform, defaultRefreshPlatform, PlacedBankHost, visibleRect } from '../android-platform';
 import { reduceRunView } from '../view-state';
+import { setAppCovered } from '@/lib/app-lock/lock-cover';
 import '@/lib/i18n';
 
 type Call = { method: string; args: unknown };
@@ -75,6 +76,31 @@ const frame = () =>
   });
 
 describe('Android refresh platform', () => {
+  it('hides the native page at once while the app lock covers the app, and shows it again after', async () => {
+    const plugin = recordingPlugin();
+    const p = createAndroidRefreshPlatform({ plugin });
+    p.createHost(noSecrets);
+    const { BankPage } = p;
+    const { container, unmount } = render(<BankPage interactive origin={null} />);
+    const page = container.querySelector('[data-testid="android-bank-page"]')!;
+    box(page, { left: 0, top: 100, width: 300, height: 300 });
+    await frame();
+    expect(plugin.calls.at(-1)).toEqual({ method: 'setVisible', args: { visible: true } });
+    plugin.calls.length = 0;
+    try {
+      act(() => setAppCovered(true));
+      // Synchronously, not on the next poll.
+      expect(plugin.calls).toEqual([{ method: 'setVisible', args: { visible: false } }]);
+      await frame();
+      expect(plugin.calls.filter((c) => c.method === 'setVisible')).toEqual([{ method: 'setVisible', args: { visible: false } }]);
+    } finally {
+      act(() => setAppCovered(false));
+    }
+    await frame();
+    expect(plugin.calls.at(-1)).toEqual({ method: 'setVisible', args: { visible: true } });
+    unmount();
+  });
+
   it('is null in a browser (jsdom is not the Android app)', () => {
     expect(defaultRefreshPlatform()).toBeNull();
   });

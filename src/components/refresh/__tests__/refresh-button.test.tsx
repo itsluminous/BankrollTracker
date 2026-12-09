@@ -7,6 +7,7 @@ import { loadLoginTargets, lockedVault, productionRefreshDeps, uuidV4 } from '@/
 import { SupabaseResultSink } from '@/lib/refresh-ui/supabase-sink';
 import { fakeSupabase } from '@/lib/refresh-ui/testing/fake-supabase';
 import '@/lib/i18n';
+import { isRefreshBusy, resetRefreshActivity } from '@/lib/app-lock/refresh-activity';
 import { RefreshButton } from '../refresh-button';
 
 beforeAll(() => {
@@ -93,6 +94,30 @@ describe('RefreshButton', () => {
     expect(deps.screenCalls).toEqual([true]);
     await pump(deps.clock, () => header().dataset.badge === 'partial');
     expect(deps.screenCalls).toEqual([true, false]);
+  }, 20_000);
+
+  it('tells the app lock a refresh is busy while it runs, and idle once it ends', async () => {
+    resetRefreshActivity();
+    const deps = testDeps({ scenario: { captcha: false } });
+    const { unmount } = render(<RefreshButton deps={deps} onAddByHand={() => undefined} />);
+    await flush();
+    expect(isRefreshBusy()).toBe(false);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh balances' }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    const header = () => document.querySelector('[data-badge]') as HTMLElement;
+    await pump(deps.clock, () => header().dataset.badge === 'needs_you');
+    // An OTP wait: the lock must not cover it.
+    expect(isRefreshBusy()).toBe(true);
+    await pump(deps.clock, () => header().dataset.badge === 'partial');
+    expect(isRefreshBusy()).toBe(false);
+    unmount();
+    expect(isRefreshBusy()).toBe(false);
   }, 20_000);
 });
 

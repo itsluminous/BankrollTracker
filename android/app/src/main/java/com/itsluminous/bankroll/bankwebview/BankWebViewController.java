@@ -37,6 +37,8 @@ import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
+import com.itsluminous.bankroll.applock.SecureWindow;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
@@ -1307,7 +1309,11 @@ public final class BankWebViewController {
             if (question) b.setNegativeButton(android.R.string.cancel, (d, which) -> answer(w, false, null));
             b.setOnCancelListener(d -> answer(w, false, null));
             w.dialogResult = result;
-            w.dialog = b.show();
+            android.app.AlertDialog dialog = b.create();
+            // A dialog is a window of its own: it takes the app lock's FLAG_SECURE from the activity.
+            SecureWindow.copyTo(activity, dialog);
+            dialog.show();
+            w.dialog = dialog;
             return true;
         }
 

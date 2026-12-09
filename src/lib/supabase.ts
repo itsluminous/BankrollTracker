@@ -49,3 +49,22 @@ export async function checkSupabaseConnection(timeoutMs = 8000): Promise<boolean
     clearTimeout(timer);
   }
 }
+
+/**
+ * Checks the account password without touching the app's own session: a throwaway client that
+ * keeps its session in memory only. Its one-off session is signed out again (this session only).
+ * Used by the app lock when the phone's screen lock was removed. Never throws; false on any error.
+ */
+export async function verifyAccountPassword(email: string, password: string): Promise<boolean> {
+  try {
+    const check = createClient(supabaseUrl as string, supabaseAnonKey as string, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'bankroll-app-lock-check' },
+    });
+    const { data, error } = await check.auth.signInWithPassword({ email, password });
+    const ok = !error && Boolean(data?.user);
+    if (ok) await check.auth.signOut({ scope: 'local' }).catch(() => undefined);
+    return ok;
+  } catch {
+    return false;
+  }
+}

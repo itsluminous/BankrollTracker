@@ -20,7 +20,7 @@ jest.mock('@/hooks/use-auth', () => ({ useAuth: () => ({ user: { id: 'user-1' },
 jest.mock('@/components/vault/vault-provider', () => ({
   VaultProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
-jest.mock('next/navigation', () => ({ usePathname: () => '/settings' }));
+jest.mock('next/navigation', () => ({ usePathname: () => '/settings', useRouter: () => ({ push: jest.fn() }) }));
 
 beforeAll(() => {
   jest.spyOn(console, 'log').mockImplementation(() => undefined);

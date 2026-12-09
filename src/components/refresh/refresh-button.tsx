@@ -6,6 +6,7 @@ import { RefreshCw } from 'lucide-react';
 import type { RefreshDeps } from '@/lib/refresh-ui/deps';
 import { cn } from '@/lib/utils';
 import { useRefreshController, type RefreshBadge } from '@/hooks/use-refresh-controller';
+import { useReportRefreshBusy } from '@/lib/app-lock/refresh-activity';
 import { Button } from '@/components/ui/button';
 import { RefreshDialog } from './refresh-dialog';
 
@@ -65,6 +66,9 @@ export function RefreshLauncher({ deps, onAddByHand, children }: RefreshLauncher
   useEffect(() => {
     if (finishedUnseen) platform?.endSession?.().catch(() => undefined);
   }, [finishedUnseen, platform]);
+  // The app lock waits while a run goes, or while a bank page is handed over to finish by hand.
+  const s = controller.state;
+  useReportRefreshBusy(s.phase === 'running' || (open && s.phase === 'finished' && Boolean(s.view.securityStop)));
   return (
     <>
       {children({ badge: controller.badge, openRefresh: () => setOpen(true) })}

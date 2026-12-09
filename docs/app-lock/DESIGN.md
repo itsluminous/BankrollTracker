@@ -22,7 +22,7 @@ Non-goals:
 | Prompt cancelled | Lock screen stays, with an Unlock button. |
 | Prompt fails 5 times (system lockout) | System message shown; Unlock retries later. Sign out stays available on the lock screen. |
 | Lock falls due during a refresh | Lock is deferred and shown as soon as the refresh controller reports idle. |
-| Screen lock removed from the phone after turning the setting on | Lock screen asks for the Supabase account password (re-authenticate), then offers to turn the app lock off. It never opens without a check. |
+| Screen lock removed from the phone after turning the setting on (or, in a browser, the platform authenticator gone) | Lock screen asks for the Supabase account password (checked with a throwaway client, so the app's session is untouched), then offers to turn the app lock off. It never opens without a check. |
 | No screen lock on the phone | Settings toggle is disabled with the text "Set up a screen lock on this phone first." |
 
 Timeout choices: Immediately, 1 minute, 5 minutes (default), 15 minutes.
@@ -86,7 +86,9 @@ Rules:
 - Bank windows: while `isRefreshRunning`, bank WebViews may be on screen above the app. They are covered only by FLAG_SECURE for thumbnails and screenshots. This is why the lock is deferred rather than drawn underneath them.
 - On unlock success: `unlocked`, `hiddenAt = null`.
 - Auto-prompt: on entering `locked`, call `authenticate()` once after the overlay paints (`requestAnimationFrame`). On cancel, wait for the Unlock button. Do not loop.
-- Sign out button on the lock screen calls the existing Supabase sign-out; that clears the lock as the tree unmounts.
+- Sign out button on the lock screen signs out this device's session; the sign-in page is not locked while signed out.
+- Identity: any change to a signed-in user id (a sign-in after a sign-out, another account, a session that comes back by itself) locks. A sign-in never opens the lock; only the prompt, or the account password when the prompt cannot work (no screen lock, no platform authenticator), does. (Implementation, 2026-12-09: a sign-in-opens-the-lock exemption was tried and removed after three review rounds found ways to open it with a session that appeared by itself.)
+- While locked, the native bank page of a finished refresh is hidden (a native view cannot be covered by the HTML lock).
 
 ### 3.5 Recent apps and FLAG_SECURE (kupraki's requirement)
 

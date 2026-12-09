@@ -21,6 +21,7 @@ import {
 } from '@/lib/refresh/hosts';
 import type { BankPageProps, RefreshPlatform } from './deps';
 import { createScreenHolder, getScreenAwakePlugin, type ScreenAwakePlugin } from './screen-awake';
+import { isAppCovered, subscribeAppCovered } from '@/lib/app-lock/lock-cover';
 
 export const ANDROID_DEVICE = 'Android app';
 export const ANDROID_ADAPTERS: readonly BankAdapter[] = [pnbAdapter, hdfcAdapter];
@@ -173,7 +174,8 @@ function makeBankPage(getHost: () => PlacedBankHost | null): ComponentType<BankP
         raf = 0;
         const h = getHost();
         if (!live || !h) return;
-        const r = visibleRect(el);
+        // Under the app lock the native page is hidden: an HTML lock screen cannot cover it.
+        const r = isAppCovered() ? null : visibleRect(el);
         const key = r ? JSON.stringify(r) : 'hidden';
         if (key === last) return;
         last = key;
@@ -190,8 +192,15 @@ function makeBankPage(getHost: () => PlacedBankHost | null): ComponentType<BankP
       window.addEventListener('resize', schedule);
       const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
       ro?.observe(el);
+      // Hidden at once when the app lock comes up, not on the next poll.
+      const offCover = subscribeAppCovered(() => {
+        if (raf) cancelAnimationFrame(raf);
+        raf = 0;
+        place();
+      });
       return () => {
         live = false;
+        offCover();
         if (raf) cancelAnimationFrame(raf);
         clearInterval(timer);
         window.removeEventListener('scroll', schedule, true);
