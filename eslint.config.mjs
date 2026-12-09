@@ -23,6 +23,8 @@ const config = [
       "android/**/build/**",
       "android/.gradle/**",
       "android/app/src/main/assets/**",
+      // Phase 1 app-lock investigation scripts, not app source.
+      "docs/app-lock/evidence/**",
       "android/capacitor-cordova-android-plugins/**",
     ],
   },

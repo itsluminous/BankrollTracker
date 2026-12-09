@@ -1,0 +1,7 @@
+REVEALS  | desktop browser (pointer: fine)
+REVEALS  | phone, plain-HTTP (not secure context)
+REVEALS  | phone WebView, no PublicKeyCredential
+REVEALS  | phone WebView, no platform authenticator (UVPAA false)
+REVEALS  | phone, create() rejects SecurityError (rpId not allowed)
+STAYS HIDDEN  | phone, user cancels prompt (NotAllowedError)
+REVEALS  | phone, user passes prompt
