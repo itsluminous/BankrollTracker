@@ -61,6 +61,11 @@ import java.util.Map;
  *   main-frame request including form POSTs, refused before it leaves the
  *   phone) and onPageStarted (anything that still committed, such as a
  *   redirect), which stops it and shows about:blank.
+ * - A refused main-frame load to one of the session's maintenance pages (the bank's
+ *   own "down for maintenance" page, outside its origins: setScope) marks the
+ *   window: every later read or action there fails BANK_MAINTENANCE, and
+ *   windows() reports it (a flag, never the URL), so the login stops as the
+ *   bank being down instead of as an unexpected site.
  * - Values passed to fill are never logged, stored in a field, or returned.
  * - A page alert() blocks the page's script, and every read, until it is dismissed. During a
  *   login session the app accepts by itself only a known bank notice from that bank's origin
@@ -163,6 +168,8 @@ public final class BankWebViewController {
         final WebView view;
         /** The page showed an alert, confirm or prompt the app did not accept: nothing more runs here. */
         boolean pageDialog;
+        /** A redirect of this window to a maintenance page was refused: the bank is down, nothing more runs here. */
+        boolean maintenance;
         /**
          * Scripts running in this window whose answer has not come back. A dialog the app leaves to the
          * person blocks the page's script (a click or fill can raise one), so they are failed PAGE_DIALOG
@@ -214,11 +221,26 @@ public final class BankWebViewController {
         notices = p;
     }
 
-    /** True (and `r` failed PAGE_DIALOG) when the window showed a dialog the app did not accept. */
-    private static boolean refusedForDialog(Win w, Result r) {
-        if (w == null || !w.pageDialog) return false;
+    /**
+     * True (and `r` failed) when nothing more may run in the window: BANK_MAINTENANCE when a redirect
+     * of it to a maintenance page was refused, PAGE_DIALOG when it showed a dialog the app did not accept.
+     */
+    private static boolean refusedHere(Win w, Result r) {
+        if (w == null) return false;
+        if (w.maintenance) {
+            r.fail(Codes.BANK_MAINTENANCE);
+            return true;
+        }
+        if (!w.pageDialog) return false;
         r.fail(Codes.PAGE_DIALOG);
         return true;
+    }
+
+    /** A main-frame load of this window was refused: marks it when the URL is a maintenance page. Main thread. */
+    private void refusedLoad(String windowId, String url) {
+        if (!scope.isMaintenancePage(url)) return;
+        Win w = find(windowId);
+        if (w != null) w.maintenance = true;
     }
 
     // ---- scope and navigation -------------------------------------------------------
@@ -235,9 +257,14 @@ public final class BankWebViewController {
      * profile could not be created (a later login may succeed).
      */
     public void setScope(List<String> origins, Result r) {
+        setScope(origins, Collections.<String>emptyList(), r);
+    }
+
+    /** As {@link #setScope(List, Result)}, with the bank's maintenance pages (see {@link OriginPolicy#of(List, List)}). */
+    public void setScope(List<String> origins, List<String> maintenancePages, Result r) {
         final OriginPolicy next;
         try {
-            next = OriginPolicy.of(origins);
+            next = OriginPolicy.of(origins, maintenancePages);
         } catch (IllegalArgumentException e) {
             r.fail(Codes.BAD_ARGUMENT);
             return;
@@ -287,7 +314,7 @@ public final class BankWebViewController {
             return;
         }
         final Win target = w;
-        if (refusedForDialog(target, r)) return;
+        if (refusedHere(target, r)) return;
         if (target == null || !target.state.matchesNative(guard, target.view.getUrl(), scope)) {
             r.fail(Codes.PAGE_CHANGED);
             return;
@@ -341,7 +368,7 @@ public final class BankWebViewController {
             r.fail(Codes.NO_WINDOW);
             return;
         }
-        if (refusedForDialog(w, r)) return;
+        if (refusedHere(w, r)) return;
         final String url = urlOf(w);
         final String loadId = w.state.loadId();
         final int navSeq = w.state.navSeq();
@@ -404,6 +431,8 @@ public final class BankWebViewController {
             m.put("loadId", w.state.loadId());
             m.put("navSeq", w.state.navSeq());
             m.put("focused", w.state.id.equals(focusedId));
+            // A flag only: the refused URL never leaves native.
+            if (w.maintenance) m.put("maintenance", true);
             list.add(m);
         }
         Map<String, Object> out = new HashMap<>();
@@ -443,7 +472,7 @@ public final class BankWebViewController {
             return;
         }
         Win w = focused();
-        if (refusedForDialog(w, r)) return;
+        if (refusedHere(w, r)) return;
         if (w == null || !w.state.matches(guard, w.view.getUrl(), scope)) {
             r.fail(Codes.PAGE_CHANGED);
             return;
@@ -468,7 +497,7 @@ public final class BankWebViewController {
             return;
         }
         Win w = focused();
-        if (refusedForDialog(w, r)) return;
+        if (refusedHere(w, r)) return;
         if (w == null || !w.state.matches(guard, w.view.getUrl(), scope)) {
             r.fail(Codes.PAGE_CHANGED);
             return;
@@ -594,7 +623,7 @@ public final class BankWebViewController {
             r.fail(Codes.NO_WINDOW);
             return;
         }
-        if (refusedForDialog(w, r)) return;
+        if (refusedHere(w, r)) return;
         final String url = urlOf(w);
         final String loadId = w.state.loadId();
         final String token = w.state.docToken(loadId);
@@ -1186,6 +1215,7 @@ public final class BankWebViewController {
             if (OriginPolicy.isBlank(url) || scope.allows(url)) return false;
             // A refused redirect ends the request that was in flight.
             if (request.isRedirect()) state.navigationEnded();
+            refusedLoad(state.id, url);
             emit("navigationBlocked", state.id);
             return true;
         }
@@ -1197,7 +1227,10 @@ public final class BankWebViewController {
                 String url = request.getUrl().toString();
                 if (!OriginPolicy.isBlank(url)) {
                     if (!scope.allows(url)) {
-                        main.post(() -> emit("navigationBlocked", state.id));
+                        main.post(() -> {
+                            refusedLoad(state.id, url);
+                            emit("navigationBlocked", state.id);
+                        });
                         return refused();
                     }
                     state.navigationRequested(System.currentTimeMillis());
@@ -1211,6 +1244,7 @@ public final class BankWebViewController {
             if (!OriginPolicy.isBlank(url) && !scope.allows(url)) {
                 view.stopLoading();
                 state.navigationEnded();
+                refusedLoad(state.id, url);
                 emit("navigationBlocked", state.id);
                 view.loadUrl("about:blank");
                 return;

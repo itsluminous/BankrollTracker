@@ -11,18 +11,26 @@ import java.util.Set;
 /**
  * The set of exact https origins a bank adapter declared. The bank WebView
  * loads a main-frame page only when its origin is in this set, and injects
- * script only into a page whose origin is in it. Pure Java (no android.*),
- * so it runs in JVM unit tests.
+ * script only into a page whose origin is in it. It also holds the bank's
+ * maintenance pages (outside the origins): a refused redirect to one marks
+ * its window, so the login stops as the bank being down. Pure Java (no
+ * android.*), so it runs in JVM unit tests.
  */
 public final class OriginPolicy {
 
     /** Refuses everything; the state before the engine opens a bank. */
-    public static final OriginPolicy NONE = new OriginPolicy(Collections.<String>emptySet());
+    public static final OriginPolicy NONE = new OriginPolicy(Collections.<String>emptySet(), Collections.<String>emptySet());
+
+    /** At most this many maintenance pages per bank. */
+    static final int MAX_MAINTENANCE_PAGES = 8;
 
     private final Set<String> origins;
+    /** The maintenance pages, each as its canonical origin followed by its raw path. */
+    private final Set<String> maintenance;
 
-    private OriginPolicy(Set<String> origins) {
+    private OriginPolicy(Set<String> origins, Set<String> maintenance) {
         this.origins = origins;
+        this.maintenance = maintenance;
     }
 
     /**
@@ -33,6 +41,34 @@ public final class OriginPolicy {
      * @throws IllegalArgumentException if any entry is not.
      */
     public static OriginPolicy of(List<String> declared) {
+        return of(declared, Collections.<String>emptyList());
+    }
+
+    /**
+     * As {@link #of(List)}, with the bank's maintenance pages: each an https URL
+     * on an origin outside `declared`, with a path and no query, fragment or
+     * user info, at most {@link #MAX_MAINTENANCE_PAGES}.
+     *
+     * @throws IllegalArgumentException if an origin or a maintenance page is not valid.
+     */
+    public static OriginPolicy of(List<String> declared, List<String> maintenancePages) {
+        OriginPolicy base = originsOnly(declared);
+        if (maintenancePages == null || maintenancePages.size() > MAX_MAINTENANCE_PAGES) {
+            throw new IllegalArgumentException("maintenancePages");
+        }
+        Set<String> pages = new LinkedHashSet<>();
+        for (String p : maintenancePages) {
+            String key = pageKey(p);
+            // The exact page only: written in canonical form, and on a site the bank's pages never load from.
+            if (key == null || !key.equals(p) || base.origins.contains(originOf(p))) {
+                throw new IllegalArgumentException("maintenancePages");
+            }
+            pages.add(key);
+        }
+        return new OriginPolicy(base.origins, Collections.unmodifiableSet(pages));
+    }
+
+    private static OriginPolicy originsOnly(List<String> declared) {
         if (declared == null || declared.isEmpty() || declared.size() > 16) {
             throw new IllegalArgumentException("origins");
         }
@@ -44,7 +80,14 @@ public final class OriginPolicy {
             }
             set.add(canonical);
         }
-        return new OriginPolicy(Collections.unmodifiableSet(set));
+        return new OriginPolicy(Collections.unmodifiableSet(set), Collections.<String>emptySet());
+    }
+
+    /** True when the URL is one of the maintenance pages (same origin and path; query and fragment ignored). */
+    public boolean isMaintenancePage(String url) {
+        if (maintenance.isEmpty()) return false;
+        String key = pageKey(url);
+        return key != null && maintenance.contains(key);
     }
 
     public boolean allows(String url) {
@@ -95,6 +138,22 @@ public final class OriginPolicy {
         if (port == 0 || port > 65535) return null;
         String h = host.toLowerCase(Locale.ROOT);
         return (port == -1 || port == 443) ? "https://" + h : "https://" + h + ":" + port;
+    }
+
+    /**
+     * The URL's canonical https origin followed by its raw path ("/" when it has none), or null when
+     * it has no such origin (see {@link #originOf}). Query and fragment are left out.
+     */
+    static String pageKey(String url) {
+        String origin = originOf(url);
+        if (origin == null) return null;
+        final String path;
+        try {
+            path = new URI(url).getRawPath();
+        } catch (URISyntaxException e) {
+            return null;
+        }
+        return origin + (path == null || path.isEmpty() ? "/" : path);
     }
 
     /** about:blank is where a new window starts before the page loads its target. */

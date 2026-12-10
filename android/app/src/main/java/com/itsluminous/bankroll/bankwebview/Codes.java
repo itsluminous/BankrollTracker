@@ -28,6 +28,8 @@ public final class Codes {
     public static final String SESSION_FAILED = "SESSION_FAILED";
     /** The page showed an alert, confirm or prompt the app did not accept; nothing more runs in that window. */
     public static final String PAGE_DIALOG = "PAGE_DIALOG";
+    /** The window's page was redirected to one of the bank's maintenance pages and it was refused; nothing more runs there. */
+    public static final String BANK_MAINTENANCE = "BANK_MAINTENANCE";
     public static final String SMS_UNAVAILABLE = "SMS_UNAVAILABLE";
     public static final String SMS_DECLINED = "SMS_DECLINED";
     public static final String SMS_TIMEOUT = "SMS_TIMEOUT";

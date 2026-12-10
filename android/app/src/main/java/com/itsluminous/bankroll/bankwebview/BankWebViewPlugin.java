@@ -81,13 +81,16 @@ public class BankWebViewPlugin extends Plugin {
     @PluginMethod
     public void setScope(PluginCall call) {
         final List<String> origins;
+        final List<String> maintenancePages;
         try {
             origins = strings(call.getArray("origins"));
+            // Optional: a bank with no maintenance pages sends none.
+            maintenancePages = call.getData().has("maintenancePages") ? strings(call.getArray("maintenancePages")) : new ArrayList<String>();
         } catch (Args.BadArgument e) {
             call.reject(Codes.BAD_ARGUMENT, Codes.BAD_ARGUMENT);
             return;
         }
-        onMain(call, () -> controller.setScope(origins, reply(call)));
+        onMain(call, () -> controller.setScope(origins, maintenancePages, reply(call)));
     }
 
     @PluginMethod
