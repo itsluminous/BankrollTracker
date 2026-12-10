@@ -2,12 +2,14 @@
  * PNB's Retail login URL answered with a server redirect to PNB's maintenance page
  * (https://netbanking.netpnb.com/error/MaintenancePage.html), as an anonymous GET of the
  * adapter's LOGIN_URL showed on 2026-12-10 between 05:19 and 05:28 IST. That site is outside
- * the adapter's origins, so the phone refuses the redirect (BankWebViewController's Client).
- * What the window then reports depends on where WebView refuses it, so each case is run:
- * - stays: refused before anything committed (shouldOverrideUrlLoading / shouldInterceptRequest),
- *   the window keeps the login URL with no document;
- * - blank: committed and recovered by onPageStarted (stopLoading, then about:blank);
- * - committed: the window shows the maintenance site (the guard of last resort is the engine).
+ * the adapter's origins, so the phone refuses the redirect (BankWebViewController's Client). This
+ * test runs the engine on each window state a refusal can leave. It does not show which one the
+ * phone leaves (that needs the device or an instrumented test); the native method named for each
+ * is the one expected to produce it:
+ * - stays: the login URL with no document (a refusal before anything committed, as by
+ *   shouldOverrideUrlLoading or shouldInterceptRequest);
+ * - blank: about:blank (onPageStarted's stopLoading, then about:blank);
+ * - committed: the maintenance site itself (if the native guards missed it; the engine's own check).
  * In every case the login must stop before anything is typed or tapped, as kupraki saw ("fails to
  * open login page, forget entering credentials"). A control case serves PNB's real User ID page at
  * the same URL from the same host, so "nothing typed" is the redirect's doing, not an empty rig.
@@ -69,8 +71,8 @@ describe('PNB login URL redirected to the maintenance page', () => {
   });
 
   it.each([
-    ['stays: refused before it committed, the window keeps the login URL with no page', 'stays', 'layout_changed'],
-    ['blank: committed, then onPageStarted loaded about:blank', 'blank', 'unexpected_origin'],
+    ['stays: the window keeps the login URL with no page', 'stays', 'layout_changed'],
+    ['blank: the window shows about:blank', 'blank', 'unexpected_origin'],
     ['committed: the window shows the maintenance site', 'committed', 'unexpected_origin'],
   ] as const)('%s (%s): the login stops as %s', async (_name, landing, code) => {
     const r = rig(landing);
