@@ -178,10 +178,14 @@ describe('isMaintenancePage', () => {
   it('matches on https origin and path, ignoring the query and fragment', () => {
     expect(isMaintenancePage(a, MAINTENANCE)).toBe(true);
     expect(isMaintenancePage(a, `${MAINTENANCE}?from=iretail#top`)).toBe(true);
+    // The host is compared in its canonical (lower-case) form, as is the default port.
     expect(isMaintenancePage(a, 'https://NETBANKING.netpnb.com/error/MaintenancePage.html')).toBe(true);
+    expect(isMaintenancePage(a, 'https://netbanking.netpnb.com:443/error/MaintenancePage.html')).toBe(true);
   });
   it('does not match another path, host, scheme or a malformed URL', () => {
     expect(isMaintenancePage(a, 'https://netbanking.netpnb.com/error/Other.html')).toBe(false);
+    // Only the exact page: a trailing slash is another path.
+    expect(isMaintenancePage(a, `${MAINTENANCE}/`)).toBe(false);
     expect(isMaintenancePage(a, 'https://evil.example/error/MaintenancePage.html')).toBe(false);
     expect(isMaintenancePage(a, 'http://netbanking.netpnb.com/error/MaintenancePage.html')).toBe(false);
     expect(isMaintenancePage(a, 'about:blank')).toBe(false);

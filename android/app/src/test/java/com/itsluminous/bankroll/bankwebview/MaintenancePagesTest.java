@@ -28,6 +28,8 @@ public class MaintenancePagesTest {
     public void doesNotMatchAnythingElse() {
         assertFalse(SCOPE.isMaintenancePage("https://netbanking.netpnb.com/error/Other.html"));
         assertFalse(SCOPE.isMaintenancePage("https://netbanking.netpnb.com/error/maintenancepage.html"));
+        // Only the exact page: a trailing slash is another path.
+        assertFalse(SCOPE.isMaintenancePage(PAGE + "/"));
         assertFalse(SCOPE.isMaintenancePage("https://evil.example/error/MaintenancePage.html"));
         assertFalse(SCOPE.isMaintenancePage("http://netbanking.netpnb.com/error/MaintenancePage.html"));
         assertFalse(SCOPE.isMaintenancePage("about:blank"));
@@ -54,6 +56,7 @@ public class MaintenancePagesTest {
             "https://netbanking.netpnb.com/error/MaintenancePage.html?x=1",
             "https://netbanking.netpnb.com/error/MaintenancePage.html#x",
             "https://user@netbanking.netpnb.com/error/MaintenancePage.html",
+            // Not written in canonical form (an upper-case host still matches at run time; see above).
             "https://NETBANKING.netpnb.com/error/MaintenancePage.html",
             "https://netbanking.netpnb.com",
             "https://iretail.pnb.bank.in/error/MaintenancePage.html",

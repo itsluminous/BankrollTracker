@@ -236,7 +236,11 @@ public final class BankWebViewController {
         return true;
     }
 
-    /** A main-frame load of this window was refused: marks it when the URL is a maintenance page. Main thread. */
+    /**
+     * A main-frame load of this window was refused: marks it when the URL is a maintenance page. Main thread.
+     * Safe when posted late: window ids are never reused (seq only grows), so a window closed since is not
+     * found, and the URL is checked against the scope open now.
+     */
     private void refusedLoad(String windowId, String url) {
         if (!scope.isMaintenancePage(url)) return;
         Win w = find(windowId);
