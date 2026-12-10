@@ -32,20 +32,37 @@ export interface PreviewScenario {
   landing?: string;
   /** Logins whose stored password the synthetic bank refuses. */
   wrongPasswordFor?: string[];
+  /** The maintenance bank's login page is sent to its maintenance page (the host refuses it). */
+  maintenance?: boolean;
 }
 
 /** The example bank as a stand-in for PNB's attempt-lock limit (3), for the blocked-login scenes. */
 export const PREVIEW_LOCKING_BANK: BankAdapter = { ...exampleAdapter, bank: 'EXAMPLE_LOCKING', displayName: 'PNB', loginAttemptLimit: 3 };
 
-/** `locking`: the PNB login uses PREVIEW_LOCKING_BANK. */
-export function previewLogins(locking = false): LoginTarget[] {
+/** A bank whose login page its server sends to its maintenance page (scene 'maintenance'). */
+export const PREVIEW_MAINTENANCE_BANK: BankAdapter = {
+  ...exampleAdapter,
+  bank: 'EXAMPLE_MAINTENANCE',
+  displayName: 'PNB',
+  loginUrl: 'https://bank.example/login?bank=down',
+  maintenancePages: ['https://maintenance.example/down.html'],
+};
+
+/** `locking`: the PNB login uses PREVIEW_LOCKING_BANK; `maintenance`: PREVIEW_MAINTENANCE_BANK. */
+export function previewLogins(locking = false, maintenance = false): LoginTarget[] {
   const accounts = (id: string) => [
     { id: `${id}-acc-1234`, kind: 'savings' as const, last4: '1234', hasFds: true },
     { id: `${id}-acc-5678`, kind: 'current' as const, last4: '5678', hasFds: false },
   ];
   return [
     { id: 'login-hdfc', bank: 'EXAMPLE', label: 'HDFC - User1', loginMode: 'auto', accounts: accounts('login-hdfc') },
-    { id: 'login-pnb', bank: locking ? PREVIEW_LOCKING_BANK.bank : 'EXAMPLE', label: 'PNB - User3', loginMode: 'auto', accounts: accounts('login-pnb') },
+    {
+      id: 'login-pnb',
+      bank: locking ? PREVIEW_LOCKING_BANK.bank : maintenance ? PREVIEW_MAINTENANCE_BANK.bank : 'EXAMPLE',
+      label: 'PNB - User3',
+      loginMode: 'auto',
+      accounts: accounts('login-pnb'),
+    },
   ];
 }
 
@@ -103,7 +120,13 @@ export function previewHost(clock: FakeClock, pages: Record<string, FakePage>, l
   }
   const fixed: Record<string, typeof CREDS> = {};
   for (const l of logins) fixed[l.id] = sc.wrongPasswordFor?.includes(l.id) ? { ...CREDS, password: 'SENTINEL-WRONG-0000' } : CREDS;
-  const host = new FakeHost({ pages, clicks, secrets: secrets ?? fixedSecrets(fixed), clock });
+  const host = new FakeHost({
+    pages,
+    clicks,
+    secrets: secrets ?? fixedSecrets(fixed),
+    clock,
+    maintenanceRedirects: sc.maintenance ? [PREVIEW_MAINTENANCE_BANK.loginUrl] : [],
+  });
   const capture = host.captureRect.bind(host);
   host.captureRect = async (selector, signal) => {
     await capture(selector, signal);

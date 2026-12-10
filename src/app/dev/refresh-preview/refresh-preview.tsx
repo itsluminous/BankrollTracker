@@ -26,7 +26,7 @@ import { RefreshIconButton } from '@/components/refresh/refresh-button';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import type { Scene } from './scene-names';
-import { PREVIEW_CODES, PREVIEW_CREDS, PREVIEW_LOCKING_BANK, previewHost, previewLogins, seedPartialRun, tick, type PreviewScenario } from './scenes';
+import { PREVIEW_CODES, PREVIEW_CREDS, PREVIEW_LOCKING_BANK, PREVIEW_MAINTENANCE_BANK, previewHost, previewLogins, seedPartialRun, tick, type PreviewScenario } from './scenes';
 import { applyPreviewTheme, type PreviewTheme } from '@/lib/dev-preview/preview-theme';
 
 
@@ -105,7 +105,7 @@ function lockAware(run: RunSecrets, lockBefore?: (ref: SecretRef) => void): Secr
 
 function makeDeps(scene: Scene, clock: FakeClock, store: MemoryRefreshStore, pages: Record<string, FakePage>, onHost: (h: FakeHost) => void, pv: PreviewVault | null): RefreshDeps {
   const locking = scene === 'blocked-offer' || scene === 'blocked-summary';
-  const logins = previewLogins(locking);
+  const logins = previewLogins(locking, scene === 'maintenance');
   if (scene === 'login') logins[0] = { ...logins[0], loginMode: 'user_types' };
   const sc: PreviewScenario =
     scene === 'security'
@@ -114,10 +114,12 @@ function makeDeps(scene: Scene, clock: FakeClock, store: MemoryRefreshStore, pag
         ? { captcha: false }
         : locking
           ? { wrongPasswordFor: ['login-pnb'] }
-          : {};
+          : scene === 'maintenance'
+            ? { maintenance: true }
+            : {};
   const platform: RefreshPlatform = {
     device: 'Preview',
-    adapters: [exampleAdapter, PREVIEW_LOCKING_BANK],
+    adapters: [exampleAdapter, PREVIEW_LOCKING_BANK, PREVIEW_MAINTENANCE_BANK],
     createHost: (secrets) => {
       // vault-locked: the person locks the vault just as the second login is about to be filled,
       // so the screenshot shows that fill refused while the first login keeps reading.
@@ -252,6 +254,9 @@ async function drive(scene: Scene, clock: FakeClock, ctl: () => RefreshControlle
     case 'security':
     case 'summary':
       await until(() => c().state.phase === 'finished', answer(['login-pnb'], ['otp', 'captcha']));
+      return;
+    case 'maintenance':
+      await until(() => c().state.phase === 'finished', answer(['login-hdfc'], ['otp', 'captcha']));
       return;
     case 'blocked-summary':
       await until(() => c().state.phase === 'finished', answer(['login-hdfc'], ['otp', 'captcha']));

@@ -23,5 +23,7 @@ export const SCENES = [
   'unlocked-progress',
   /** The vault locked during a run: later fills stop, and the dialog says so. */
   'vault-locked',
+  /** The PNB login's page was sent to the bank's maintenance page: its row says the bank is down. */
+  'maintenance',
 ] as const;
 export type Scene = (typeof SCENES)[number];
