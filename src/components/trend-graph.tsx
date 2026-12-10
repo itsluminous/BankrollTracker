@@ -51,7 +51,18 @@ const chartConfig = {
   },
 } satisfies ChartConfig
 
+/** The chart's height until its container has been measured, and its most. */
 const CHART_HEIGHT = 250
+/**
+ * The chart's height: 250 px, less in a viewport too short for the whole card (a phone in
+ * landscape), so the card header, the x-axis labels and the hint stay on screen. It never drops
+ * below 120 px. --trend-chrome is the height everything but the plot takes above and below it:
+ * the 64 px page header, the main padding (16 px, 32 px from md), the card's borders, header
+ * (72 px, 84 px from md with the zoom buttons), hint and bottom padding, plus 4 px to spare.
+ * vh is the fallback where svh is unknown; svh is the viewport with any browser toolbar showing.
+ */
+const CHART_HEIGHT_CLASSES =
+  "[--trend-chrome:204px] md:[--trend-chrome:232px] h-[clamp(120px,calc(100vh_-_var(--trend-chrome)),250px)] supports-[height:1svh]:h-[clamp(120px,calc(100svh_-_var(--trend-chrome)),250px)]"
 const MARGIN = { top: 20, right: 20, left: 20, bottom: 5 }
 const Y_AXIS_WIDTH = 50
 /** x of the plot's left edge inside the chart: the left margin plus the Y axis. */
@@ -109,6 +120,8 @@ export default function TrendGraph({ allRecords, title }: TrendGraphProps) {
     setScrollerEl(node)
   }, [])
   const [width, setWidth] = React.useState(0)
+  // The container's measured height, which CSS caps by the viewport; 0 until measured.
+  const [height, setHeight] = React.useState(0)
   // Opens at Day level with 70 px per point on every visit; not saved.
   const [zoom, setZoom] = React.useState<ZoomState>({ pxPerDay: DEFAULT_PX_PER_DAY, level: "day" })
   const [range, setRange] = React.useState("")
@@ -120,6 +133,7 @@ export default function TrendGraph({ allRecords, title }: TrendGraphProps) {
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
         setWidth(entry.contentRect.width)
+        setHeight(entry.contentRect.height)
       }
     })
 
@@ -435,7 +449,7 @@ export default function TrendGraph({ allRecords, title }: TrendGraphProps) {
       <>
         {header}
         <CardContent>
-          <div className="flex items-center justify-center h-[250px] text-muted-foreground">
+          <div className={`flex items-center justify-center ${CHART_HEIGHT_CLASSES} text-muted-foreground`}>
             {t("trend.notEnoughData")}
           </div>
         </CardContent>
@@ -447,7 +461,7 @@ export default function TrendGraph({ allRecords, title }: TrendGraphProps) {
     <>
       {header}
       <CardContent>
-        <ChartContainer ref={chartContainerRef} config={chartConfig} className="h-[250px] w-full">
+        <ChartContainer ref={chartContainerRef} config={chartConfig} className={`${CHART_HEIGHT_CLASSES} w-full`}>
           <div
             ref={scrollerRef}
             className="w-full h-full overflow-x-auto overflow-y-hidden touch-pan-x touch-pan-y outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -462,7 +476,7 @@ export default function TrendGraph({ allRecords, title }: TrendGraphProps) {
               data={chartData}
               margin={MARGIN}
               width={chartWidth}
-              height={CHART_HEIGHT}
+              height={height > 0 ? Math.floor(height) : CHART_HEIGHT}
             >
               <CartesianGrid vertical={false} strokeDasharray="3 3" />
               <XAxis

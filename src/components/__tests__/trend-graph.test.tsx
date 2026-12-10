@@ -42,10 +42,10 @@ let mockDeferChildren = false;
 jest.mock('@/components/ui/chart', () => {
   const React = jest.requireActual('react');
   return {
-    ChartContainer: React.forwardRef(function ChartContainer({ children }: { children: React.ReactNode }, ref: React.Ref<HTMLDivElement>) {
+    ChartContainer: React.forwardRef(function ChartContainer({ children, className }: { children: React.ReactNode; className?: string }, ref: React.Ref<HTMLDivElement>) {
       const [ready, setReady] = React.useState(!mockDeferChildren);
       React.useEffect(() => setReady(true), []);
-      return <div ref={ref} data-testid="chart-container">{ready ? children : null}</div>;
+      return <div ref={ref} data-testid="chart-container" className={className}>{ready ? children : null}</div>;
     }),
     ChartTooltipContent: ({ formatter }: { formatter: (value: number, name: string, item: any) => React.ReactNode }) => (
       <div data-testid="chart-tooltip-content">
@@ -302,6 +302,48 @@ describe('TrendGraph', () => {
     expect(zoomFrom(3990, zoomOut)).toBeCloseTo(245); // at the newest end; now at Week
     expect(zoomFrom(3950, zoomIn)).toBeCloseTo(285); // newest still on screen: 4235 - 3950 = 285 <= 300
     expect(zoomFrom(100, zoomOut)).toBeGreaterThan(300); // far from the end: the centre date is kept
+  });
+
+  describe('height in a short viewport', () => {
+    /** A ResizeObserver that reports the given content box as soon as it observes. */
+    const measureAs = (width: number, height: number) => {
+      global.ResizeObserver = jest.fn().mockImplementation((cb: ResizeObserverCallback) => ({
+        observe: jest.fn(() => cb([{ contentRect: { width, height } } as ResizeObserverEntry], {} as ResizeObserver)),
+        unobserve: jest.fn(),
+        disconnect: jest.fn(),
+      }));
+    };
+
+    it('draws the chart at the height its container measures', () => {
+      measureAs(658, 156);
+      render(<TrendGraph allRecords={longRecords} />);
+      expect(mockProps.LineChart.height).toBe(156);
+    });
+
+    it('draws the chart 250 px high until the container has been measured', () => {
+      render(<TrendGraph allRecords={longRecords} />);
+      expect(mockProps.LineChart.height).toBe(250);
+    });
+
+    it('caps the chart height by the viewport, at most 250 px, so the card fits a landscape phone', () => {
+      render(<TrendGraph allRecords={longRecords} />);
+      const classes = screen.getByTestId('chart-container').className.split(' ');
+      // The space the page header, the main padding and the card take besides the plot: 204 px on phones, 232 px from 768 px.
+      expect(classes).toEqual(expect.arrayContaining([
+        '[--trend-chrome:204px]',
+        'md:[--trend-chrome:232px]',
+        'h-[clamp(120px,calc(100vh_-_var(--trend-chrome)),250px)]',
+        'supports-[height:1svh]:h-[clamp(120px,calc(100svh_-_var(--trend-chrome)),250px)]',
+      ]));
+      expect(classes).not.toContain('h-[250px]');
+    });
+
+    it('sizes the "Not enough data" box by the same rule', () => {
+      render(<TrendGraph allRecords={[]} />);
+      const box = screen.getByText('Not enough data to display a trend.');
+      expect(box.className).toContain('h-[clamp(120px,calc(100vh_-_var(--trend-chrome)),250px)]');
+      expect(box.className).not.toContain('h-[250px]');
+    });
   });
 
   it('hides the value labels when points are closer than 60 px', () => {
