@@ -82,7 +82,7 @@ npm run typecheck
 ## Core Features
 
 -   **Calendar View**: A clean calendar interface to select dates and see which days have recorded data at a glance.
--   **Trend Graph**: Visualize your total balance over time with a dynamic graph that automatically adjusts its granularity (daily, weekly, monthly) based on the available screen space.
+-   **Trend Graph**: Visualize your total balance over time. Pinch with two fingers, ctrl+scroll or pinch the trackpad, or use the zoom buttons on desktop, to zoom between day, week, month and year. A week, month or year shows its closing balance, the last record in that period; a badge in the card header names the level and the dates on screen.
 -   **Daily View Layout**: A detailed daily view that displays account and Fixed Deposit (FD) details in collapsible, easy-to-read sections.
 -   **Data Entry Form**: An intuitive form for entering your financial data. It comes pre-filled with the previous day's data to speed up entry and includes validation for matured FDs.
 -   **Responsive Design**: A clean and modern UI that works seamlessly on both desktop and mobile devices.

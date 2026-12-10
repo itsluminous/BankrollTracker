@@ -15,6 +15,8 @@
  *     calendar       - the date picker dialog open
  *     db-unavailable - the screen shown when the database cannot be reached
  *   &toast=success|error  - also show a toast as the app shows one
+ *   &history=long         - with view=trend: about two years of synthetic days,
+ *                           with skipped days and a 26-day gap, for the zoom levels
  */
 import * as React from 'react';
 import { useSearchParams } from 'next/navigation';
@@ -62,11 +64,26 @@ function recordFor(date: Date, drift: number): DailyRecord {
 const RECORD = recordFor(DAY, 0);
 const HISTORY: DailyRecord[] = Array.from({ length: 24 }, (_, i) => recordFor(addDays(DAY, i - 23), Math.round(Math.sin(i / 3) * 6 + i / 2)));
 
+/** About two years ending at DAY: roughly one day in five skipped, and no record 8 Jun - 3 Jul 2025. */
+const LONG_HISTORY: DailyRecord[] = (() => {
+  const out: DailyRecord[] = [];
+  const first = new Date(2025, 0, 1);
+  const gapStart = new Date(2025, 5, 8).getTime();
+  const gapEnd = new Date(2025, 6, 3).getTime();
+  for (let i = 0, d = first; d.getTime() <= DAY.getTime(); i += 1, d = addDays(first, i)) {
+    const skipped = (i * 7919) % 11 < 2;
+    if (skipped || (d.getTime() >= gapStart && d.getTime() <= gapEnd)) continue;
+    out.push(recordFor(d, Math.round(Math.sin(i / 9) * 8 + i / 12)));
+  }
+  return out;
+})();
+
 function DashboardPreview() {
   const params = useSearchParams();
   const theme = previewTheme(params.get('theme'));
   const view = params.get('view') ?? 'day';
   const toastKind = params.get('toast');
+  const history = params.get('history') === 'long' ? LONG_HISTORY : HISTORY;
   const isMobile = useIsMobile();
   const { toast } = useToast();
   const [calendarOpen, setCalendarOpen] = React.useState(view === 'calendar');
@@ -100,12 +117,7 @@ function DashboardPreview() {
       <main className="flex flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
         {view === 'trend' ? (
           <Card>
-            <CardHeader>
-              <CardTitle>Balance Trend</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <TrendGraph allRecords={HISTORY} />
-            </CardContent>
+            <TrendGraph title="Balance Trend" allRecords={history} />
           </Card>
         ) : (
           <Card>

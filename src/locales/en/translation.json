@@ -476,5 +476,25 @@
     "offerOffWeb": "The desktop lock needs this computer's fingerprint, face or PIN. Turn it off?",
     "turnOff": "Turn off",
     "keepOn": "Keep on"
+  },
+  "trend": {
+    "level": {
+      "day": "Day",
+      "week": "Week",
+      "month": "Month",
+      "year": "Year"
+    },
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "toDate": "to date",
+    "weekOf": "Week of {{date}}",
+    "closing": "closing, {{date}}",
+    "lowHigh": "low {{low}} · high {{high}}",
+    "records_one": "{{count}} record",
+    "records_other": "{{count}} records",
+    "hintTouch": "Pinch to zoom · swipe to scroll",
+    "hintDesktop": "Ctrl + scroll or pinch the trackpad to zoom",
+    "chartLabel": "Balance trend chart. Plus and minus keys zoom.",
+    "notEnoughData": "Not enough data to display a trend."
   }
 }

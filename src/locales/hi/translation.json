@@ -290,5 +290,25 @@
       "summary": "Summary",
       "closeLabel": "Close the refresh"
     }
+  },
+  "trend": {
+    "level": {
+      "day": "दिन",
+      "week": "सप्ताह",
+      "month": "महीना",
+      "year": "वर्ष"
+    },
+    "zoomIn": "ज़ूम इन",
+    "zoomOut": "ज़ूम आउट",
+    "toDate": "अब तक",
+    "weekOf": "{{date}} का सप्ताह",
+    "closing": "समापन, {{date}}",
+    "lowHigh": "न्यूनतम {{low}} · अधिकतम {{high}}",
+    "records_one": "{{count}} रिकॉर्ड",
+    "records_other": "{{count}} रिकॉर्ड",
+    "hintTouch": "ज़ूम के लिए पिंच करें · स्क्रॉल के लिए स्वाइप करें",
+    "hintDesktop": "ज़ूम के लिए Ctrl + स्क्रॉल करें या ट्रैकपैड पर पिंच करें",
+    "chartLabel": "बैलेंस ट्रेंड चार्ट। प्लस और माइनस कुंजियाँ ज़ूम करती हैं।",
+    "notEnoughData": "ट्रेंड दिखाने के लिए पर्याप्त डेटा नहीं है।"
   }
 }

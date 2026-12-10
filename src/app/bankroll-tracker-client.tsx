@@ -60,6 +60,8 @@ export default function BankrollTrackerClient() {
   // If loading hangs (e.g., paused Supabase project), detect it and show a note
   const watchdogUnavailable = useSupabaseWatchdog(loading);
   const { toast } = useToast();
+  // A stable list, so the trend graph does not rebuild its periods on every re-render of this screen.
+  const trendRecords = React.useMemo(() => Object.values(data), [data]);
 
   const urlDateStr = searchParams.get("date");
   const date = urlDateStr && isValid(parseISO(urlDateStr)) ? parseISO(urlDateStr) : undefined;
@@ -264,16 +266,18 @@ export default function BankrollTrackerClient() {
           </div>
         ) : (
           <Card>
-            <CardHeader>
-              <CardTitle>{t('bankroll.balanceTrend')}</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {loading ? (
-                <Skeleton className="h-[600px] w-full" />
-              ) : (
-                <TrendGraph allRecords={Object.values(data)} />
-              )}
-            </CardContent>
+            {loading ? (
+              <>
+                <CardHeader>
+                  <CardTitle>{t('bankroll.balanceTrend')}</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <Skeleton className="h-[600px] w-full" />
+                </CardContent>
+              </>
+            ) : (
+              <TrendGraph title={t('bankroll.balanceTrend')} allRecords={trendRecords} />
+            )}
           </Card>
         )}
       </main>
