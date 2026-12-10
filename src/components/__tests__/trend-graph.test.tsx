@@ -332,17 +332,24 @@ describe('TrendGraph', () => {
       expect(classes).toEqual(expect.arrayContaining([
         '[--trend-chrome:204px]',
         'md:[--trend-chrome:232px]',
-        'h-[clamp(120px,calc(100vh_-_var(--trend-chrome)),250px)]',
-        'supports-[height:1svh]:h-[clamp(120px,calc(100svh_-_var(--trend-chrome)),250px)]',
+        'h-[250px]',
+        'min-h-[80px]',
+        'max-h-[calc(100vh_-_var(--trend-chrome))]',
+        'supports-[height:1svh]:max-h-[calc(100svh_-_var(--trend-chrome))]',
       ]));
-      expect(classes).not.toContain('h-[250px]');
+    });
+
+    it('rounds a fractional measured height down so the chart never overflows its box', () => {
+      measureAs(658, 156.6);
+      render(<TrendGraph allRecords={longRecords} />);
+      expect(mockProps.LineChart.height).toBe(156);
     });
 
     it('sizes the "Not enough data" box by the same rule', () => {
       render(<TrendGraph allRecords={[]} />);
       const box = screen.getByText('Not enough data to display a trend.');
-      expect(box.className).toContain('h-[clamp(120px,calc(100vh_-_var(--trend-chrome)),250px)]');
-      expect(box.className).not.toContain('h-[250px]');
+      expect(box.className).toContain('max-h-[calc(100vh_-_var(--trend-chrome))]');
+      expect(box.className).toContain('min-h-[80px]');
     });
   });
 

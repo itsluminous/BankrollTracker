@@ -56,13 +56,16 @@ const CHART_HEIGHT = 250
 /**
  * The chart's height: 250 px, less in a viewport too short for the whole card (a phone in
  * landscape), so the card header, the x-axis labels and the hint stay on screen. It never drops
- * below 120 px. --trend-chrome is the height everything but the plot takes above and below it:
+ * below 80 px, so the card still fits a WebView about 312 px tall (a 360 px phone less its
+ * status and navigation bars). --trend-chrome is the height everything but the plot takes above and below it:
  * the 64 px page header, the main padding (16 px, 32 px from md), the card's borders, header
  * (72 px, 84 px from md with the zoom buttons), hint and bottom padding, plus 4 px to spare.
  * vh is the fallback where svh is unknown; svh is the viewport with any browser toolbar showing.
+ * The bounds are min-height and max-height, not clamp(), so a WebView without clamp() (Chrome
+ * below 79) still gets a 250 px box, as before.
  */
 const CHART_HEIGHT_CLASSES =
-  "[--trend-chrome:204px] md:[--trend-chrome:232px] h-[clamp(120px,calc(100vh_-_var(--trend-chrome)),250px)] supports-[height:1svh]:h-[clamp(120px,calc(100svh_-_var(--trend-chrome)),250px)]"
+  "[--trend-chrome:204px] md:[--trend-chrome:232px] h-[250px] min-h-[80px] max-h-[calc(100vh_-_var(--trend-chrome))] supports-[height:1svh]:max-h-[calc(100svh_-_var(--trend-chrome))]"
 const MARGIN = { top: 20, right: 20, left: 20, bottom: 5 }
 const Y_AXIS_WIDTH = 50
 /** x of the plot's left edge inside the chart: the left margin plus the Y axis. */
