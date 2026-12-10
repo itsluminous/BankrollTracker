@@ -39,7 +39,7 @@
  */
 import type { BankAdapter } from '../adapter';
 import { abortError, isAbortError, systemClock, type Clock } from '../clock';
-import { NotOnScreenError, PageChangedError, PageDialogError, PageLockError, TargetRefusedError, type ActGuard, type RefreshHost, type WaitCondition } from '../host';
+import { BankMaintenanceError, NotOnScreenError, PageChangedError, PageDialogError, PageLockError, TargetRefusedError, type ActGuard, type RefreshHost, type WaitCondition } from '../host';
 import { isSecretRef, type SecretRef, type SecretResolver } from '../secrets';
 import type { CapturedImage, PageSnapshot, WindowInfo } from '../types';
 import type { BankViewBounds, BankWebViewPlugin, NativeGuard, ViewInfo } from './bank-webview-plugin';
@@ -110,7 +110,7 @@ function codeOf(e: unknown): string {
  */
 function mapError(e: unknown): Error {
   if (isAbortError(e)) return e as Error;
-  if (e instanceof PageChangedError || e instanceof OutOfScopeError || e instanceof BankWebViewError || e instanceof TargetRefusedError || e instanceof PageLockError || e instanceof PageDialogError) return e;
+  if (e instanceof PageChangedError || e instanceof OutOfScopeError || e instanceof BankWebViewError || e instanceof TargetRefusedError || e instanceof PageLockError || e instanceof PageDialogError || e instanceof BankMaintenanceError) return e;
   const code = codeOf(e);
   if (code === 'PAGE_CHANGED') return new PageChangedError();
   if (code === 'OUT_OF_SCOPE') return new OutOfScopeError();
@@ -119,6 +119,8 @@ function mapError(e: unknown): Error {
   if (code === 'NOT_LOCKED') return new PageLockError();
   // The page showed a dialog native did not accept (only a bank's known notice is accepted).
   if (code === 'PAGE_DIALOG') return new PageDialogError();
+  // A redirect to the bank's own maintenance page was refused there: the bank's site is down.
+  if (code === 'BANK_MAINTENANCE') return new BankMaintenanceError();
   return new BankWebViewError(code);
 }
 
@@ -330,7 +332,11 @@ export class CapacitorRefreshHost implements BankRefreshHost {
       this.scope = null;
       this.blankSince.clear();
       this.lockDepth = 0;
-      await this.call(() => this.plugin.setScope({ origins: [...adapter.origins] }), signal);
+      const maintenancePages = adapter.maintenancePages ?? [];
+      await this.call(
+        () => this.plugin.setScope(maintenancePages.length > 0 ? { origins: [...adapter.origins], maintenancePages: [...maintenancePages] } : { origins: [...adapter.origins] }),
+        signal,
+      );
       this.scope = [...adapter.origins];
       try {
         await this.call(() => this.plugin.navigate({ url }), signal);
@@ -422,7 +428,15 @@ export class CapacitorRefreshHost implements BankRefreshHost {
 
   async windows(signal?: AbortSignal): Promise<WindowInfo[]> {
     const r = await this.call(() => this.plugin.windows(), signal);
-    return r.windows.map((w) => ({ id: w.id, url: w.url, title: w.title, loadId: w.loadId, navSeq: w.navSeq, focused: w.focused }));
+    return r.windows.map((w) => ({
+      id: w.id,
+      url: w.url,
+      title: w.title,
+      loadId: w.loadId,
+      navSeq: w.navSeq,
+      focused: w.focused,
+      ...(w.maintenance === true ? { maintenance: true } : {}),
+    }));
   }
 
   async focusWindow(windowId: string, signal?: AbortSignal): Promise<void> {

@@ -76,6 +76,11 @@ export interface WindowInfo {
   loadId: string;
   navSeq: number;
   focused: boolean;
+  /**
+   * Set when the host refused a redirect of this window to one of the adapter's maintenance pages
+   * (BankAdapter.maintenancePages): the bank's site is down. Absent otherwise. Never the URL itself.
+   */
+  maintenance?: boolean;
 }
 
 export interface CapturedImage {
@@ -134,6 +139,12 @@ export const ERROR_CODES = [
    * typed on that page, but the step may have submitted earlier (the attempt ledger counts it as any failure).
    */
   'page_not_loaded',
+  /**
+   * The bank's server sent its page to the bank's own maintenance page (BankAdapter.maintenancePages),
+   * which the app does not load: the bank's site is down. Recorded only before any password went in
+   * (the engine records a step that had filled one as layout_changed), so it never counts as a try.
+   */
+  'bank_maintenance',
   'no_adapter',
   'user_skipped',
   'cancelled',

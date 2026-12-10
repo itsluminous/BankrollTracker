@@ -27,6 +27,9 @@ export type NativeErrorCode =
   // The page showed an alert, confirm or prompt the app did not accept (only a bank's known notice is
   // accepted); every later read or action in that window is refused, and the engine records page_dialog and stops the login.
   | 'PAGE_DIALOG'
+  // The window's page was redirected to one of the session's maintenance pages (setScope) and the
+  // redirect was refused: the bank's site is down. Every later read or action there is refused.
+  | 'BANK_MAINTENANCE'
   | 'SMS_UNAVAILABLE'
   | 'SMS_DECLINED'
   | 'SMS_TIMEOUT'
@@ -56,6 +59,8 @@ export interface NativeWindow {
   loadId: string;
   navSeq: number;
   focused: boolean;
+  /** Present (true) only for a window whose redirect to a maintenance page was refused. */
+  maintenance?: boolean;
 }
 
 /** Native facts about the bank view: which layout the bank is likely to serve. */
@@ -91,9 +96,12 @@ export interface BankWebViewPlugin {
    * navigation sees nothing of an earlier login. The app's own WebView is never touched.
    * Rejects, with no bank open, ISOLATION_UNAVAILABLE when the phone's
    * WebView cannot keep sessions apart, or SESSION_FAILED when the new
-   * session could not be created.
+   * session could not be created. `maintenancePages` (https URLs, at most 8, outside `origins`):
+   * the bank's own maintenance pages; a refused redirect to one (same origin and path) marks its
+   * window (NativeWindow.maintenance) and every later read or action there fails BANK_MAINTENANCE.
+   * Rejected BAD_ARGUMENT when an entry is not such a URL.
    */
-  setScope(o: { origins: string[] }): Promise<void>;
+  setScope(o: { origins: string[]; maintenancePages?: string[] }): Promise<void>;
   navigate(o: { url: string; guard?: NativeGuard }): Promise<void>;
   snapshot(): Promise<NativeSnapshot>;
   /** Refused NOT_LOCKED, before anything is typed, unless the login lock is held (setLoginLock). */

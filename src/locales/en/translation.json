@@ -388,6 +388,7 @@
       "host_error": "The bank page could not be driven.",
       "page_dialog": "The bank showed a message the app does not answer by itself, so this login stopped. Read it on the bank page.",
       "page_not_loaded": "The bank's page did not finish loading within 3 minutes (its site was slow).",
+      "bank_maintenance": "The bank's internet banking is down for maintenance, so nothing was typed. Try again later.",
       "no_adapter": "This app version cannot read this bank yet.",
       "user_skipped": "Skipped.",
       "cancelled": "Stopped before it ran.",

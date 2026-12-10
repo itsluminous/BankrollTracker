@@ -118,6 +118,14 @@ export interface BankAdapter {
   /** Exact https origins the bank pages may load from. Anything else stops the step. */
   origins: readonly string[];
   loginUrl: string;
+  /**
+   * The bank's own "down for maintenance" pages, on a site outside `origins`, that its server
+   * redirects a bank page to while the site is down (PNB's login URL did on 2026-12-10). Each is
+   * an https URL; a page matches on its origin and path, not its query. The app never loads one:
+   * the redirect is refused like any other site, and the step stops as bank_maintenance instead of
+   * unexpected_origin, so the person is told the bank is down rather than that the app failed.
+   */
+  maintenancePages?: readonly string[];
   /** Layouts this adapter supports; the harness needs a fixture for every (view, layout). */
   layouts: readonly Layout[];
   /** Views this adapter recognizes; must include 'unknown'. */

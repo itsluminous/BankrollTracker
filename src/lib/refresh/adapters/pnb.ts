@@ -52,6 +52,11 @@ const RETAIL_ORIGIN = 'https://iretail.pnb.bank.in';
 /** The landing page with the link; kept so a bank redirect back to it is recognized, not refused. */
 const LANDING_ORIGIN = 'https://ibanking.pnb.bank.in';
 const ORIGINS: readonly string[] = [RETAIL_ORIGIN, LANDING_ORIGIN];
+/**
+ * PNB's maintenance page. On 2026-12-10, from at least 05:19 to 05:28 IST, an anonymous GET of
+ * LOGIN_URL answered 302 to it (its host did not even resolve); by 05:42 the login page was back.
+ */
+const MAINTENANCE_PAGES: readonly string[] = ['https://netbanking.netpnb.com/error/MaintenancePage.html'];
 /** Exactly where the landing page's "Retail Internet Banking" link points (real page, 2026-12-06). */
 const LOGIN_URL =
   `${RETAIL_ORIGIN}/corp/AuthenticationController?FORMSGROUP_ID__=AuthenticationFG&__START_TRAN_FLAG__=Y` +
@@ -380,6 +385,7 @@ export const pnbAdapter: BankAdapter = {
   displayName: 'PNB',
   origins: ORIGINS,
   loginUrl: LOGIN_URL,
+  maintenancePages: MAINTENANCE_PAGES,
   layouts: ['desktop', 'mobile'],
   // No separate CAPTCHA page (it is in the password form); one summary page serves balances and FDs.
   views: ['login', 'otp', 'home', 'accounts', 'fd_detail', 'security_prompt', 'unknown'],

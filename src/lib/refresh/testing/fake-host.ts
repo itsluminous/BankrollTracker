@@ -5,7 +5,7 @@
  */
 import type { Clock } from '../clock';
 import { abortError } from '../clock';
-import { PageChangedError, TargetRefusedError, type ActGuard, type RefreshHost, type WaitCondition } from '../host';
+import { BankMaintenanceError, PageChangedError, TargetRefusedError, type ActGuard, type RefreshHost, type WaitCondition } from '../host';
 import { isRendered, isTargetActionable } from '../dom';
 import { isSecretRef, REDACTED, type SecretRef, type SecretResolver } from '../secrets';
 import type { CapturedImage, PageSnapshot, WindowInfo } from '../types';
@@ -42,6 +42,13 @@ export interface FakeHostConfig {
   fills?: Record<string, Record<string, Transition>>;
   /** URL to final URL, for server redirects on navigate. */
   redirects?: Record<string, string>;
+  /**
+   * URLs whose load the bank's server redirected to its maintenance page and the host refused (native
+   * BANK_MAINTENANCE): the window is marked, windows() reports it, and every later snapshot, fill,
+   * click, capture or guarded navigate there throws BankMaintenanceError. With `redirects` the window
+   * also moves (about:blank: native's onPageStarted recovery); without, it keeps the URL and no page.
+   */
+  maintenanceRedirects?: string[];
   secrets: SecretResolver;
   clock: Clock;
   startUrl?: string;
@@ -84,6 +91,8 @@ interface FakeWindow {
   fields: Map<string, string>;
   /** A navigation that has started but not finished, as in a real WebView after Enter. */
   pending: { url: string; at: number } | null;
+  /** A redirect of this window to the bank's maintenance page was refused (maintenanceRedirects). */
+  maintenance: boolean;
 }
 
 const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
@@ -122,6 +131,7 @@ export class FakeHost implements RefreshHost {
   async snapshot(signal?: AbortSignal): Promise<PageSnapshot> {
     check(signal);
     const w = this.focused();
+    refuseIfMaintenance(w);
     this.log.push({ op: 'snapshot', url: w.url });
     const snap: PageSnapshot = {
       windowId: w.id,
@@ -137,6 +147,7 @@ export class FakeHost implements RefreshHost {
 
   async fill(selector: string, value: string | SecretRef, guard: ActGuard, signal?: AbortSignal): Promise<void> {
     check(signal);
+    refuseIfMaintenance(this.focused());
     this.requireElement(this.focused(), selector);
     const plain = isSecretRef(value) ? await this.cfg.secrets.resolve(value, signal) : value;
     // The guard is checked after the vault answered and right before typing, so a page change
@@ -156,6 +167,7 @@ export class FakeHost implements RefreshHost {
   async click(selector: string, guard: ActGuard, signal?: AbortSignal): Promise<void> {
     check(signal);
     const w = this.focused();
+    refuseIfMaintenance(w);
     this.checkGuard(w, guard, selector);
     this.requireElement(w, selector);
     this.lockLog.push({ op: 'click', selector, locked: this.pageLocked });
@@ -203,7 +215,10 @@ export class FakeHost implements RefreshHost {
   async navigate(url: string, guard: ActGuard | null, signal?: AbortSignal): Promise<void> {
     check(signal);
     const w = this.focused();
-    if (guard) this.checkGuard(w, guard, url);
+    if (guard) {
+      refuseIfMaintenance(w);
+      this.checkGuard(w, guard, url);
+    }
     this.log.push({ op: 'navigate', url });
     const single = this.cfg.singleUse;
     const target = single && single.urls.includes(url) && this.loadedOnce.has(url) ? single.expired : url;
@@ -251,6 +266,7 @@ export class FakeHost implements RefreshHost {
   async captureRect(selector: string, signal?: AbortSignal): Promise<CapturedImage> {
     check(signal);
     const w = this.focused();
+    refuseIfMaintenance(w);
     this.requireElement(w, selector);
     this.log.push({ op: 'captureRect', url: w.url, selector });
     return { mime: 'image/png', base64: TINY_PNG, width: 1, height: 1 };
@@ -265,6 +281,7 @@ export class FakeHost implements RefreshHost {
       navSeq: w.navSeq,
       title: this.cfg.pages[w.url]?.title ?? '',
       focused: w.id === this.focusedId,
+      ...(w.maintenance ? { maintenance: true } : {}),
     }));
   }
 
@@ -451,13 +468,15 @@ export class FakeHost implements RefreshHost {
   }
 
   private newWindow(url: string): FakeWindow {
-    const w: FakeWindow = { id: `win-${++this.seq}`, url: 'about:blank', loadId: '', navSeq: 0, overlay: '', content: null, fields: new Map(), pending: null };
+    const w: FakeWindow = { id: `win-${++this.seq}`, url: 'about:blank', loadId: '', navSeq: 0, overlay: '', content: null, fields: new Map(), pending: null, maintenance: false };
     this.wins.push(w);
     this.load(w, url);
     return w;
   }
 
   private load(w: FakeWindow, url: string): void {
+    // Like native: once a window's redirect to the maintenance page was refused, it stays marked.
+    if (this.cfg.maintenanceRedirects?.includes(url)) w.maintenance = true;
     w.url = this.cfg.redirects?.[url] ?? url;
     w.loadId = `load-${++this.seq}`;
     w.navSeq += 1;
@@ -481,6 +500,11 @@ export class FakeHost implements RefreshHost {
 
 function check(signal?: AbortSignal): void {
   if (signal?.aborted) throw abortError();
+}
+
+/** Like native: nothing more is read or done in a window sent to the bank's maintenance page. */
+function refuseIfMaintenance(w: FakeWindow): void {
+  if (w.maintenance) throw new BankMaintenanceError();
 }
 
 /** A SecretResolver over fixed test values. */

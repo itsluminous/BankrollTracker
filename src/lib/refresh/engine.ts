@@ -2,7 +2,7 @@ import type { Action, BankAdapter, FdDetailReader, FdPagePosition, FdPager, FdRo
 import { abortError, isAbortError, systemClock, type Clock } from './clock';
 import type { NeedsUserKind, RefreshEvent, RefreshEventListener, RunSummary, StepView, AccountResult } from './events';
 import { isActionable, isTargetActionable } from './dom';
-import { NotOnScreenError, PageChangedError, PageDialogError, PageLockError, TargetRefusedError, type ActGuard, type RefreshHost } from './host';
+import { BankMaintenanceError, NotOnScreenError, PageChangedError, PageDialogError, PageLockError, TargetRefusedError, type ActGuard, type RefreshHost } from './host';
 import { capAfterSecurityPrompt, effectiveLoginMode, COOL_OFF_MS } from './policy';
 import {
   attemptLimitOf,
@@ -677,11 +677,13 @@ export class RefreshEngine {
       else if (e instanceof TargetRefusedError) code = 'layout_changed';
       // The bank showed a dialog the app left to the person: the login stops (see the stop lists).
       else if (e instanceof PageDialogError) code = 'page_dialog';
+      // The bank's server sent the window to its maintenance page (refused): the bank is down.
+      else if (e instanceof BankMaintenanceError) code = 'bank_maintenance';
       else code = 'host_error';
-      // Invariant kept here, not only by the fail sites: session_open means no password went in,
-      // and attempts.ts does not count it, so a step that filled one is recorded as layout_changed,
-      // which is counted.
-      if (code === 'session_open' && (ctx.passwordCounted || ctx.credentialsFilled.has('password'))) code = 'layout_changed';
+      // Invariant kept here, not only by the fail sites: session_open and bank_maintenance mean no
+      // password went in, and attempts.ts does not count them, so a step that filled one is recorded
+      // as layout_changed, which is counted.
+      if ((code === 'session_open' || code === 'bank_maintenance') && (ctx.passwordCounted || ctx.credentialsFilled.has('password'))) code = 'layout_changed';
     } finally {
       // The step's OTP / CAPTCHA values go now, whatever happened.
       ctx.otp.lastValue = null;
@@ -1722,6 +1724,8 @@ export class RefreshEngine {
       await this.host.waitFor({ kind: 'idle' }, this.opts.settleMs, signal);
       snap = await this.snapshotLoaded(ctx, signal);
     }
+    // The bank's own maintenance page (a redirect the host let through): the bank is down.
+    if (isMaintenancePage(ctx.adapter, snap.url)) fail('bank_maintenance');
     if (!this.isAllowedUrl(ctx.adapter, snap.url)) fail('unexpected_origin');
     const page: ParsedPage = { url: snap.url, title: snap.title, doc: this.parseHtml(snap.html) };
     const c = ctx.adapter.classify(page);
@@ -1804,7 +1808,10 @@ export class RefreshEngine {
     // Native only: the old tab is not read here (user_types before login).
     await this.followNewWindows(ctx, ctx.run.signal, false);
     const wins = await this.host.windows(ctx.run.signal);
-    return wins.find((w) => w.focused)?.url ?? null;
+    const focused = wins.find((w) => w.focused);
+    // The host refused a redirect to the bank's maintenance page there (or let one through).
+    if (focused && (focused.maintenance === true || isMaintenancePage(ctx.adapter, focused.url))) fail('bank_maintenance');
+    return focused?.url ?? null;
   }
 
   /** The focused tab closed itself (a popup): go back to the newest bank tab. Native calls only. */
@@ -2057,6 +2064,22 @@ function cleanFd(fd: FdRead): FdRead {
   const out: FdRead = { principal: fd.principal, maturityDate: fd.maturityDate };
   if (typeof fd.linkedLast4 === 'string' && LAST4.test(fd.linkedLast4)) out.linkedLast4 = fd.linkedLast4;
   return out;
+}
+
+/** The page's origin and path, the parts a maintenance page is matched on; null for a non-https URL. */
+function originAndPath(url: string): string | null {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' ? `${u.origin}${u.pathname}` : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True when `url` is one of the adapter's maintenance pages (same https origin and path; the query is ignored). */
+export function isMaintenancePage(adapter: BankAdapter, url: string): boolean {
+  const at = originAndPath(url);
+  return at !== null && (adapter.maintenancePages ?? []).some((p) => originAndPath(p) === at);
 }
 
 export function originOf(url: string): string | null {

@@ -61,6 +61,18 @@ export class TargetRefusedError extends Error {
 }
 
 /**
+ * The bank's server redirected the window to one of the adapter's maintenance pages (native
+ * BANK_MAINTENANCE): the redirect was refused, the bank's site is down, and that window takes no
+ * more reads or actions. The step stops as bank_maintenance.
+ */
+export class BankMaintenanceError extends Error {
+  constructor() {
+    super('The bank sent its page to its maintenance page');
+    this.name = 'BankMaintenanceError';
+  }
+}
+
+/**
  * The bank page showed a dialog the app does not accept by itself (native PAGE_DIALOG): it was left
  * to the person, and that window takes no more reads or actions. The login stops.
  */

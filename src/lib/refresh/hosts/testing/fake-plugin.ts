@@ -5,7 +5,7 @@
  * crossed the bridge (and what did not). Page behaviour comes from the
  * engine's FakeHost, so engine runs work end to end.
  */
-import { PageChangedError, TargetRefusedError, type ActGuard } from '../../host';
+import { BankMaintenanceError, PageChangedError, TargetRefusedError, type ActGuard } from '../../host';
 import type { FakeHost } from '../../testing/fake-host';
 import type { BankViewBounds, BankWebViewPlugin, NativeGuard, NativeSnapshot, NativeWindow, ViewInfo } from '../bank-webview-plugin';
 
@@ -76,6 +76,7 @@ export class FakeBankWebViewPlugin implements BankWebViewPlugin {
       if (e instanceof NativeError) throw e;
       if (e instanceof PageChangedError) throw new NativeError('PAGE_CHANGED');
       if (e instanceof TargetRefusedError) throw new NativeError(e.code);
+      if (e instanceof BankMaintenanceError) throw new NativeError('BANK_MAINTENANCE');
       // Like the native side: only a code crosses back, never the message.
       throw new NativeError('SCRIPT_ERROR');
     }
@@ -110,7 +111,7 @@ export class FakeBankWebViewPlugin implements BankWebViewPlugin {
    * Like native: every call opens a new login session. The previous login's
    * windows close first, also when the new session is then refused.
    */
-  async setScope(o: { origins: string[] }): Promise<void> {
+  async setScope(o: { origins: string[]; maintenancePages?: string[] }): Promise<void> {
     this.scope = [];
     this.rec('setScope', o);
     this.scope = [...o.origins];

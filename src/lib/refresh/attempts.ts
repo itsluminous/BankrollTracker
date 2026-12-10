@@ -192,10 +192,10 @@ export function attemptState(
     // Another device's marker: it was blocked there (this device's own markers are in its record).
     if (s.errorCode === 'login_blocked') blockedSeen = true;
     // Never started (a run cut off before it), skipped, or no adapter: no password was submitted.
-    // Nor session_open: the engine ends a step that way only before it filled any password (the
-    // engine records a step that did as layout_changed instead), and a password the person typed
-    // is never counted in any mode.
-    if (s.status === 'pending' || s.status === 'skipped' || s.errorCode === 'no_adapter' || s.errorCode === 'session_open') continue;
+    // Nor session_open or bank_maintenance: the engine ends a step that way only before it filled
+    // any password (it records a step that did as layout_changed instead), and a password the
+    // person typed is never counted in any mode.
+    if (s.status === 'pending' || s.status === 'skipped' || s.errorCode === 'no_adapter' || s.errorCode === 'session_open' || s.errorCode === 'bank_maintenance') continue;
     refused += stepSubmitMax(adapter, engineCaptchaMax);
     unknownStepIds.push(s.id);
   }
