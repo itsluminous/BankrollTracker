@@ -39,10 +39,19 @@ public class BankWebViewPlugin extends Plugin {
         // A second bridge in the same process re-enables debugging from its config; keep it off.
         BankWebViewController.reapplyDebuggingLock();
         controller = new BankWebViewController(getActivity(), getBridge().getWebView(),
-            (name, windowId) -> {
-                JSObject o = new JSObject();
-                o.put("windowId", windowId);
-                notifyListeners(name, o);
+            new BankWebViewController.Events() {
+                @Override
+                public void onEvent(String name, String windowId) {
+                    onEvent(name, windowId, null);
+                }
+
+                @Override
+                public void onEvent(String name, String windowId, Map<String, Object> facts) {
+                    // The facts are DiagFacts' booleans and ERROR_* ints; nothing else is put here.
+                    JSObject o = facts == null ? new JSObject() : toJs(facts);
+                    o.put("windowId", windowId);
+                    notifyListeners(name, o);
+                }
             }, null);
         sms = new SmsConsent(getActivity());
     }

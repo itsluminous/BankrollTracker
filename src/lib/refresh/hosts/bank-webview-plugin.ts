@@ -5,7 +5,7 @@
  * Every rejection carries a fixed `code` (see NativeErrorCode) and a message
  * equal to the code, never a value, URL or page text.
  */
-import { registerPlugin } from '@capacitor/core';
+import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 
 export type NativeErrorCode =
   | 'PAGE_CHANGED'
@@ -150,6 +150,11 @@ export interface BankWebViewPlugin {
   /** Resolves with the code after the person taps Allow on the SMS consent sheet. */
   startSmsConsent(): Promise<{ code: string }>;
   cancelSmsConsent(): Promise<void>;
+  /**
+   * Native events of the bank windows (windowId, plus for the refresh log: navigationBlocked's
+   * maintenance flag and netError's WebViewClient ERROR_* code). Never a URL or page content.
+   */
+  addListener?(event: string, fn: (data: Record<string, unknown>) => void): Promise<PluginListenerHandle>;
 }
 
 let plugin: BankWebViewPlugin | null = null;

@@ -113,6 +113,7 @@
   "settings": {
     "title": "Settings",
     "back": "Back to dashboard",
+    "backToSettings": "Back to Settings",
     "cancel": "Cancel",
     "done": "Done",
     "retry": "Retry",
@@ -206,7 +207,51 @@
       "keepCapped": "Keep \"{{mode}}\" from now on",
       "unsupported": "This login is saved as \"{{mode}}\", which {{bank}} does not allow here. Pick one of the options above.",
       "policyUnknown": "Couldn't check whether a security prompt lowered this login. Try again later."
+    },
+    "hub": {
+      "loading": "Loading…",
+      "loadFailed": "Could not load",
+      "noLogins": "No logins yet",
+      "logins_one": "{{count}} login · {{banks}}",
+      "logins_other": "{{count}} logins · {{banks}}",
+      "lockOff": "Off",
+      "lockOn": "On · locks after {{timeout}} away",
+      "lockOnImmediately": "On · locks as soon as the app is away",
+      "vaultPassphrase": "{{state}} · passphrase",
+      "vaultWithDevice": "{{state}} · passphrase and fingerprint",
+      "logsNone": "Every refresh finished",
+      "logs_one": "{{count}} refresh that did not finish",
+      "logs_other": "{{count}} refreshes that did not finish"
     }
+  },
+  "refreshLogs": {
+    "title": "Refresh logs",
+    "introDevice": "Refreshes of the last 10 days that did not finish, kept on this phone. A log holds no name, account number, balance, password or code.",
+    "introWeb": "Refreshes of the last 10 days that did not finish. The phone keeps a detailed log of the runs it did; this browser can share their step list only.",
+    "empty": "Every refresh of the last 10 days finished, so there is nothing to share.",
+    "loadFailed": "Could not load the refresh logs.",
+    "footnote": "You see the exact text before it is shared, and it goes only where you send it.",
+    "status": {
+      "stopped": "Stopped",
+      "failed": "Failed",
+      "partial": "Partly done",
+      "interrupted": "Did not finish"
+    },
+    "reasonStopped": "Stopped after {{duration}}",
+    "reasonPartial": "{{failed}} of {{total}} steps did not finish",
+    "reasonFailed": "The refresh failed",
+    "reasonInterrupted": "The refresh stopped before its end, for example because the app closed",
+    "stepsOnly": "steps only",
+    "share": "Share",
+    "shareNamed": "Share the log of {{when}}",
+    "previewTitle": "Refresh log · {{when}}",
+    "previewBody": "This is all that will be shared. It has no name, account number, balance, password or code.",
+    "copy": "Copy",
+    "copied": "Copied.",
+    "copyFailed": "Could not copy. Select the text and copy it.",
+    "download": "Download .txt",
+    "downloadFailed": "The file could not be saved. Copy the text instead.",
+    "shareFailed": "Sharing did not open. Copy the text instead."
   },
   "vault": {
     "cardTitle": "Vault",

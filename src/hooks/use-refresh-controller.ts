@@ -19,6 +19,8 @@ import { noCredentials } from '@/lib/refresh-ui/vault-resolver';
 import { VaultContext } from '@/components/vault/vault-context';
 import { UiPrompter } from '@/lib/refresh-ui/ui-prompter';
 import { reduceRunView, type RunView } from '@/lib/refresh-ui/view-state';
+import { browserNetwork, DiagnosticsRecorder } from '@/lib/diagnostics/recorder';
+import { appRefreshLogStore } from '@/lib/diagnostics/store';
 
 export type RefreshChoice = 'retry' | 'full';
 
@@ -251,6 +253,16 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
         const probe = vault.isLocked?.bind(vault);
         lockProbeRef.current = probe ? () => probe() : null;
         let view: RunView | null = null;
+        // The run's log for Settings > Refresh logs, kept on this device only if the run does not finish.
+        const logs = d.refreshLogs === undefined ? appRefreshLogStore() : d.refreshLogs;
+        const recorder = logs
+          ? new DiagnosticsRecorder({
+              store: logs,
+              logins: loginsRef.current,
+              env: { platform: platform.device === 'Android app' ? 'Android app' : 'Web app' },
+              network: browserNetwork,
+            })
+          : null;
         const engine = new RefreshEngine(
           {
             host: platform.createHost(vault),
@@ -264,7 +276,20 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
           d.engineOptions,
         );
         vault = null;
+        // Attached once the engine exists, inside the try whose finally detaches them.
+        let stopNative: (() => void) | null = null;
         try {
+          if (recorder && platform.diagnostics) {
+            try {
+              stopNative = platform.diagnostics.listen((e) => recorder.onNative(e));
+              platform.diagnostics.env().then(
+                (env) => recorder.setEnv(env),
+                () => undefined,
+              );
+            } catch {
+              // The log goes without the bank page's native events; the refresh is unaffected.
+            }
+          }
           await engine.run({
             recordDate: recordDateOf(d.clock),
             mode: parentRunId ? 'retry_failed' : 'full',
@@ -272,6 +297,7 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
             logins: loginsRef.current,
             signal: ac.signal,
             onEvent: (e) => {
+              recorder?.onEvent(e);
               view = reduceRunView(view, e);
               checkLock();
               safeSet({ phase: 'running', view });
@@ -295,6 +321,12 @@ export function useRefreshController(deps: RefreshDeps): RefreshController {
             safeSet({ phase: 'start_failed' });
           }
         } finally {
+          try {
+            stopNative?.();
+          } catch {
+            // Nothing more to detach.
+          }
+          recorder?.dispose();
           checkLock();
           lockProbeRef.current = null;
           abortRef.current = null;

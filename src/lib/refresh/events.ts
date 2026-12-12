@@ -1,5 +1,5 @@
 import type { LoginBlock } from './attempts';
-import type { AccountKind, CapturedImage, ErrorCode, LoginMode, RunMode, RunStatus, StepKind, StepStatus } from './types';
+import type { AccountKind, CapturedImage, ErrorCode, LoginMode, PageNotice, RunMode, RunStatus, StepKind, StepStatus, View } from './types';
 
 /**
  * Event contract for the Refresh dialog (Option 1 with Option 3's stepper,
@@ -98,6 +98,30 @@ export type RefreshEvent =
   | { type: 'action'; at: number; runId: string; stepId: string; description: string }
   | { type: 'login_mode_lowered'; at: number; runId: string; bankLoginId: string; to: LoginMode; raiseBlockedUntil: number }
   | { type: 'account_saved'; at: number; runId: string; accountId: string; last4: string; balance?: number; fdCount?: number }
-  | { type: 'run_finished'; at: number; runId: string; summary: RunSummary };
+  | { type: 'run_finished'; at: number; runId: string; summary: RunSummary }
+  /**
+   * Diagnostics, for the refresh log (src/lib/diagnostics). Value-free: a page is only its origin
+   * and path under the path rule (page-path.ts), never the query, title or content.
+   * `page` is null while the page is still loading (the host refused to read it).
+   */
+  | { type: 'diag_page'; at: number; runId: string; stepId: string; page: string | null; view: View | null; notice: PageNotice | null; loading: boolean }
+  /**
+   * A wait the engine started (phase start) and how it ended (phase end, `met`). `selector` is the
+   * adapter's own code constant for selector and filled waits, null for idle and url waits.
+   */
+  | {
+      type: 'diag_wait';
+      at: number;
+      runId: string;
+      stepId: string;
+      waitId: number;
+      phase: 'start' | 'end';
+      kind: 'idle' | 'url' | 'selector' | 'filled';
+      selector: string | null;
+      timeoutMs: number;
+      met?: boolean;
+    }
+  /** The fixed code of a host rejection that ended a step (for example NOT_FOUND), never its message. */
+  | { type: 'diag_native'; at: number; runId: string; stepId: string; code: string };
 
 export type RefreshEventListener = (event: RefreshEvent) => void;

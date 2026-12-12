@@ -95,9 +95,19 @@ public final class BankWebViewController {
         void fail(String code);
     }
 
-    /** Notifications to the app: names and window ids only, never a URL or page content. */
+    /**
+     * Notifications to the app: names and window ids only, never a URL or page content. A few carry
+     * one fixed fact for the refresh log ({@link #onEvent(String, String, Map)}): navigationBlocked
+     * whether the refused page was one of the bank's maintenance pages, netError the
+     * WebViewClient ERROR_* constant of a main-frame load that failed (never its description).
+     */
     public interface Events {
         void onEvent(String name, String windowId);
+
+        /** An event with its fixed facts (booleans and int codes only). By default the facts are dropped. */
+        default void onEvent(String name, String windowId, Map<String, Object> facts) {
+            onEvent(name, windowId);
+        }
     }
 
     /** Lets an instrumented test serve local pages (WebViewAssetLoader). Production passes null. */
@@ -1205,6 +1215,16 @@ public final class BankWebViewController {
         if (events != null) events.onEvent(name, id);
     }
 
+    private void emit(String name, String id, Map<String, Object> facts) {
+        if (events != null) events.onEvent(name, id, facts);
+    }
+
+    /** A refused main-frame load: marks a maintenance redirect and tells the app whether it was one. */
+    private void blocked(String windowId, String url) {
+        refusedLoad(windowId, url);
+        emit("navigationBlocked", windowId, DiagFacts.blocked(scope.isMaintenancePage(url)));
+    }
+
     private final class Client extends WebViewClient {
         private final WindowState state;
 
@@ -1219,8 +1239,7 @@ public final class BankWebViewController {
             if (OriginPolicy.isBlank(url) || scope.allows(url)) return false;
             // A refused redirect ends the request that was in flight.
             if (request.isRedirect()) state.navigationEnded();
-            refusedLoad(state.id, url);
-            emit("navigationBlocked", state.id);
+            blocked(state.id, url);
             return true;
         }
 
@@ -1231,10 +1250,7 @@ public final class BankWebViewController {
                 String url = request.getUrl().toString();
                 if (!OriginPolicy.isBlank(url)) {
                     if (!scope.allows(url)) {
-                        main.post(() -> {
-                            refusedLoad(state.id, url);
-                            emit("navigationBlocked", state.id);
-                        });
+                        main.post(() -> blocked(state.id, url));
                         return refused();
                     }
                     state.navigationRequested(System.currentTimeMillis());
@@ -1248,8 +1264,7 @@ public final class BankWebViewController {
             if (!OriginPolicy.isBlank(url) && !scope.allows(url)) {
                 view.stopLoading();
                 state.navigationEnded();
-                refusedLoad(state.id, url);
-                emit("navigationBlocked", state.id);
+                blocked(state.id, url);
                 view.loadUrl("about:blank");
                 return;
             }
@@ -1263,12 +1278,16 @@ public final class BankWebViewController {
 
         @Override
         public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
-            if (request.isForMainFrame()) state.navigationEnded();
+            if (!request.isForMainFrame()) return;
+            state.navigationEnded();
+            // Only the ERROR_* constant crosses; the description (which can name the URL) never does.
+            emit("netError", state.id, DiagFacts.netError(error == null ? 0 : error.getErrorCode()));
         }
 
         @Override
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-            // Keep the app alive: drop the window whose renderer died.
+            // Keep the app alive: drop the window whose renderer died, and say so for the refresh log.
+            emit("rendererGone", state.id, DiagFacts.rendererGone());
             Win w = find(state.id);
             if (w != null) destroy(w);
             return true;

@@ -2,7 +2,8 @@ import type { Action, BankAdapter, FdDetailReader, FdPagePosition, FdPager, FdRo
 import { abortError, isAbortError, systemClock, type Clock } from './clock';
 import type { NeedsUserKind, RefreshEvent, RefreshEventListener, RunSummary, StepView, AccountResult } from './events';
 import { isActionable, isTargetActionable } from './dom';
-import { BankMaintenanceError, NotOnScreenError, PageChangedError, PageDialogError, PageLockError, TargetRefusedError, type ActGuard, type RefreshHost } from './host';
+import { BankMaintenanceError, NotOnScreenError, PageChangedError, PageDialogError, PageLockError, TargetRefusedError, type ActGuard, type RefreshHost, type WaitCondition } from './host';
+import { pagePath } from './page-path';
 import { capAfterSecurityPrompt, effectiveLoginMode, COOL_OFF_MS } from './policy';
 import {
   attemptLimitOf,
@@ -202,6 +203,8 @@ interface RunState {
   history: RefreshStep[];
   /** Password-submit counts of the logins in this run whose bank declares an attempt-lock limit. */
   attempts: Map<string, LoginAttemptRun>;
+  /** Numbers the run's traced waits (diag_wait), so a wait's end is matched to its start. */
+  waitSeq: number;
 }
 
 /** What identifies the page the engine last looked at. */
@@ -336,6 +339,7 @@ export class RefreshEngine {
       halted: false,
       history,
       attempts,
+      waitSeq: 0,
     };
     emit({
       type: 'run_started',
@@ -684,6 +688,9 @@ export class RefreshEngine {
       // password went in, and attempts.ts does not count them, so a step that filled one is recorded
       // as layout_changed, which is counted.
       if ((code === 'session_open' || code === 'bank_maintenance') && (ctx.passwordCounted || ctx.credentialsFilled.has('password'))) code = 'layout_changed';
+      // The host's own fixed code for the refusal, for the refresh log (host_error alone hides it).
+      const native = nativeCodeOf(e);
+      if (native) rs.emit({ type: 'diag_native', at: this.clock.now(), runId: rs.run.id, stepId: step.id, code: native });
     } finally {
       // The step's OTP / CAPTCHA values go now, whatever happened.
       ctx.otp.lastValue = null;
@@ -1035,7 +1042,7 @@ export class RefreshEngine {
   private async awaitPasswordStep(ctx: StepCtx, step: NonNullable<LoginForm['passwordStep']>, expect: PageState): Promise<boolean> {
     if (typeof step.shown !== 'string' || step.shown === '') fail('layout_changed');
     this.act(ctx, 'Wait for the password field');
-    const open = await this.host.waitFor({ kind: 'selector', selector: step.shown }, Math.min(PASSWORD_STEP_WAIT_MS, this.opts.userWaitMs), ctx.run.signal);
+    const open = await this.waitTraced(ctx, { kind: 'selector', selector: step.shown }, Math.min(PASSWORD_STEP_WAIT_MS, this.opts.userWaitMs), ctx.run.signal);
     if (!open) {
       await this.settle(ctx);
       if (!SAME((await this.read(ctx)).state, expect)) return false;
@@ -1529,7 +1536,7 @@ export class RefreshEngine {
         return true;
       case 'waitFor':
         this.act(ctx, `Wait for ${safeLabel(action.label)}`);
-        await this.host.waitFor(action.condition, Math.min(action.timeoutMs, this.opts.userWaitMs), ctx.run.signal);
+        await this.waitTraced(ctx, action.condition, Math.min(action.timeoutMs, this.opts.userWaitMs), ctx.run.signal);
         return true;
     }
   }
@@ -1721,14 +1728,21 @@ export class RefreshEngine {
     if (follow) await this.followNewWindows(ctx, signal);
     let snap = await this.snapshotLoaded(ctx, signal);
     for (let i = 0; i < 3 && snap.url === 'about:blank'; i++) {
-      await this.host.waitFor({ kind: 'idle' }, this.opts.settleMs, signal);
+      await this.waitTraced(ctx, { kind: 'idle' }, this.opts.settleMs, signal);
       snap = await this.snapshotLoaded(ctx, signal);
     }
     // The bank's own maintenance page (a redirect the host let through): the bank is down.
-    if (isMaintenancePage(ctx.adapter, snap.url)) fail('bank_maintenance');
-    if (!this.isAllowedUrl(ctx.adapter, snap.url)) fail('unexpected_origin');
+    if (isMaintenancePage(ctx.adapter, snap.url)) {
+      this.tracePage(ctx, snap.url, null, null);
+      fail('bank_maintenance');
+    }
+    if (!this.isAllowedUrl(ctx.adapter, snap.url)) {
+      this.tracePage(ctx, snap.url, null, null);
+      fail('unexpected_origin');
+    }
     const page: ParsedPage = { url: snap.url, title: snap.title, doc: this.parseHtml(snap.html) };
     const c = ctx.adapter.classify(page);
+    this.tracePage(ctx, snap.url, c.view, c.notice ?? null);
     return {
       page,
       c,
@@ -1759,13 +1773,14 @@ export class RefreshEngine {
       if (since === null) {
         since = this.clock.now();
         this.act(ctx, `Wait for ${ctx.adapter.displayName}'s page to load`);
+        ctx.run.emit({ type: 'diag_page', at: since, runId: ctx.run.run.id, stepId: ctx.step.id, page: null, view: null, notice: null, loading: true });
       }
       const left = ctx.pageLoadMs - (this.clock.now() - since);
       if (left <= 0) {
         ctx.pageLoadTimedOut = true;
         fail('page_not_loaded');
       }
-      await this.host.waitFor({ kind: 'idle' }, Math.min(left, this.opts.settleMs), signal);
+      await this.waitTraced(ctx, { kind: 'idle' }, Math.min(left, this.opts.settleMs), signal);
     }
   }
 
@@ -1797,7 +1812,7 @@ export class RefreshEngine {
       this.act(ctx, 'Switch to the new bank tab');
       await this.host.focusWindow(target.id, signal);
       for (const w of bankTabs) ctx.run.knownWindows.add(w.id);
-      await this.host.waitFor({ kind: 'idle' }, this.opts.settleMs, signal);
+      await this.waitTraced(ctx, { kind: 'idle' }, this.opts.settleMs, signal);
       return target.url;
     }
     return wins.find((w) => w.focused)?.url ?? null;
@@ -1827,7 +1842,41 @@ export class RefreshEngine {
   private async settle(ctx: StepCtx): Promise<void> {
     const wins = await this.host.windows(ctx.run.signal);
     if (wins.length && !wins.some((w) => w.focused)) await this.refocus(ctx, wins, ctx.run.signal);
-    await this.host.waitFor({ kind: 'idle' }, this.opts.settleMs, ctx.run.signal);
+    await this.waitTraced(ctx, { kind: 'idle' }, this.opts.settleMs, ctx.run.signal);
+  }
+
+  /**
+   * host.waitFor, with its start and its outcome told as diag_wait for the refresh log. The event
+   * carries the condition's kind, the adapter's selector (a code constant), the limit and whether it
+   * was met: never a page value. A wait that throws (an abort) ends with no `met`.
+   */
+  private async waitTraced(ctx: StepCtx, condition: WaitCondition, timeoutMs: number, signal: AbortSignal): Promise<boolean> {
+    const rs = ctx.run;
+    const waitId = ++rs.waitSeq;
+    const selector = condition.kind === 'selector' || condition.kind === 'filled' ? condition.selector : null;
+    const base = { runId: rs.run.id, stepId: ctx.step.id, waitId, kind: condition.kind, selector, timeoutMs } as const;
+    rs.emit({ type: 'diag_wait', at: this.clock.now(), phase: 'start', ...base });
+    let met: boolean | undefined;
+    try {
+      met = await this.host.waitFor(condition, timeoutMs, signal);
+      return met;
+    } finally {
+      rs.emit({ type: 'diag_wait', at: this.clock.now(), phase: 'end', ...base, ...(met === undefined ? {} : { met }) });
+    }
+  }
+
+  /** The page the engine read, as its origin and path under the path rule (page-path.ts), for the refresh log. */
+  private tracePage(ctx: StepCtx, url: string, view: View | null, notice: PageNotice | null): void {
+    ctx.run.emit({
+      type: 'diag_page',
+      at: this.clock.now(),
+      runId: ctx.run.run.id,
+      stepId: ctx.step.id,
+      page: pagePath(url, ctx.adapter.origins),
+      view,
+      notice,
+      loading: false,
+    });
   }
 
   private isAllowedUrl(adapter: BankAdapter, url: string): boolean {
@@ -2011,6 +2060,18 @@ function groupByLogin(steps: RefreshStep[]): RefreshStep[][] {
     else groups.push([s]);
   }
   return groups;
+}
+
+/**
+ * The fixed code a host rejection carries (NOT_FOUND, NOT_LOCKED, a native BankWebView code), for
+ * the refresh log. Only an upper-case code of 2 to 40 letters and _ is taken; never the message.
+ */
+function nativeCodeOf(e: unknown): string | null {
+  if (e instanceof BankMaintenanceError) return 'BANK_MAINTENANCE';
+  if (e instanceof PageDialogError) return 'PAGE_DIALOG';
+  if (e instanceof PageChangedError) return 'PAGE_CHANGED';
+  const c = typeof e === 'object' && e !== null ? (e as { code?: unknown }).code : undefined;
+  return typeof c === 'string' && /^[A-Z_]{2,40}$/.test(c) ? c : null;
 }
 
 /** Adapter labels are shown to the user; anything that does not look like a short fixed label is replaced. */

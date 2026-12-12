@@ -10,6 +10,9 @@ import type {
   ResultSink,
   SecretResolver,
 } from '@/lib/refresh';
+import type { LogEnv } from '@/lib/diagnostics/record';
+import type { NativeDiagEvent } from '@/lib/diagnostics/recorder';
+import type { RefreshLogStore } from '@/lib/diagnostics/store';
 
 /**
  * Renders the visible bank page. The native host supplies it (the Android
@@ -48,6 +51,18 @@ export interface RefreshPlatform {
    * progress. Never throws.
    */
   holdScreenOn?(): () => void;
+  /**
+   * The refresh log's native side (src/lib/diagnostics): device facts and the bank page's native
+   * events. Absent where there is none; the log then has fewer lines.
+   */
+  diagnostics?: PlatformDiagnostics;
+}
+
+/** Device facts and native bank-page events for the refresh log. Neither may throw into a run. */
+export interface PlatformDiagnostics {
+  env(): Promise<Partial<LogEnv>>;
+  /** Starts listening; returns the stop function. */
+  listen(onEvent: (e: NativeDiagEvent) => void): () => void;
 }
 
 /**
@@ -77,6 +92,11 @@ export interface RefreshDeps {
   clock: Clock;
   newId?: () => string;
   engineOptions?: Partial<EngineOptions>;
+  /**
+   * Where the refresh log of a run that did not finish is kept (src/lib/diagnostics/store.ts).
+   * Omitted: the app's localStorage. null: no log.
+   */
+  refreshLogs?: RefreshLogStore | null;
 }
 
 /** The record date for a refresh: the device's local calendar day. */

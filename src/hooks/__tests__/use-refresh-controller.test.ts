@@ -334,3 +334,70 @@ describe('useRefreshController keeps the screen on only while a run is in progre
     expect(deps.screenCalls).toEqual([]);
   });
 });
+
+describe('useRefreshController: the refresh log', () => {
+  it('keeps the log of a run that did not finish, with the device facts and native events, and nothing for a run that finished', async () => {
+    const { RefreshLogStore } = await import('@/lib/diagnostics/store');
+    const { memoryKeyValueStorage } = await import('@/lib/diagnostics/testing/samples');
+    const { formatLog } = await import('@/lib/diagnostics/format');
+    const logins = [exampleLogin('login-1'), exampleLogin('login-2', { label: 'Example - Second' })];
+    const base = testDeps({ logins, scenario: { captcha: false } });
+    let n = 0;
+    const store = new RefreshLogStore(memoryKeyValueStorage(), () => base.clock.now());
+    let emit: ((e: { type: 'netError'; code: unknown }) => void) | null = null;
+    let stopped = 0;
+    const deps = {
+      ...base,
+      newId: () => `00000000-0000-4000-8000-${(++n).toString(16).padStart(12, '0')}`,
+      refreshLogs: store,
+      platform: {
+        ...base.platform!,
+        device: 'Android app', // the ANDROID_DEVICE value android-platform.tsx sets
+        diagnostics: {
+          env: async () => ({ version: '0.1.15', build: 16, android: '14', sdk: 34, webview: 'not a version' }),
+          listen: (fn: (e: { type: 'netError'; code: unknown }) => void) => {
+            emit = fn;
+            return () => {
+              stopped++;
+            };
+          },
+        },
+      },
+    };
+    const { result } = renderHook(() => useRefreshController(deps));
+    await act(() => result.current.open());
+    kick(() => result.current.start('full'));
+    let sent = false;
+    await pump(
+      deps.clock,
+      () => phase(result) === 'finished',
+      () => {
+        if (!sent && emit && phase(result) === 'running' && view(result)) {
+          emit({ type: 'netError', code: -2 });
+          sent = true;
+        }
+        answerFor(result, ['login-2'])();
+      },
+    );
+    expect(view(result)?.summary?.status).toBe('partial');
+    expect(stopped).toBe(1);
+    const kept = store.list();
+    expect(kept).toHaveLength(1);
+    const text = formatLog(kept[0]);
+    expect(text).toContain('App 0.1.15 (build 16) · Android app');
+    expect(text).toContain('Android 14 (API 34)');
+    expect(text).not.toContain('not a version');
+    expect(text).toContain('otp_timeout');
+    expect(text).toContain('net    main-frame error HOST_LOOKUP');
+    expect(text).not.toContain('Example - ');
+
+    // A run that ends done leaves no log behind.
+    const ok = { ...deps, ...testDeps(), newId: deps.newId, refreshLogs: new RefreshLogStore(memoryKeyValueStorage(), () => base.clock.now()) };
+    const second = renderHook(() => useRefreshController(ok));
+    await act(() => second.result.current.open());
+    kick(() => second.result.current.start('full'));
+    await pump(ok.clock, () => phase(second.result) === 'finished', answerFor(second.result, ['login-1']));
+    expect(view(second.result)?.summary?.status).toBe('done');
+    expect(ok.refreshLogs.list()).toEqual([]);
+  });
+});

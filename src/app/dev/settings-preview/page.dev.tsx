@@ -9,6 +9,10 @@
  *
  * Query: ?theme=dark|light (absent: the app's own theme wiring)  &state=list|locked|absent|setup|setup-error|unlock|unlock-error|
  *   add|edit|password|delete|change|reset|empty|modes|capped
+ *   &page=bank-logins (default)|hub|app-lock|vault|refresh-logs  (which Settings page)
+ *   &platform=android|web  (refresh logs: the phone's detailed logs or the web's step lists)
+ *   &logs=sample|none  &dialog=open  (refresh logs: synthetic logs; open the first one's preview)
+ * The app lock here is a static stand-in (on, 5 minutes) and changes nothing.
  */
 import * as React from 'react';
 import { useSearchParams } from 'next/navigation';
@@ -16,7 +20,16 @@ import { createVault, type UnlockedVault } from '@/lib/vault';
 import { insertBankAccounts, insertBankLogin, saveVaultKey } from '@/lib/db/bank-refresh-repo';
 import { FakeSupabase } from '@/lib/db/testing/fake-supabase';
 import { VaultProvider, useVault } from '@/components/vault/vault-provider';
-import { SettingsView } from '@/components/settings/settings-view';
+import { BankLoginsView } from '@/components/settings/bank-logins-view';
+import { SettingsHub } from '@/components/settings/settings-hub';
+import { AppLockView } from '@/components/settings/app-lock-view';
+import { VaultView } from '@/components/settings/vault-view';
+import { RefreshLogsView } from '@/components/settings/refresh-logs-view';
+import { LogSharerContext, RefreshLogSourceContext } from '@/components/settings/refresh-log-source';
+import { AppLockContext, type AppLockContextValue } from '@/components/app-lock/app-lock-context';
+import { deviceLogSource, type RefreshLogSource } from '@/lib/diagnostics/source';
+import { sampleStore } from '@/lib/diagnostics/testing/samples';
+import type { LogSharer } from '@/lib/diagnostics/share';
 import { LoginPolicyContext } from '@/components/settings/login-mode-control';
 import type { LoginMode } from '@/lib/db/bank-refresh-types';
 import type { LoginPolicySource, LoginPolicyView } from '@/lib/settings/login-mode';
@@ -164,9 +177,60 @@ function StateDriver({ state }: { state: string }) {
   return null;
 }
 
+/** The app lock as Settings shows it when it is on (5 minutes); nothing is stored or prompted. */
+const PREVIEW_LOCK: AppLockContextValue = {
+  native: true,
+  settings: { enabled: true, timeoutMs: 300_000, desktop: false },
+  active: true,
+  status: 'unlocked',
+  availability: { available: true },
+  setLockOn: async () => 'ok',
+  setTimeoutMs: () => true,
+};
+
+/** Share does nothing in the preview: no clipboard write, download or share sheet. */
+function previewSharer(native: boolean): LogSharer {
+  return {
+    native,
+    webShare: !native,
+    download: !native,
+    share: async () => 'done',
+    copy: async () => true,
+    downloadText: () => true,
+  };
+}
+
+function previewLogs(logs: string, native: boolean): RefreshLogSource {
+  if (logs === 'none') return { kind: native ? 'device' : 'database', list: async () => [] };
+  const { store } = sampleStore();
+  const device = deviceLogSource(store);
+  if (native) return device;
+  // The web shows the same runs as step lists only.
+  return {
+    kind: 'database',
+    list: async () => (await device.list()).map((r) => ({ ...r, env: { platform: 'Web app' as const }, entries: [], stepsOnly: true })),
+  };
+}
+
+/** Opens the first log's preview, as a tap on its Share button does. */
+function DialogDriver({ open }: { open: boolean }) {
+  React.useEffect(() => {
+    if (!open) return;
+    const timer = setTimeout(() => {
+      (document.querySelector('[data-testid^="refresh-log-"] button') as HTMLButtonElement | null)?.click();
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [open]);
+  return null;
+}
+
 function SettingsPreview() {
   const params = useSearchParams();
   const state = params.get('state') ?? 'list';
+  const page = params.get('page') ?? 'bank-logins';
+  const native = params.get('platform') !== 'web';
+  const logs = React.useMemo(() => previewLogs(params.get('logs') ?? 'sample', native), [params, native]);
+  const sharer = React.useMemo(() => previewSharer(native), [native]);
   const theme = previewTheme(params.get('theme'));
   const [db, setDb] = React.useState<FakeSupabase | null>(null);
 
@@ -185,10 +249,27 @@ function SettingsPreview() {
   if (!db) return null;
   return (
     <LoginPolicyContext.Provider value={policy}>
-      <VaultProvider client={db.client} userId={PREVIEW_USER}>
-        <SettingsView />
-        <StateDriver state={state} />
-      </VaultProvider>
+      <AppLockContext.Provider value={PREVIEW_LOCK}>
+        <RefreshLogSourceContext.Provider value={logs}>
+          <LogSharerContext.Provider value={sharer}>
+            <VaultProvider client={db.client} userId={PREVIEW_USER}>
+              {page === 'hub' ? (
+                <SettingsHub />
+              ) : page === 'app-lock' ? (
+                <AppLockView />
+              ) : page === 'vault' ? (
+                <VaultView />
+              ) : page === 'refresh-logs' ? (
+                <RefreshLogsView />
+              ) : (
+                <BankLoginsView />
+              )}
+              <StateDriver state={state} />
+              <DialogDriver open={page === 'refresh-logs' && params.get('dialog') === 'open'} />
+            </VaultProvider>
+          </LogSharerContext.Provider>
+        </RefreshLogSourceContext.Provider>
+      </AppLockContext.Provider>
     </LoginPolicyContext.Provider>
   );
 }

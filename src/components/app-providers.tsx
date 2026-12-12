@@ -8,6 +8,15 @@ import { VaultProvider } from '@/components/vault/vault-provider';
 import { AppLockProvider } from '@/components/app-lock/app-lock-provider';
 import { RefreshPolicyProvider } from '@/components/refresh-policy-provider';
 import { AppLinkListener } from '@/components/app-link-listener';
+import { bindLogsToUser, clearDeviceLogs } from '@/lib/diagnostics/store';
+
+function deviceStorage(): Storage | null {
+  try {
+    return typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Dev-only preview routes (src/app/dev, *.dev.tsx) mount their own fake client. */
 export const DEV_PREVIEW_PREFIX = '/dev/';
@@ -32,8 +41,18 @@ function RealProviders({ children }: { children: React.ReactNode }) {
   const signOut = React.useCallback(async () => {
     const { error } = await supabase.auth.signOut({ scope: 'local' });
     if (error) throw error;
+    clearDeviceLogs();
     router.push('/auth/login');
   }, [router]);
+  const userId = user?.id ?? null;
+  // Refresh logs on this device belong to the signed-in user: removed when another user signs in,
+  // and when this app signs out (here and in the header menu). A null user alone removes nothing:
+  // an expired session read offline reports one too, and the logs of a failed refresh must survive.
+  React.useEffect(() => {
+    if (userId === null) return;
+    const storage = deviceStorage();
+    if (storage) bindLogsToUser(storage, userId);
+  }, [userId]);
   const verifyPassword = React.useCallback(
     async (password: string) => (email ? verifyAccountPassword(email, password) : false),
     [email],

@@ -3,8 +3,7 @@
 /**
  * DEV-ONLY PREVIEW. Routed only under `next dev` (see next.config.ts: the `dev.tsx` page
  * extension exists only in the development phase), so it is never part of `next build` or a
- * static export. It renders the real app lock screen and the real Settings screen with its App
- * lock card, against an in-memory fake Supabase client and a fake authenticator, with synthetic
+ * static export. It renders the real app lock screen and the real Settings > App lock page, against an in-memory fake Supabase client and a fake authenticator, with synthetic
  * data; it makes no network call and stores nothing (the lock setting lives in memory).
  *
  * Query: ?theme=dark|light (absent: the app's own theme wiring)
@@ -17,7 +16,7 @@ import { createVault } from '@/lib/vault';
 import { saveVaultKey } from '@/lib/db/bank-refresh-repo';
 import { FakeSupabase } from '@/lib/db/testing/fake-supabase';
 import { VaultProvider } from '@/components/vault/vault-provider';
-import { SettingsView } from '@/components/settings/settings-view';
+import { AppLockView } from '@/components/settings/app-lock-view';
 import { LoginPolicyContext } from '@/components/settings/login-mode-control';
 import { AppLockProvider } from '@/components/app-lock/app-lock-provider';
 import type { AppLockAuthenticator, AuthResult } from '@/lib/app-lock/authenticator';
@@ -108,7 +107,7 @@ function AppLockPreview() {
       {screen === 'settings' && db ? (
         <LoginPolicyContext.Provider value={null}>
           <VaultProvider client={db.client} userId={PREVIEW_USER}>
-            <SettingsView />
+            <AppLockView />
           </VaultProvider>
         </LoginPolicyContext.Provider>
       ) : (

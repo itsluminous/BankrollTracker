@@ -1,10 +1,9 @@
 "use client";
 
 import * as React from 'react';
-import Link from 'next/link';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeft, KeyRound, Lock, Pencil, PlusCircle, RefreshCw, Trash2 } from 'lucide-react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { KeyRound, Pencil, PlusCircle, RefreshCw, Trash2 } from 'lucide-react';
+import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -19,14 +18,13 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { BankLogo } from '@/components/bank-logo';
-import { VaultCard } from '@/components/vault/vault-card';
-import { AppLockCard } from '@/components/app-lock/app-lock-card';
 import { useVault } from '@/components/vault/vault-context';
 import { ErrorNote } from '@/components/vault/vault-dialogs';
 import { toSettingsError, type SettingsErrorCode } from '@/lib/settings/errors';
 import type { LoginMode } from '@/lib/db/bank-refresh-types';
 import { LoginDialog, PasswordDialog } from './login-dialogs';
 import { LoginModeControl } from './login-mode-control';
+import { SETTINGS_PAGES, SettingsPage } from './settings-page';
 import { maskUsername, useBankLogins, type LoginDraft, type LoginWithAccounts } from './use-bank-logins';
 
 function loginLabel(item: LoginWithAccounts): string {
@@ -120,8 +118,11 @@ type Dialog =
   | { kind: 'delete'; item: LoginWithAccounts }
   | null;
 
-/** The Settings screen (Option 1 of the refresh design): login Cards, the app lock card and the vault card. */
-export function SettingsView() {
+/**
+ * Settings > Bank logins (mockups-v3.html): the login Cards and their add, edit, password and delete
+ * dialogs, as the Settings screen had them before it became a list of pages.
+ */
+export function BankLoginsView() {
   const { t } = useTranslation();
   const vault = useVault();
   const logins = useBankLogins();
@@ -177,34 +178,15 @@ export function SettingsView() {
   };
 
   return (
-    <div className="flex min-h-screen w-full flex-col bg-background">
-      <header className="sticky top-0 z-10 flex h-16 items-center gap-3 border-b bg-background/80 px-4 backdrop-blur-sm md:px-6">
-        <Button asChild variant="ghost" size="icon" aria-label={t('settings.back')}>
-          <Link href="/">
-            <ArrowLeft className="h-5 w-5" />
-          </Link>
-        </Button>
-        <h1 className="text-xl font-semibold text-foreground">{t('settings.title')}</h1>
-        {unlocked ? (
-          <Button variant="outline" size="sm" className="ml-auto" onClick={vault.lock}>
-            <Lock className="mr-2 h-4 w-4" />
-            {t('vault.lockNow')}
-          </Button>
-        ) : null}
-      </header>
-      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 p-4 md:gap-6 md:p-8">
-        <Card>
-          <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2 space-y-0">
-            <div className="space-y-1">
-              <CardTitle className="text-lg">{t('settings.loginsTitle')}</CardTitle>
-              <CardDescription>{t('settings.loginsBody')}</CardDescription>
-            </div>
+    <SettingsPage title={t('settings.loginsTitle')} path={SETTINGS_PAGES.bankLogins} showLock>
+        <section className="space-y-3" aria-label={t('settings.loginsTitle')}>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <p className="max-w-prose flex-1 text-sm text-muted-foreground">{t('settings.loginsBody')}</p>
             <Button onClick={() => setDialog({ kind: 'add' })} disabled={vault.status === 'loading' || vault.status === 'error'}>
               <PlusCircle className="mr-2 h-4 w-4" />
               {t('settings.addLogin')}
             </Button>
-          </CardHeader>
-          <CardContent className="space-y-3">
+          </div>
             {vault.status === 'locked' ? (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed p-3 text-sm text-muted-foreground">
                 <span>{t('settings.lockedNote')}</span>
@@ -245,11 +227,7 @@ export function SettingsView() {
                 />
               ))
             )}
-          </CardContent>
-        </Card>
-        <AppLockCard />
-        <VaultCard />
-      </main>
+        </section>
 
       <LoginDialog
         open={dialog?.kind === 'add'}
@@ -295,6 +273,6 @@ export function SettingsView() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </SettingsPage>
   );
 }

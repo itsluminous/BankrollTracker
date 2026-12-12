@@ -21,6 +21,9 @@ import {
 } from '@/lib/refresh/hosts';
 import type { BankPageProps, RefreshPlatform } from './deps';
 import { createScreenHolder, getScreenAwakePlugin, type ScreenAwakePlugin } from './screen-awake';
+import { getDiagnosticsPlugin, listenBankPageEvents, nativeEnv, type DiagnosticsPlugin } from '@/lib/diagnostics/native';
+import { getBankWebViewPlugin } from '@/lib/refresh/hosts/bank-webview-plugin';
+import { intIn, oneOf } from '@/lib/diagnostics/allowlist';
 import { isAppCovered, subscribeAppCovered } from '@/lib/app-lock/lock-cover';
 
 export const ANDROID_DEVICE = 'Android app';
@@ -220,7 +223,7 @@ function makeBankPage(getHost: () => PlacedBankHost | null): ComponentType<BankP
 }
 
 /** Tests pass fake plugins; the app uses the registered native ones. */
-export function createAndroidRefreshPlatform(o: { plugin?: BankWebViewPlugin; screenAwake?: ScreenAwakePlugin } = {}): RefreshPlatform {
+export function createAndroidRefreshPlatform(o: { plugin?: BankWebViewPlugin; screenAwake?: ScreenAwakePlugin; diagnostics?: DiagnosticsPlugin } = {}): RefreshPlatform {
   let current: PlacedBankHost | null = null;
   const getHost = () => current;
   const screen = createScreenHolder(() => o.screenAwake ?? getScreenAwakePlugin());
@@ -241,6 +244,24 @@ export function createAndroidRefreshPlatform(o: { plugin?: BankWebViewPlugin; sc
       if (h) await h.close();
     },
     holdScreenOn: () => screen.hold(),
+    diagnostics: {
+      async env() {
+        const env = await nativeEnv(o.diagnostics ?? getDiagnosticsPlugin()).catch(() => ({}));
+        // The bank view's layout and size, read natively (no script on the bank page).
+        const view = await (o.plugin ?? getBankWebViewPlugin()).viewInfo().catch(() => null);
+        if (!view) return env;
+        const layout = oneOf(view.layout, ['mobile', 'desktop'] as const);
+        const orientation = oneOf(view.orientation, ['portrait', 'landscape'] as const);
+        const width = intIn(Math.round(view.width), 1, 9999);
+        const height = intIn(Math.round(view.height), 1, 9999);
+        return { ...env, ...(layout ? { layout } : {}), ...(orientation ? { orientation } : {}), ...(width ? { width } : {}), ...(height ? { height } : {}) };
+      },
+      listen(onEvent) {
+        const p = o.plugin ?? getBankWebViewPlugin();
+        if (typeof p.addListener !== 'function') return () => undefined;
+        return listenBankPageEvents({ addListener: p.addListener.bind(p) }, onEvent);
+      },
+    },
   };
 }
 

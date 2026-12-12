@@ -14,7 +14,12 @@ function filesUnder(dir: string): string[] {
   });
 }
 
+/** A key, or the plural forms i18next picks from it (key_one, key_other) when it is called with a count. */
 function has(key: string): boolean {
+  return hasExact(key) || hasExact(`${key}_other`);
+}
+
+function hasExact(key: string): boolean {
   let node: unknown = en;
   for (const part of key.split('.')) {
     if (typeof node !== 'object' || node === null || !(part in node)) return false;
@@ -23,7 +28,7 @@ function has(key: string): boolean {
   return typeof node === 'string';
 }
 
-describe('settings and vault translations', () => {
+describe('settings, vault and refresh log translations', () => {
   const sources = [
     ...filesUnder(path.join(ROOT, 'components', 'settings')),
     ...filesUnder(path.join(ROOT, 'components', 'vault')),
@@ -35,7 +40,7 @@ describe('settings and vault translations', () => {
     const keys = new Set<string>();
     for (const f of sources) {
       const text = fs.readFileSync(f, 'utf8');
-      for (const m of text.matchAll(/\bt\(\s*['`]((?:settings|vault)\.[A-Za-z0-9_.]+)['`]/g)) keys.add(m[1]);
+      for (const m of text.matchAll(/\bt\(\s*['`]((?:settings|vault|refreshLogs|appLock)\.[A-Za-z0-9_.]+)['`]/g)) keys.add(m[1]);
     }
     expect(keys.size).toBeGreaterThan(50);
     expect([...keys].filter((k) => !has(k))).toEqual([]);

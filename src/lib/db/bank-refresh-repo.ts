@@ -732,6 +732,26 @@ export async function listRefreshRuns(client: SupabaseClient, recordDate: string
   return ((data ?? []) as RefreshRunRow[]).map(toRefreshRun);
 }
 
+/**
+ * Runs from `sinceDate` on that did not end done (partial, cancelled, or left running), newest
+ * first, at most `limit`: the web's Refresh logs list. Owner-only by RLS, as every refresh_runs read.
+ */
+export async function listUnfinishedRefreshRuns(client: SupabaseClient, sinceDate: string, limit: number): Promise<RefreshRun[]> {
+  if (!isIsoDate(sinceDate)) throw new Error('sinceDate must be a valid yyyy-MM-dd date');
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LISTED_RUNS) {
+    throw new Error(`limit must be an integer from 1 to ${MAX_LISTED_RUNS}`);
+  }
+  const { data, error } = await client
+    .from('refresh_runs')
+    .select(REFRESH_RUN_COLUMNS)
+    .gte('record_date', sinceDate)
+    .neq('status', 'done')
+    .order('started_at', { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  return ((data ?? []) as RefreshRunRow[]).map(toRefreshRun);
+}
+
 /** One run by id, or null when it does not exist or is not the caller's (RLS). */
 export async function getRefreshRun(client: SupabaseClient, runId: string): Promise<RefreshRun | null> {
   if (!UUID_RE.test(runId)) throw new Error('runId must be a uuid');

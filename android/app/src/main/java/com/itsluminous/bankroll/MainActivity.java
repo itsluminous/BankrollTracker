@@ -7,6 +7,7 @@ import android.os.Bundle;
 import android.view.Window;
 import android.webkit.WebView;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowCompat;
@@ -23,6 +24,8 @@ import com.itsluminous.bankroll.applinks.AppLinksPlugin;
 import com.itsluminous.bankroll.apptheme.AppThemePlugin;
 import com.itsluminous.bankroll.apptheme.ThemeMode;
 import com.itsluminous.bankroll.bankwebview.BankWebViewPlugin;
+import com.itsluminous.bankroll.diagnostics.DiagnosticsPlugin;
+import com.itsluminous.bankroll.navigation.BackNavigation;
 import com.itsluminous.bankroll.screenawake.ScreenAwakePlugin;
 
 public class MainActivity extends BridgeActivity {
@@ -39,6 +42,12 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AppThemePlugin.class);
         registerPlugin(AppLockPlugin.class);
         registerPlugin(AppLinksPlugin.class);
+        registerPlugin(DiagnosticsPlugin.class);
+        // Added now, before the bridge loads its plugins, and without a lifecycle owner (with one it
+        // would join the queue only at ON_START, after them). The dispatcher asks the newest callback
+        // first, so the bank page's own Back handling (BankWebViewController, added while the bridge
+        // loads) is asked before this one while a refresh shows it.
+        getOnBackPressedDispatcher().addCallback(settingsBack);
         // With the app lock on, the window is secure from the first frame: recent apps show a blank
         // preview and screenshots are blocked, for the app and the bank windows of a refresh alike.
         SecureWindow.apply(getWindow(), SecureWindow.stored(this));
@@ -112,6 +121,54 @@ public class MainActivity extends BridgeActivity {
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(web.getSettings(), false);
         } else if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK_STRATEGY)) {
             WebSettingsCompat.setForceDarkStrategy(web.getSettings(), WebSettingsCompat.DARK_STRATEGY_WEB_THEME_DARKENING_ONLY);
+        }
+    }
+
+    /**
+     * Back on a Settings page asks the page first (BackNavigation): it closes an open dialog, or
+     * hands on while the app lock covers the page; else Back returns to the page before, as the
+     * page's back arrow does. Anywhere else it is handed on, so Android's default (closing the
+     * app) stays.
+     */
+    private final OnBackPressedCallback settingsBack = new OnBackPressedCallback(true) {
+        /** When a Back began waiting for the page's answer; a second press within a second is dropped. */
+        private long askingSince = -1;
+
+        @Override
+        public void handleOnBackPressed() {
+            WebView web = bridge != null ? bridge.getWebView() : null;
+            if (web == null || !BackNavigation.goesBack(web.getUrl())) {
+                passBack();
+                return;
+            }
+            long now = android.os.SystemClock.uptimeMillis();
+            // A page that never answers (a full load under way) cannot hold Back for more than a second.
+            if (askingSince >= 0 && now - askingSince < 1000) return;
+            askingSince = now;
+            web.evaluateJavascript(BackNavigation.ASK_PAGE_SCRIPT, answer -> {
+                askingSince = -1;
+                // The page may have moved while it answered: act only if it is still a Settings page.
+                boolean still = BackNavigation.goesBack(web.getUrl());
+                switch (still ? BackNavigation.decide(answer, web.canGoBack()) : BackNavigation.Action.PASS) {
+                    case GO_BACK:
+                        web.goBack();
+                        break;
+                    case DONE:
+                        break;
+                    default:
+                        passBack();
+                }
+            });
+        }
+    };
+
+    /** Android's default Back (the app goes to the background), skipping settingsBack. */
+    private void passBack() {
+        settingsBack.setEnabled(false);
+        try {
+            getOnBackPressedDispatcher().onBackPressed();
+        } finally {
+            settingsBack.setEnabled(true);
         }
     }
 

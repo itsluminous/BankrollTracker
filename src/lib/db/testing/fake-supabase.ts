@@ -180,6 +180,19 @@ class Query implements PromiseLike<{ data: unknown; error: FakeError | null }> {
     return this;
   }
 
+  neq(col: string, value: unknown): this {
+    this.filters.push((r) => r[col] !== value);
+    this.filterLog.push([col, 'neq', value]);
+    return this;
+  }
+
+  /** Compares as strings (ISO dates and timestamps sort as text). */
+  gte(col: string, value: unknown): this {
+    this.filters.push((r) => r[col] !== null && r[col] !== undefined && String(r[col]) >= String(value));
+    this.filterLog.push([col, 'gte', value]);
+    return this;
+  }
+
   not(col: string, operator: string, value: unknown): this {
     if (operator !== 'is' || value !== null) throw new Error('fake supabase: only not(col, "is", null) is supported');
     this.filters.push((r) => r[col] !== null && r[col] !== undefined);

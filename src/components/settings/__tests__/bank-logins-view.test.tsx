@@ -4,7 +4,8 @@ import { createVault, type UnlockedVault } from '@/lib/vault';
 import { insertBankAccounts, insertBankLogin, listBankLogins, saveVaultKey } from '@/lib/db/bank-refresh-repo';
 import { FakeSupabase, allStoredText } from '@/lib/db/testing/fake-supabase';
 import { VaultProvider, useVault } from '@/components/vault/vault-provider';
-import { SettingsView } from '../settings-view';
+import { VaultCard } from '@/components/vault/vault-card';
+import { BankLoginsView } from '../bank-logins-view';
 import { maskUsername, useBankLogins } from '../use-bank-logins';
 import { LoginPolicyContext } from '../login-mode-control';
 import type { LoginPolicySource, LoginPolicyView } from '@/lib/settings/login-mode';
@@ -56,11 +57,25 @@ function Grab() {
   return null;
 }
 
+/**
+ * The Bank logins page and the Vault card side by side, as they were on one Settings screen: the
+ * vault reset (on the Vault page now) must still clear the login list the Bank logins page shows.
+ */
+function renderLoginsAndVault(db: FakeSupabase) {
+  return render(
+    <VaultProvider client={db.client} userId={USER}>
+      <Grab />
+      <BankLoginsView />
+      <VaultCard />
+    </VaultProvider>,
+  );
+}
+
 function renderSettings(db: FakeSupabase) {
   return render(
     <VaultProvider client={db.client} userId={USER}>
       <Grab />
-      <SettingsView />
+      <BankLoginsView />
     </VaultProvider>,
   );
 }
@@ -448,7 +463,7 @@ describe('login mode', () => {
       <LoginPolicyContext.Provider value={source}>
         <VaultProvider client={db.client} userId={USER}>
           <Grab />
-          <SettingsView />
+          <BankLoginsView />
         </VaultProvider>
       </LoginPolicyContext.Provider>,
     );
@@ -607,7 +622,7 @@ describe('login mode', () => {
 describe('partial failures', () => {
   it('a reset that stops after deleting the logins clears them from the list', async () => {
     const { db } = await seeded();
-    renderSettings(db);
+    renderLoginsAndVault(db);
     await screen.findByTestId(`login-card-${PNB_ID}`);
     db.failNext('vault_keys', 'delete');
     fireEvent.click(screen.getByRole('button', { name: 'vault.resetTitle' }));

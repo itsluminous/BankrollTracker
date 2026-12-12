@@ -38,6 +38,7 @@ import { useDeferredReload } from "@/hooks/use-deferred-reload";
 import { VaultContext } from "@/components/vault/vault-context";
 import { useLinkLanding } from "@/hooks/use-link-landing";
 import { dayToDate, parseDayParam } from "@/lib/app-links/link-date";
+import { clearDeviceLogs } from "@/lib/diagnostics/store";
 
 const NoDataView = ({ onAdd }: { onAdd: () => void }) => {
   const { t } = useTranslation();
@@ -119,7 +120,9 @@ export default function BankrollTrackerClient() {
   };
 
   const handleLogout = async () => {
-    await supabase.auth.signOut();
+    const { error } = await supabase.auth.signOut();
+    // The refresh logs on this device go with the session; a failed sign-out keeps both.
+    if (!error) clearDeviceLogs();
     router.push("/auth/login");
   };
 
