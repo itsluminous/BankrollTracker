@@ -27,7 +27,7 @@ export interface HeaderMenuProps {
   onAddByHand: () => void;
   onLogout: () => void;
   /** The person closed the summary of a finished refresh. */
-  onRefreshSummaryClosed?: (summary: RunSummary) => void;
+  onRefreshSummaryClosed?: (summary: RunSummary, savedThisVisit: boolean) => void;
 }
 
 /**

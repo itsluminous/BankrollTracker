@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { format } from 'date-fns';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Lock } from 'lucide-react';
@@ -27,8 +27,11 @@ export interface RefreshDialogProps {
   clock: Clock;
   /** Opens the existing data entry form for today. */
   onAddByHand: () => void;
-  /** The person closed the summary of a finished run (the dashboard then shows the day it refreshed). */
-  onSummaryClosed?: (summary: RunSummary) => void;
+  /**
+   * The person closed the summary of a finished run. savedThisVisit: this run, or an earlier run
+   * since the dialog last started fresh ("Retry failed only" keeps it open), stored an account.
+   */
+  onSummaryClosed?: (summary: RunSummary, savedThisVisit: boolean) => void;
 }
 
 function OfferChoice({ controller, choice, setChoice }: { controller: RefreshController; choice: RefreshChoice; setChoice: (c: RefreshChoice) => void }) {
@@ -94,12 +97,25 @@ export function RefreshDialog({ open, onOpenChange, controller, platform, clock,
   const offerRunId = s.phase === 'ready' ? (s.offer?.runId ?? null) : null;
   useEffect(() => setChoice(offerRunId ? 'retry' : 'full'), [offerRunId]);
 
+  // A retry run's summary lists only its own saves, so a save by the run it retried is remembered
+  // until the dialog starts fresh.
+  const finishedSummary = s.phase === 'finished' ? s.view.summary : null;
+  const savedEarlier = useRef(false);
+  useEffect(() => {
+    if (finishedSummary?.accounts.some((a) => a.saved)) savedEarlier.current = true;
+  }, [finishedSummary]);
+
   const close = () => onOpenChange(false);
   const handleOpenChange = (next: boolean) => {
     // A finished or unstarted dialog starts fresh next time; a running refresh keeps going.
-    if (!next && s.phase !== 'running') controller.reset();
+    const closing = !next && s.phase !== 'running';
+    const saved = savedEarlier.current || !!finishedSummary?.accounts.some((a) => a.saved);
+    if (closing) {
+      savedEarlier.current = false;
+      controller.reset();
+    }
     onOpenChange(next);
-    if (!next && s.phase === 'finished' && s.view.summary) onSummaryClosed?.(s.view.summary);
+    if (!next && finishedSummary) onSummaryClosed?.(finishedSummary, saved);
   };
 
   const view = s.phase === 'running' || s.phase === 'finished' ? s.view : null;
@@ -113,7 +129,6 @@ export function RefreshDialog({ open, onOpenChange, controller, platform, clock,
   const fullScreen = !!view && !!platform;
   // "Retry failed only" after a run only when it would run something: a blocked login's steps are skipped again.
   const stillBlocked = new Set(controller.blocks.filter((b) => !b.cleared).map((b) => b.bankLoginId));
-  const finishedSummary = s.phase === 'finished' ? s.view.summary : null;
   const retryWouldRun =
     !!finishedSummary &&
     finishedSummary.steps.some((st) => finishedSummary.retryableStepIds.includes(st.id) && !stillBlocked.has(st.bankLoginId));

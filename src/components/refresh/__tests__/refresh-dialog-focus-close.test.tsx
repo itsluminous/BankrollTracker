@@ -115,7 +115,29 @@ describe('RefreshDialog: closing the summary', () => {
     expect(onSummaryClosed).toHaveBeenCalledTimes(1);
     const s = onSummaryClosed.mock.calls[0][0] as RunSummary;
     expect(s.accounts.some((a) => a.saved)).toBe(true);
+    expect(onSummaryClosed.mock.calls[0][1]).toBe(true);
   });
+
+  it('says a save happened when an earlier run in the same visit saved and the retry saved nothing', async () => {
+    const logins = [exampleLogin('login-1'), exampleLogin('login-2', { label: 'Example - Second' })];
+    const deps = testDeps({ logins, scenario: { captcha: false } });
+    const onSummaryClosed = jest.fn();
+    await openAndStart(deps, onSummaryClosed);
+    // The first login's OTP is answered; the second's times out.
+    await pump(deps.clock, () => !!screen.queryByLabelText('Or type the OTP'));
+    answer(SENTINEL.otp, 'Or type the OTP', 'Submit OTP');
+    await pump(deps.clock, () => !!screen.queryByTestId('summary'));
+    expect(screen.getByTestId('summary')).toHaveTextContent('1 failed');
+    // Retry the failed login; it times out again, so this run saves nothing.
+    await press(screen.getByRole('button', { name: 'Retry failed only' }));
+    await pump(deps.clock, () => !!screen.queryByLabelText('Or type the OTP'));
+    await pump(deps.clock, () => !!screen.queryByTestId('summary'));
+    await press(screen.getAllByRole('button', { name: 'Close' }).at(-1)!);
+    expect(onSummaryClosed).toHaveBeenCalledTimes(1);
+    const [s, savedThisVisit] = onSummaryClosed.mock.calls[0] as [RunSummary, boolean];
+    expect(s.accounts.some((a) => a.saved)).toBe(false);
+    expect(savedThisVisit).toBe(true);
+  }, 30_000);
 
   it('does not call it when a running refresh is hidden', async () => {
     const deps = testDeps({ scenario: { captcha: false } });

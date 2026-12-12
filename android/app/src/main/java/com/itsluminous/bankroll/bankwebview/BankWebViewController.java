@@ -14,6 +14,7 @@ import android.os.Message;
 import android.util.Base64;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.ConsoleMessage;
 import android.webkit.CookieManager;
@@ -758,10 +759,32 @@ public final class BankWebViewController {
      * only then, never for a prompt the bank page shows). A WebView opens no keyboard for a focus
      * that no tap made, and the bank page, drawn over the app, may hold the input focus: the app
      * WebView takes it (a bank field that had it loses it) and the keyboard opens on the app's
-     * field. Touches nothing on the bank page itself and carries no value.
+     * field. Touches nothing on the bank page itself and carries no value. The input method learns
+     * of the new focus on a later frame, so the keyboard is asked for after it (posted), and, when
+     * the window has no focus yet (back from the fingerprint prompt or the SMS consent sheet), once
+     * the window has it again.
      */
     public void showAppKeyboard() {
         if (!appWebView.hasFocus()) appWebView.requestFocus();
+        if (appWebView.hasWindowFocus()) {
+            appWebView.post(this::showSoftInputOnApp);
+            return;
+        }
+        ViewTreeObserver vto = appWebView.getViewTreeObserver();
+        vto.addOnWindowFocusChangeListener(new ViewTreeObserver.OnWindowFocusChangeListener() {
+            @Override
+            public void onWindowFocusChanged(boolean hasFocus) {
+                if (!hasFocus) return;
+                ViewTreeObserver live = appWebView.getViewTreeObserver();
+                if (live.isAlive()) live.removeOnWindowFocusChangeListener(this);
+                appWebView.post(BankWebViewController.this::showSoftInputOnApp);
+            }
+        });
+    }
+
+    private void showSoftInputOnApp() {
+        // The person may have tapped the bank page in the meantime: its field keeps the keyboard.
+        if (!appWebView.hasFocus()) return;
         InputMethodManager imm = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
         if (imm != null) imm.showSoftInput(appWebView, 0);
     }

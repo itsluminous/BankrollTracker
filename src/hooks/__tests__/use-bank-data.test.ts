@@ -92,7 +92,8 @@ describe('useBankData', () => {
 
       let finish!: () => void;
       order.mockImplementationOnce(() => new Promise((ok) => { finish = () => ok({ data: [], error: null }); }));
-      const fresh = [{ id: 'r', record_date: '2026-12-13T00:00:00.000Z', accounts: [] }];
+      // Midday UTC: the same calendar day in every time zone the tests run in.
+      const fresh = [{ id: 'r', record_date: '2026-12-13T12:00:00.000Z', accounts: [] }];
       let second!: Promise<void>;
       let secondDone = false;
       act(() => {

@@ -2,10 +2,11 @@ import * as React from 'react';
 import { act, render } from '@testing-library/react';
 import { AppLockContext, type AppLockContextValue } from '@/components/app-lock/app-lock-context';
 import type { RunSummary } from '@/lib/refresh';
+import { setArrival, takeArrival } from '@/lib/app-links/arrival';
 import { newestDay, savedAnything, useNewestDayAfterRefresh } from '../use-newest-day-after-refresh';
 
-function lockValue(status: AppLockContextValue['status']): AppLockContextValue {
-  return { native: true, settings: {} as AppLockContextValue['settings'], active: status !== 'disabled', status, away: false, availability: null, setLockOn: jest.fn(), setTimeoutMs: jest.fn() };
+function lockValue(status: AppLockContextValue['status'], away = false): AppLockContextValue {
+  return { native: true, settings: {} as AppLockContextValue['settings'], active: status !== 'disabled', status, away, availability: null, setLockOn: jest.fn(), setTimeoutMs: jest.fn() };
 }
 
 function summary(saved: boolean[], recordDate = '2026-12-13'): RunSummary {
@@ -30,35 +31,36 @@ interface Setup {
   query?: string;
   editing?: boolean;
   status?: AppLockContextValue['status'];
+  away?: boolean;
 }
 
-function setup({ days = ['2026-12-10', '2026-12-12'], query = 'date=2026-12-10', editing = false, status = 'disabled' }: Setup = {}) {
+function setup({ days = ['2026-12-10', '2026-12-12'], query = 'date=2026-12-10', editing = false, status = 'disabled', away = false }: Setup = {}) {
   const router = { push: jest.fn(), replace: jest.fn() };
   let finishReload!: () => void;
   const reload = jest.fn(() => new Promise<void>((ok) => (finishReload = ok)));
-  let closed!: (s: RunSummary) => void;
+  let closed!: (s: RunSummary, savedThisVisit?: boolean) => void;
   function Probe(p: { days: string[]; query: string; editing: boolean }) {
     const searchParams = React.useMemo(() => new URLSearchParams(p.query), [p.query]);
     closed = useNewestDayAfterRefresh({ recordDays: p.days, reload, editing: p.editing, pathname: '/', searchParams, router });
     return null;
   }
-  const ui = (d: string[], q: string, e: boolean, s: AppLockContextValue['status']) => (
-    <AppLockContext.Provider value={lockValue(s)}>
+  const ui = (d: string[], q: string, e: boolean, s: AppLockContextValue['status'], a: boolean) => (
+    <AppLockContext.Provider value={lockValue(s, a)}>
       <Probe days={d} query={q} editing={e} />
     </AppLockContext.Provider>
   );
-  const r = render(ui(days, query, editing, status));
+  const r = render(ui(days, query, editing, status, away));
   return {
     router,
     reload,
-    close: (s: RunSummary) => act(() => closed(s)),
+    close: (s: RunSummary, savedThisVisit?: boolean) => act(() => closed(s, savedThisVisit)),
     finishReload: async () => {
       await act(async () => {
         finishReload();
         await Promise.resolve();
       });
     },
-    rerender: (o: Setup) => r.rerender(ui(o.days ?? days, o.query ?? query, o.editing ?? editing, o.status ?? status)),
+    rerender: (o: Setup) => r.rerender(ui(o.days ?? days, o.query ?? query, o.editing ?? editing, o.status ?? status, o.away ?? away)),
   };
 }
 
@@ -159,5 +161,58 @@ describe('useNewestDayAfterRefresh', () => {
       await Promise.resolve();
     });
     expect(router.replace).toHaveBeenCalledWith('/?date=2026-12-12');
+  });
+
+  it('jumps when an earlier run of the same visit saved, though the closed summary (a retry) saved nothing', async () => {
+    const t = setup();
+    t.close(summary([false]), true);
+    expect(t.reload).toHaveBeenCalledTimes(1);
+    await t.finishReload();
+    expect(t.router.replace).toHaveBeenCalledWith('/?date=2026-12-12');
+  });
+
+  it('waits while the app is away (the lock not yet decided on its return)', async () => {
+    const t = setup({ status: 'unlocked', away: true });
+    t.close(summary([true]));
+    await t.finishReload();
+    expect(t.router.replace).not.toHaveBeenCalled();
+    t.rerender({ away: false });
+    expect(t.router.replace).toHaveBeenCalledWith('/?date=2026-12-12');
+  });
+
+  it('drops the jump when a link opens the app while the reload runs (the link decides the day)', async () => {
+    const t = setup();
+    t.close(summary([true]));
+    act(() => setArrival({ kind: 'day', raw: '2026-12-01' }));
+    takeArrival();
+    await t.finishReload();
+    expect(t.router.replace).not.toHaveBeenCalled();
+  });
+
+  it('drops the jump when the person picked another day while the reload ran', async () => {
+    const t = setup();
+    t.close(summary([true]));
+    t.rerender({ query: 'date=2026-12-11' });
+    await t.finishReload();
+    expect(t.router.replace).not.toHaveBeenCalled();
+  });
+
+  it('after a failed reload never moves to an older day than the one shown', async () => {
+    const router = { push: jest.fn(), replace: jest.fn() };
+    const reload = jest.fn(() => Promise.reject(new Error('offline')));
+    let closed!: (s: RunSummary) => void;
+    function Probe() {
+      // Today's day, not yet loaded: the saves went through, the reload did not.
+      const searchParams = React.useMemo(() => new URLSearchParams('date=2026-12-13'), []);
+      closed = useNewestDayAfterRefresh({ recordDays: ['2026-12-10', '2026-12-12'], reload, editing: false, pathname: '/', searchParams, router });
+      return null;
+    }
+    render(<Probe />);
+    await act(async () => {
+      closed(summary([true]));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(router.replace).not.toHaveBeenCalled();
   });
 });

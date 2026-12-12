@@ -163,6 +163,25 @@ describe('RunScreen: the bar on top, the shared bank page under it', () => {
     expect(screen.queryByLabelText('CAPTCHA')).toBeNull();
   });
 
+  it.each(['otp', 'captcha'] as const)('a %s on the bank page: no app field takes the focus and the keyboard is not opened', (kind) => {
+    const clock = new FakeClock();
+    const s = step({ status: 'needs_user' });
+    const showKeyboard = jest.fn();
+    show(
+      viewOf([
+        ...started([s]),
+        { type: 'needs_user', at: 1, runId: RUN, stepId: s.id, bankLoginId: LOGIN, kind, inApp: false, attempt: 1, maxAttempts: 2, deadline: clock.now() + 300_000 },
+      ]),
+      { showKeyboard },
+      clock,
+    );
+    expect(screen.queryByTestId('code-prompt')).toBeNull();
+    expect(screen.queryByLabelText('Or type the OTP')).toBeNull();
+    expect(screen.queryByLabelText('CAPTCHA')).toBeNull();
+    expect(document.activeElement?.tagName).not.toBe('INPUT');
+    expect(showKeyboard).not.toHaveBeenCalled();
+  });
+
   it('PNB\'s CAPTCHA typed on the page: says not to tap Log In, since the app finishes the login', () => {
     const clock = new FakeClock();
     const s = step({ status: 'needs_user' });

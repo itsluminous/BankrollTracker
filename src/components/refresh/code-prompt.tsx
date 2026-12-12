@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MessageSquareText, Timer } from 'lucide-react';
 import type { CapturedImage, Clock } from '@/lib/refresh';
@@ -13,6 +13,15 @@ import { Progress } from '@/components/ui/progress';
 import { isAppCovered, subscribeAppCovered } from '@/lib/app-lock/lock-cover';
 
 export const WINDOW_MS = 5 * 60 * 1000;
+
+function isVisible(): boolean {
+  return typeof document === 'undefined' || document.visibilityState !== 'hidden';
+}
+
+function subscribeVisibility(fn: () => void): () => void {
+  document.addEventListener('visibilitychange', fn);
+  return () => document.removeEventListener('visibilitychange', fn);
+}
 
 export function formatRemaining(ms: number): string {
   const total = Math.max(0, Math.ceil(ms / 1000));
@@ -103,10 +112,14 @@ export function CodePrompt({ prompt, bankLabel, clock, onSubmit, onSkip, smsAuto
   const [sms, setSms] = useState<'waiting' | 'filled' | 'none'>(smsAutofill ? 'waiting' : 'none');
   const sentRef = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
-  // The prompt the field was last focused for: each prompt takes the focus once, never again after
-  // the person moved it elsewhere.
-  const focusedFor = useRef<PromptView | null>(null);
-  const [covered, setCovered] = useState(isAppCovered);
+  // The ask (step, kind, attempt) the field was last focused for. Each ask takes the focus once,
+  // never again after the person moved it elsewhere. A new prompt for the same ask comes from the
+  // bank page (the person asked it for a new code there) or from a repeated in-app answer; only the
+  // latter takes the focus, so typing on the bank page is never split across two fields.
+  const focusedKey = useRef<string | null>(null);
+  const answeredInApp = useRef(false);
+  const covered = useSyncExternalStore(subscribeAppCovered, isAppCovered, () => false);
+  const visible = useSyncExternalStore(subscribeVisibility, isVisible, () => true);
   const isOtp = prompt.kind === 'otp';
   const pattern = isOtp ? OTP_RE : CAPTCHA_RE;
   const complete = pattern.test(value.trim());
@@ -123,22 +136,36 @@ export function CodePrompt({ prompt, bankLabel, clock, onSubmit, onSkip, smsAuto
     setSms((cur) => (cur === 'filled' ? 'waiting' : cur));
   }, [prompt]);
 
-  useEffect(() => subscribeAppCovered(() => setCovered(isAppCovered())), []);
+  // A cover (the app lock) that comes up while the field holds the focus takes it away without the
+  // person moving it: the field takes it again once the cover lifts.
+  useEffect(
+    () =>
+      subscribeAppCovered(() => {
+        if (isAppCovered() && inputRef.current && document.activeElement === inputRef.current) focusedKey.current = null;
+      }),
+    [],
+  );
 
-  // The field takes the focus as each prompt opens (a new step, a wrong OTP, a new CAPTCHA), so
-  // the person types at once instead of tapping it first. Not while the app lock covers the app
-  // (the code would go into a field the person cannot see), and not while the field is disabled:
-  // a prompt that replaces a submitted one is focused on the render that enables it again.
-  // preventScroll: the field sits in the bar at the top of the Refresh screen, always in view.
+  // The field takes the focus as each ask opens (a new step, a wrong OTP, a new CAPTCHA), so the
+  // person types at once instead of tapping it first. Not while the app lock covers the app or the
+  // app is in the background (the code would go into a field the person cannot see, and the
+  // keyboard would not open), and not while the field is disabled: a prompt that replaces a
+  // submitted one is focused on the render that enables it again. The cover is read live as well,
+  // as it can come up in the commit that delivers the prompt. An attempt counts only once the
+  // field has the focus. preventScroll: the field sits in the bar at the top of the Refresh screen.
   const disabled = submitting || expired;
   useEffect(() => {
-    if (covered || disabled || focusedFor.current === prompt) return;
+    if (covered || !visible || disabled || isAppCovered() || !isVisible()) return;
+    const key = `${prompt.stepId}:${prompt.kind}:${prompt.attempt}`;
+    if (focusedKey.current === key && !answeredInApp.current) return;
     const el = inputRef.current;
     if (!el) return;
-    focusedFor.current = prompt;
     el.focus({ preventScroll: true });
-    if (document.activeElement === el) showKeyboard?.();
-  }, [prompt, covered, disabled, showKeyboard]);
+    if (document.activeElement !== el) return;
+    focusedKey.current = key;
+    answeredInApp.current = false;
+    showKeyboard?.();
+  }, [prompt, covered, visible, disabled, showKeyboard]);
 
   useEffect(() => {
     if (!isOtp || !smsAutofill) return;
@@ -164,6 +191,7 @@ export function CodePrompt({ prompt, bankLabel, clock, onSubmit, onSkip, smsAuto
     setSubmitting(true);
     const v = value.trim();
     if (onSubmit(prompt.stepId, v)) {
+      answeredInApp.current = true;
       setValue('');
     } else {
       // Not accepted (the prompt is no longer open): keep what was typed.

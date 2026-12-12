@@ -1,4 +1,6 @@
+import * as React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { setAppCovered } from '@/lib/app-lock/lock-cover';
 import { FakeClock } from '@/lib/refresh';
 import type { PromptView } from '@/lib/refresh-ui/view-state';
 import '@/lib/i18n';
@@ -69,6 +71,93 @@ describe('CodePrompt', () => {
     expect(input()).not.toBeDisabled();
     expect(input()).toHaveFocus();
     expect(showKeyboard).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves the focus where it is when the bank page asks again for the same attempt (a new code asked for there)', () => {
+    const clock = new FakeClock();
+    const showKeyboard = jest.fn();
+    const p = otp(clock);
+    const ui = (pr: PromptView) => <CodePrompt prompt={pr} bankLabel="Bank A" clock={clock} onSubmit={() => true} onSkip={() => undefined} showKeyboard={showKeyboard} />;
+    const { rerender } = render(ui(p));
+    // The person goes to the bank page and taps its "send a new OTP" link; the engine asks again.
+    input().blur();
+    rerender(ui({ ...p }));
+    expect(input()).not.toHaveFocus();
+    expect(showKeyboard).toHaveBeenCalledTimes(1);
+  });
+
+  it('focuses again when the engine asks again after a repeated in-app answer', () => {
+    const clock = new FakeClock();
+    const showKeyboard = jest.fn();
+    const p = otp(clock);
+    const ui = (pr: PromptView) => <CodePrompt prompt={pr} bankLabel="Bank A" clock={clock} onSubmit={() => true} onSkip={() => undefined} showKeyboard={showKeyboard} />;
+    const { rerender } = render(ui(p));
+    fireEvent.change(input(), { target: { value: '482913' } });
+    fireEvent.click(submitBtn());
+    rerender(ui({ ...p }));
+    expect(input()).toHaveFocus();
+    expect(showKeyboard).toHaveBeenCalledTimes(2);
+  });
+
+  describe('while the app is in the background', () => {
+    let state: DocumentVisibilityState = 'visible';
+    beforeEach(() => {
+      state = 'visible';
+      jest.spyOn(document, 'visibilityState', 'get').mockImplementation(() => state);
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it('waits until the app is in view again, then focuses and opens the keyboard', () => {
+      const clock = new FakeClock();
+      const showKeyboard = jest.fn();
+      state = 'hidden';
+      render(<CodePrompt prompt={otp(clock)} bankLabel="Bank A" clock={clock} onSubmit={() => true} onSkip={() => undefined} showKeyboard={showKeyboard} />);
+      expect(input()).not.toHaveFocus();
+      expect(showKeyboard).not.toHaveBeenCalled();
+      act(() => {
+        state = 'visible';
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(input()).toHaveFocus();
+      expect(showKeyboard).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('with the app lock', () => {
+    afterEach(() => setAppCovered(false));
+
+    it('does not focus when the cover comes up in the same commit as the prompt', () => {
+      const clock = new FakeClock();
+      const showKeyboard = jest.fn();
+      function CoverNow() {
+        React.useLayoutEffect(() => setAppCovered(true), []);
+        return null;
+      }
+      render(
+        <>
+          <CoverNow />
+          <CodePrompt prompt={otp(clock)} bankLabel="Bank A" clock={clock} onSubmit={() => true} onSkip={() => undefined} showKeyboard={showKeyboard} />
+        </>,
+      );
+      expect(input()).not.toHaveFocus();
+      expect(showKeyboard).not.toHaveBeenCalled();
+      act(() => setAppCovered(false));
+      expect(input()).toHaveFocus();
+      expect(showKeyboard).toHaveBeenCalledTimes(1);
+    });
+
+    it('focuses again after a cover that came up while the field had the focus', () => {
+      const clock = new FakeClock();
+      const showKeyboard = jest.fn();
+      render(<CodePrompt prompt={otp(clock)} bankLabel="Bank A" clock={clock} onSubmit={() => true} onSkip={() => undefined} showKeyboard={showKeyboard} />);
+      expect(input()).toHaveFocus();
+      act(() => setAppCovered(true));
+      // The lock screen takes the focus away (inert, in the app).
+      input().blur();
+      act(() => setAppCovered(false));
+      expect(input()).toHaveFocus();
+      expect(showKeyboard).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('does not scroll to focus the field', () => {
