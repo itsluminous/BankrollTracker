@@ -13,16 +13,29 @@ Live app: [Balance Tracker](https://my-balance-tracker.vercel.app/)
 
 ## Screenshots
 
-<p align="center">
-  <img src="screenshots/mobile_login-portrait.png" alt="Login" width="200"/>
-  <img src="screenshots/mobile_dashboard_portrait.png" alt="Dashboard" width="200"/>
-  <img src="screenshots/mobile_add_record-portrait.png" alt="Add Record" width="200"/>
-  <img src="screenshots/balance_trend-portrait.png" alt="Balance Trend" width="200"/>
-</p>
-<p align="center">
-  <img src="screenshots/mobile_dashboard_landscape.png" alt="Dashboard Landscape" width="400"/>
-  <img src="screenshots/balance_trend1-landscape.png" alt="Balance Trend Landscape" width="400"/>
-</p>
+The screenshots use made-up accounts and amounts.
+
+<table>
+  <tr>
+    <td align="center" width="25%"><img src="docs/screenshots/phone-dashboard-light.png" alt="Daily view with three accounts and their deposits" width="200"/><br/>Daily view: accounts and FDs</td>
+    <td align="center" width="25%"><img src="docs/screenshots/phone-dashboard-dark.png" alt="Daily view in dark mode" width="200"/><br/>Dark mode</td>
+    <td align="center" width="25%"><img src="docs/screenshots/phone-calendar-light.png" alt="Date picker with the days that have records marked" width="200"/><br/>Pick a date; recorded days are marked</td>
+    <td align="center" width="25%"><img src="docs/screenshots/phone-trend-month-light.png" alt="Balance trend at the Month zoom level" width="200"/><br/>Balance trend, zoomed out to months</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/phone-refresh-summary-light.png" alt="Summary after a bank refresh with one failed login" width="200"/><br/>Bank refresh summary (Android app)</td>
+    <td align="center"><img src="docs/screenshots/phone-settings-light.png" alt="Settings list" width="200"/><br/>Settings</td>
+    <td align="center"><img src="docs/screenshots/phone-refresh-logs-dark.png" alt="Refresh logs of runs that did not finish" width="200"/><br/>Refresh logs (Android app)</td>
+    <td></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="docs/screenshots/desktop-dashboard-light.png" alt="Daily view on a desktop browser" width="400"/><br/>Desktop: daily view</td>
+    <td align="center" width="50%"><img src="docs/screenshots/desktop-trend-week-dark.png" alt="Balance trend at the Week zoom level in dark mode on a desktop browser" width="400"/><br/>Desktop: trend by week, with zoom buttons</td>
+  </tr>
+</table>
 
 ## Supabase Setup
 
@@ -85,6 +98,8 @@ npm run typecheck
 -   **Trend Graph**: Visualize your total balance over time. Pinch with two fingers, ctrl+scroll or pinch the trackpad, or use the zoom buttons on desktop, to zoom between day, week, month and year. A week, month or year shows its closing balance, the last record in that period; a badge in the card header names the level and the dates on screen.
 -   **Daily View Layout**: A detailed daily view that displays account and Fixed Deposit (FD) details in collapsible, easy-to-read sections.
 -   **Data Entry Form**: An intuitive form for entering your financial data. It comes pre-filled with the previous day's data to speed up entry and includes validation for matured FDs.
+-   **Bank Refresh (Android app)**: The Android app can log in to HDFC and PNB with your saved bank logins and read today's balances and FDs. A summary lists what was updated and what failed and why, and Settings > Refresh logs keeps runs from the last 10 days that did not finish. The web app shows the balances the phone refreshed.
+-   **Settings**: Bank logins (kept encrypted in a vault you unlock with a passphrase), an app lock, and the refresh logs.
 -   **Responsive Design**: A clean and modern UI that works seamlessly on both desktop and mobile devices.
 
 ## Tech Stack
