@@ -21,6 +21,8 @@ export interface RunScreenProps {
   clock: Clock;
   BankPage: ComponentType<BankPageProps>;
   smsAutofill?: SmsAutofill;
+  /** Opens the keyboard on the in-app code box once it has the focus (RefreshPlatform.showKeyboard). */
+  showKeyboard?: () => void;
   onAnswer: (stepId: string, value: string) => boolean;
   onSkip: (stepId: string) => void;
   /** The bank of a login (its Settings bank id, for example "PNB"), for the logo. */
@@ -79,7 +81,7 @@ function Hint({ icon, children, tone = 'info', testId }: { icon: ReactNode; chil
  */
 export function RunScreen(props: RunScreenProps) {
   const { t } = useTranslation();
-  const { view, clock, BankPage, smsAutofill, onAnswer, onSkip, bankOf, vaultLocked } = props;
+  const { view, clock, BankPage, smsAutofill, showKeyboard, onAnswer, onSkip, bankOf, vaultLocked } = props;
   const finished = !!view.summary;
   const [stepsOpen, setStepsOpen] = useState(false);
   // Finished: the summary replaces the page. After a security stop the page comes first, so the
@@ -280,7 +282,7 @@ export function RunScreen(props: RunScreenProps) {
         </div>
         {hint}
         {prompt && prompt.inApp && (prompt.kind === 'otp' || prompt.kind === 'captcha') && (
-          <CodePrompt prompt={prompt} bankLabel={promptRow?.label ?? ''} clock={clock} onSubmit={onAnswer} onSkip={onSkip} smsAutofill={smsAutofill} compact />
+          <CodePrompt prompt={prompt} bankLabel={promptRow?.label ?? ''} clock={clock} onSubmit={onAnswer} onSkip={onSkip} smsAutofill={smsAutofill} showKeyboard={showKeyboard} compact />
         )}
       </header>
       {vaultLine}

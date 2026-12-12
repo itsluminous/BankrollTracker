@@ -25,5 +25,10 @@ export const SCENES = [
   'vault-locked',
   /** The PNB login's page was sent to the bank's maintenance page: its row says the bank is down. */
   'maintenance',
+  /**
+   * The dashboard behind the dialog shows an older day (2 Dec 2026); the run finishes and saves.
+   * Closing its summary shows the newest day with balances, the run's own day (5 Dec 2026).
+   */
+  'summary-close',
 ] as const;
 export type Scene = (typeof SCENES)[number];

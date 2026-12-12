@@ -40,6 +40,13 @@ export interface RefreshPlatform {
   BankPage: ComponentType<BankPageProps>;
   smsAutofill?: SmsAutofill;
   /**
+   * Opens the soft keyboard on the app's own focused field: the in-app OTP or CAPTCHA box, right
+   * after it took the focus. A WebView opens no keyboard for a focus no tap made, and the bank
+   * page, drawn over the app, may hold the input focus. Never called for a prompt the bank page
+   * shows itself. Never throws.
+   */
+  showKeyboard?(): void;
+  /**
    * Ends the last run's bank login session (closes its windows, clears its
    * cookies and web storage). Called once the dialog of a finished run is
    * closed, and when the Refresh button unmounts.

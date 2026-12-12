@@ -6,7 +6,8 @@
  * real engine over the fake host and an in-memory store on a fake clock:
  * nothing here talks to Supabase, a bank or the network.
  */
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import { format } from 'date-fns';
 import { useTranslation } from 'react-i18next';
 import { Home, LineChart, Power, Wallet } from 'lucide-react';
 import { FakeClock, MemoryRefreshStore, MemoryResultSink, SecretUnavailableError, type SecretRef, type SecretResolver } from '@/lib/refresh';
@@ -25,6 +26,11 @@ import { RefreshDialog } from '@/components/refresh/refresh-dialog';
 import { RefreshIconButton } from '@/components/refresh/refresh-button';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import DailyView from '@/components/daily-view';
+import { useNewestDayAfterRefresh } from '@/hooks/use-newest-day-after-refresh';
+import { dayToDate } from '@/lib/app-links/link-date';
+import { recordDateOf } from '@/lib/refresh-ui/deps';
+import type { Account, DailyRecord } from '@/lib/types';
 import type { Scene } from './scene-names';
 import { PREVIEW_CODES, PREVIEW_CREDS, PREVIEW_LOCKING_BANK, PREVIEW_MAINTENANCE_BANK, previewHost, previewLogins, seedPartialRun, tick, type PreviewScenario } from './scenes';
 import { applyPreviewTheme, type PreviewTheme } from '@/lib/dev-preview/preview-theme';
@@ -103,7 +109,7 @@ function lockAware(run: RunSecrets, lockBefore?: (ref: SecretRef) => void): Secr
   };
 }
 
-function makeDeps(scene: Scene, clock: FakeClock, store: MemoryRefreshStore, pages: Record<string, FakePage>, onHost: (h: FakeHost) => void, pv: PreviewVault | null): RefreshDeps {
+function makeDeps(scene: Scene, clock: FakeClock, store: MemoryRefreshStore, sink: MemoryResultSink, pages: Record<string, FakePage>, onHost: (h: FakeHost) => void, pv: PreviewVault | null): RefreshDeps {
   const locking = scene === 'blocked-offer' || scene === 'blocked-summary';
   const logins = previewLogins(locking, scene === 'maintenance');
   if (scene === 'login') logins[0] = { ...logins[0], loginMode: 'user_types' };
@@ -145,7 +151,7 @@ function makeDeps(scene: Scene, clock: FakeClock, store: MemoryRefreshStore, pag
   return {
     platform: scene === 'web' ? null : platform,
     store,
-    sink: new MemoryResultSink(),
+    sink,
     loadLogins: async () => logins,
     getUnlockedVault: pv ? vaultUnlocker(pv.client, { requestUnlock: () => pv.vault.current!.requestUnlock() }) : async () => stubVault,
     clock,
@@ -255,6 +261,9 @@ async function drive(scene: Scene, clock: FakeClock, ctl: () => RefreshControlle
     case 'summary':
       await until(() => c().state.phase === 'finished', answer(['login-pnb'], ['otp', 'captcha']));
       return;
+    case 'summary-close':
+      await until(() => c().state.phase === 'finished', answer(['login-hdfc', 'login-pnb'], ['otp', 'captcha']));
+      return;
     case 'maintenance':
       await until(() => c().state.phase === 'finished', answer(['login-hdfc'], ['otp', 'captcha']));
       return;
@@ -310,14 +319,24 @@ function RefreshPreviewInner({ pages, scene, theme, pv }: PreviewProps & { pv: P
   const { t } = useTranslation();
   const clock = useMemo(() => new FakeClock(), []);
   const store = useMemo(() => new MemoryRefreshStore(), []);
+  const sink = useMemo(() => new MemoryResultSink(), []);
   const [host, setHost] = useState<FakeHost | null>(null);
   const [version, setVersion] = useState(0);
   const [seeded, setSeeded] = useState(scene !== 'offer' && scene !== 'web' && scene !== 'blocked-offer');
-  const deps = useMemo(() => makeDeps(scene, clock, store, pages, setHost, pv), [scene, clock, store, pages, pv]);
+  const deps = useMemo(() => makeDeps(scene, clock, store, sink, pages, setHost, pv), [scene, clock, store, sink, pages, pv]);
   const controller = useRefreshController(deps);
   const ctlRef = useRef(controller);
   ctlRef.current = controller;
   const [open, setOpen] = useState(true);
+
+  // summary-close: the dashboard behind the dialog, on synthetic days, with the app's own hook.
+  const [days, setDays] = useState<Record<string, DailyRecord>>(PREVIEW_DAYS);
+  const [query, setQuery] = useState(`date=${PREVIEW_OPEN_DAY}`);
+  const searchParams = useMemo(() => new URLSearchParams(query), [query]);
+  const previewRouter = useMemo(() => ({ replace: (href: string) => setQuery(href.split('?')[1] ?? '') }), []);
+  const reload = useCallback(async () => setDays((d) => withSaves(d, recordDateOf(clock), sink)), [clock, sink]);
+  const onSummaryClosed = useNewestDayAfterRefresh({ recordDays: Object.keys(days), reload, editing: false, pathname: '/', searchParams, router: previewRouter });
+  const dayShown = searchParams.get('date') ?? PREVIEW_OPEN_DAY;
 
   useEffect(() => {
     applyPreviewTheme(theme);
@@ -365,14 +384,18 @@ function RefreshPreviewInner({ pages, scene, theme, pv }: PreviewProps & { pv: P
           </div>
         </header>
         <main className="p-4 md:p-8">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Home className="h-5 w-5" /> Preview: {scene}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="text-sm text-muted-foreground">Synthetic example-bank pages on the engine&apos;s fake host. Dev only.</CardContent>
-          </Card>
+          {scene === 'summary-close' ? (
+            <PreviewDay day={dayShown} record={days[dayShown]} />
+          ) : (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Home className="h-5 w-5" /> Preview: {scene}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="text-sm text-muted-foreground">Synthetic example-bank pages on the engine&apos;s fake host. Dev only.</CardContent>
+            </Card>
+          )}
         </main>
         <RefreshDialog
           open={open && seeded}
@@ -381,8 +404,51 @@ function RefreshPreviewInner({ pages, scene, theme, pv }: PreviewProps & { pv: P
           platform={deps.platform}
           clock={clock}
           onAddByHand={() => setOpen(false)}
+          onSummaryClosed={scene === 'summary-close' ? onSummaryClosed : undefined}
         />
       </div>
     </PageCtx.Provider>
+  );
+}
+
+/** summary-close: the accounts of the preview logins, as the dashboard shows them. */
+const PREVIEW_ACCOUNTS: Account[] = [
+  { id: 'login-hdfc-acc-1234', holderName: 'User1', bankName: 'HDFC Bank', accountNumber: 'XXXX1234', balance: 52000, fds: [] },
+  { id: 'login-hdfc-acc-5678', holderName: 'User1', bankName: 'HDFC Bank', accountNumber: 'XXXX5678', balance: 9100, fds: [] },
+  { id: 'login-pnb-acc-1234', holderName: 'User3', bankName: 'Punjab National Bank', accountNumber: 'XXXX1234', balance: 18000, fds: [] },
+  { id: 'login-pnb-acc-5678', holderName: 'User3', bankName: 'Punjab National Bank', accountNumber: 'XXXX5678', balance: 4200.5, fds: [] },
+];
+/** The day the dashboard has open when the refresh starts: an older one. */
+const PREVIEW_OPEN_DAY = '2026-12-02';
+const PREVIEW_DAYS: Record<string, DailyRecord> = Object.fromEntries(
+  ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04'].map((date, i) => [
+    date,
+    { date, accounts: PREVIEW_ACCOUNTS.map((a) => ({ ...a, balance: a.balance - (3 - i) * 250 })) },
+  ]),
+);
+
+/** The reload after a refresh: the run's day, the last day with its saved balances applied. */
+function withSaves(days: Record<string, DailyRecord>, day: string, sink: MemoryResultSink): Record<string, DailyRecord> {
+  if (sink.saves.length === 0) return days;
+  const last = Object.keys(days).filter((d) => d < day).sort().at(-1);
+  const base = days[day]?.accounts ?? (last ? days[last].accounts : PREVIEW_ACCOUNTS);
+  const accounts = base.map((a) => {
+    const save = sink.saves.find((s) => s.accountId === a.id);
+    return save?.balance === undefined ? a : { ...a, balance: save.balance, fds: save.fds ? save.fds.map((f, i) => ({ id: `${a.id}-fd-${i}`, principal: f.principal, maturityDate: f.maturityDate })) : a.fds };
+  });
+  return { ...days, [day]: { date: day, accounts } };
+}
+
+/** The dashboard's day card, as the app lays it out, for the day the URL names. */
+function PreviewDay({ day, record }: { day: string; record: DailyRecord | undefined }) {
+  return (
+    <Card data-testid="preview-day" data-day={day}>
+      <CardHeader>
+        <CardTitle>
+          <span className="text-xl font-semibold underline text-blue-600 dark:text-primary">{format(dayToDate(day), 'dd MMMM yyyy')}</span>
+        </CardTitle>
+      </CardHeader>
+      <CardContent>{record ? <DailyView key={day} record={record} onEdit={() => undefined} onAccountUpdate={() => ({ ok: true })} /> : <p className="text-sm text-muted-foreground">No balances for this day.</p>}</CardContent>
+    </Card>
   );
 }

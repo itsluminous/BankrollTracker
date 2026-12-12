@@ -2,6 +2,7 @@ package com.itsluminous.bankroll.bankwebview;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -13,6 +14,7 @@ import android.os.Message;
 import android.util.Base64;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.ConsoleMessage;
 import android.webkit.CookieManager;
 import android.webkit.JsPromptResult;
@@ -749,6 +751,19 @@ public final class BankWebViewController {
         }
         destroy(w);
         r.ok(null);
+    }
+
+    /**
+     * The app's own page has just focused its in-app OTP or CAPTCHA box (the JS side calls this
+     * only then, never for a prompt the bank page shows). A WebView opens no keyboard for a focus
+     * that no tap made, and the bank page, drawn over the app, may hold the input focus: the app
+     * WebView takes it (a bank field that had it loses it) and the keyboard opens on the app's
+     * field. Touches nothing on the bank page itself and carries no value.
+     */
+    public void showAppKeyboard() {
+        if (!appWebView.hasFocus()) appWebView.requestFocus();
+        InputMethodManager imm = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) imm.showSoftInput(appWebView, 0);
     }
 
     public void setVisible(boolean show) {

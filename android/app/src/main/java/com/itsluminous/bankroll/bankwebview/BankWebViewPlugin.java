@@ -247,6 +247,15 @@ public class BankWebViewPlugin extends Plugin {
         });
     }
 
+    /** Opens the keyboard on the app's own focused field (its in-app OTP or CAPTCHA box). Carries no value. */
+    @PluginMethod
+    public void showAppKeyboard(PluginCall call) {
+        onMain(call, () -> {
+            controller.showAppKeyboard();
+            call.resolve();
+        });
+    }
+
     @PluginMethod
     public void setInteractive(PluginCall call) {
         final Boolean on = call.getBoolean("interactive");

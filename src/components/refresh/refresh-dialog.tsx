@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { format } from 'date-fns';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Lock } from 'lucide-react';
-import type { Clock } from '@/lib/refresh';
+import type { Clock, RunSummary } from '@/lib/refresh';
 import type { RefreshPlatform } from '@/lib/refresh-ui/deps';
 import { securityHalter, stepReasonKey } from '@/lib/refresh-ui/view-state';
 import type { RefreshChoice, RefreshController } from '@/hooks/use-refresh-controller';
@@ -27,6 +27,8 @@ export interface RefreshDialogProps {
   clock: Clock;
   /** Opens the existing data entry form for today. */
   onAddByHand: () => void;
+  /** The person closed the summary of a finished run (the dashboard then shows the day it refreshed). */
+  onSummaryClosed?: (summary: RunSummary) => void;
 }
 
 function OfferChoice({ controller, choice, setChoice }: { controller: RefreshController; choice: RefreshChoice; setChoice: (c: RefreshChoice) => void }) {
@@ -78,7 +80,7 @@ function OfferChoice({ controller, choice, setChoice }: { controller: RefreshCon
   );
 }
 
-export function RefreshDialog({ open, onOpenChange, controller, platform, clock, onAddByHand }: RefreshDialogProps) {
+export function RefreshDialog({ open, onOpenChange, controller, platform, clock, onAddByHand, onSummaryClosed }: RefreshDialogProps) {
   const { t } = useTranslation();
   const s = controller.state;
   const [choice, setChoice] = useState<RefreshChoice>('retry');
@@ -97,6 +99,7 @@ export function RefreshDialog({ open, onOpenChange, controller, platform, clock,
     // A finished or unstarted dialog starts fresh next time; a running refresh keeps going.
     if (!next && s.phase !== 'running') controller.reset();
     onOpenChange(next);
+    if (!next && s.phase === 'finished' && s.view.summary) onSummaryClosed?.(s.view.summary);
   };
 
   const view = s.phase === 'running' || s.phase === 'finished' ? s.view : null;
@@ -130,6 +133,7 @@ export function RefreshDialog({ open, onOpenChange, controller, platform, clock,
             clock={clock}
             BankPage={platform.BankPage}
             smsAutofill={platform.smsAutofill}
+            showKeyboard={platform.showKeyboard}
             onAnswer={controller.answer}
             onSkip={(id) => void controller.skip(id)}
             bankOf={(id) => controller.logins.find((l) => l.id === id)?.bank}

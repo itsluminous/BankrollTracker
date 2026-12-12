@@ -37,6 +37,7 @@ import { productionRefreshDeps } from "@/lib/refresh-ui/production-deps";
 import { useDeferredReload } from "@/hooks/use-deferred-reload";
 import { VaultContext } from "@/components/vault/vault-context";
 import { useLinkLanding } from "@/hooks/use-link-landing";
+import { useNewestDayAfterRefresh } from "@/hooks/use-newest-day-after-refresh";
 import { dayToDate, parseDayParam } from "@/lib/app-links/link-date";
 import { clearDeviceLogs } from "@/lib/diagnostics/store";
 
@@ -102,6 +103,15 @@ export default function BankrollTrackerClient() {
   // unreadable, in the future or without balances opens another day, with a toast saying why.
   const recordDays = React.useMemo(() => Object.keys(data), [data]);
   useLinkLanding({ loading, recordDays, pathname, searchParams, router });
+  // Closing a refresh's summary shows the newest day with balances when the run saved any.
+  const onRefreshSummaryClosed = useNewestDayAfterRefresh({
+    recordDays,
+    reload,
+    editing: isEditing && view === "dashboard",
+    pathname,
+    searchParams,
+    router,
+  });
 
   const setView = (newView: "dashboard" | "trend") => {
     const params = new URLSearchParams(searchParams.toString());
@@ -195,7 +205,7 @@ export default function BankrollTrackerClient() {
         view={view}
         onViewChange={setView}
         isMobile={isMobile}
-        menu={<HeaderMenu deps={refreshDeps} onAddByHand={addTodayByHand} onLogout={handleLogout} />}
+        menu={<HeaderMenu deps={refreshDeps} onAddByHand={addTodayByHand} onLogout={handleLogout} onRefreshSummaryClosed={onRefreshSummaryClosed} />}
       />
       <main className="flex flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
         {view === "dashboard" ? (

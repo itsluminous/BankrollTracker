@@ -44,6 +44,41 @@ describe('captchaSrc', () => {
 });
 
 describe('CodePrompt', () => {
+  it('focuses the field when the prompt opens, and opens the keyboard once', () => {
+    const clock = new FakeClock();
+    const showKeyboard = jest.fn();
+    render(<CodePrompt prompt={otp(clock)} bankLabel="Bank A" clock={clock} onSubmit={() => true} onSkip={() => undefined} showKeyboard={showKeyboard} />);
+    expect(input()).toHaveFocus();
+    expect(showKeyboard).toHaveBeenCalledTimes(1);
+  });
+
+  it('focuses again when a new prompt replaces a submitted one (a wrong OTP), not on re-renders of the same one', () => {
+    const clock = new FakeClock();
+    const showKeyboard = jest.fn();
+    const p = otp(clock, { maxAttempts: 3 });
+    const ui = (pr: PromptView) => <CodePrompt prompt={pr} bankLabel="Bank A" clock={clock} onSubmit={() => true} onSkip={() => undefined} showKeyboard={showKeyboard} />;
+    const { rerender } = render(ui(p));
+    // The person moves away (for example to the Skip button): the same prompt never takes it back.
+    input().blur();
+    rerender(ui(p));
+    expect(input()).not.toHaveFocus();
+    fireEvent.change(input(), { target: { value: '482913' } });
+    fireEvent.click(submitBtn());
+    expect(input()).toBeDisabled();
+    rerender(ui({ ...p, attempt: 2 }));
+    expect(input()).not.toBeDisabled();
+    expect(input()).toHaveFocus();
+    expect(showKeyboard).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not scroll to focus the field', () => {
+    const clock = new FakeClock();
+    const spy = jest.spyOn(HTMLElement.prototype, 'focus');
+    render(<CodePrompt prompt={otp(clock)} bankLabel="Bank A" clock={clock} onSubmit={() => true} onSkip={() => undefined} />);
+    expect(spy).toHaveBeenCalledWith({ preventScroll: true });
+    spy.mockRestore();
+  });
+
   it('counts down on the injected clock', async () => {
     const clock = new FakeClock();
     render(<CodePrompt prompt={otp(clock)} bankLabel="Bank A" clock={clock} onSubmit={() => true} onSkip={() => undefined} />);

@@ -101,6 +101,23 @@ describe('Android refresh platform', () => {
     unmount();
   });
 
+  it('opens the keyboard on the app field through the plugin, and never throws', async () => {
+    const plugin = recordingPlugin();
+    (plugin as unknown as { showAppKeyboard: () => Promise<void> }).showAppKeyboard = async () => {
+      plugin.calls.push({ method: 'showAppKeyboard', args: undefined });
+    };
+    const p = createAndroidRefreshPlatform({ plugin });
+    p.showKeyboard?.();
+    await act(async () => undefined);
+    expect(plugin.calls).toEqual([{ method: 'showAppKeyboard', args: undefined }]);
+    // A plugin that refuses, or one without the method (an older native side), is ignored.
+    (plugin as unknown as { showAppKeyboard: () => Promise<void> }).showAppKeyboard = () => Promise.reject(new Error('CLOSED'));
+    expect(() => p.showKeyboard?.()).not.toThrow();
+    const bare = recordingPlugin();
+    expect(() => createAndroidRefreshPlatform({ plugin: bare }).showKeyboard?.()).not.toThrow();
+    await act(async () => undefined);
+  });
+
   it('is null in a browser (jsdom is not the Android app)', () => {
     expect(defaultRefreshPlatform()).toBeNull();
   });

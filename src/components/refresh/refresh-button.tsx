@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { RefreshCw } from 'lucide-react';
+import type { RunSummary } from '@/lib/refresh';
 import type { RefreshDeps } from '@/lib/refresh-ui/deps';
 import { cn } from '@/lib/utils';
 import { useRefreshController, type RefreshBadge } from '@/hooks/use-refresh-controller';
@@ -43,6 +44,8 @@ export interface RefreshLauncherProps {
   deps: RefreshDeps;
   /** Opens the existing data entry form for today. */
   onAddByHand: () => void;
+  /** The person closed the summary of a finished run. */
+  onSummaryClosed?: (summary: RunSummary) => void;
   /** Draws whatever opens the refresh: given the badge state and the function that opens the dialog. */
   children: (refresh: { badge: RefreshBadge; openRefresh: () => void }) => ReactNode;
 }
@@ -54,7 +57,7 @@ export interface RefreshLauncherProps {
  * that control, never inside it, so a menu that unmounts when it closes leaves
  * the dialog open. The refresh keeps going when the dialog closes.
  */
-export function RefreshLauncher({ deps, onAddByHand, children }: RefreshLauncherProps) {
+export function RefreshLauncher({ deps, onAddByHand, onSummaryClosed, children }: RefreshLauncherProps) {
   const controller = useRefreshController(deps);
   const [open, setOpen] = useState(false);
   // A run that finished while the dialog was closed ends its bank login session at once; the
@@ -79,6 +82,7 @@ export function RefreshLauncher({ deps, onAddByHand, children }: RefreshLauncher
         platform={deps.platform}
         clock={deps.clock}
         onAddByHand={onAddByHand}
+        onSummaryClosed={onSummaryClosed}
       />
     </>
   );

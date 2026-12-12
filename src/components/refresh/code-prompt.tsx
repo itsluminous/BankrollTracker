@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
+import { isAppCovered, subscribeAppCovered } from '@/lib/app-lock/lock-cover';
 
 export const WINDOW_MS = 5 * 60 * 1000;
 
@@ -78,6 +79,11 @@ export interface CodePromptProps {
   onSubmit: (stepId: string, value: string) => boolean;
   onSkip: (stepId: string) => void;
   smsAutofill?: SmsAutofill;
+  /**
+   * Opens the soft keyboard on the field this prompt has just focused (the Android app: a WebView
+   * shows no keyboard for a focus that no tap made). Absent in a browser, which needs none.
+   */
+  showKeyboard?: () => void;
   /** In the Refresh screen's top bar, above the keyboard: the same prompt, packed tighter. */
   compact?: boolean;
 }
@@ -87,14 +93,20 @@ export interface CodePromptProps {
  * component's state: it is handed to the engine on Submit and cleared, and it
  * is dropped when the prompt closes. Enter never submits (an accidental Enter
  * submitted early in the old script); only the Submit button does, once per
- * prompt, and only for a complete code.
+ * prompt, and only for a complete code. The field takes the focus, and on the
+ * phone the keyboard, as each prompt opens.
  */
-export function CodePrompt({ prompt, bankLabel, clock, onSubmit, onSkip, smsAutofill, compact = false }: CodePromptProps) {
+export function CodePrompt({ prompt, bankLabel, clock, onSubmit, onSkip, smsAutofill, showKeyboard, compact = false }: CodePromptProps) {
   const { t } = useTranslation();
   const [value, setValue] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [sms, setSms] = useState<'waiting' | 'filled' | 'none'>(smsAutofill ? 'waiting' : 'none');
   const sentRef = useRef(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  // The prompt the field was last focused for: each prompt takes the focus once, never again after
+  // the person moved it elsewhere.
+  const focusedFor = useRef<PromptView | null>(null);
+  const [covered, setCovered] = useState(isAppCovered);
   const isOtp = prompt.kind === 'otp';
   const pattern = isOtp ? OTP_RE : CAPTCHA_RE;
   const complete = pattern.test(value.trim());
@@ -110,6 +122,23 @@ export function CodePrompt({ prompt, bankLabel, clock, onSubmit, onSkip, smsAuto
     sentRef.current = false;
     setSms((cur) => (cur === 'filled' ? 'waiting' : cur));
   }, [prompt]);
+
+  useEffect(() => subscribeAppCovered(() => setCovered(isAppCovered())), []);
+
+  // The field takes the focus as each prompt opens (a new step, a wrong OTP, a new CAPTCHA), so
+  // the person types at once instead of tapping it first. Not while the app lock covers the app
+  // (the code would go into a field the person cannot see), and not while the field is disabled:
+  // a prompt that replaces a submitted one is focused on the render that enables it again.
+  // preventScroll: the field sits in the bar at the top of the Refresh screen, always in view.
+  const disabled = submitting || expired;
+  useEffect(() => {
+    if (covered || disabled || focusedFor.current === prompt) return;
+    const el = inputRef.current;
+    if (!el) return;
+    focusedFor.current = prompt;
+    el.focus({ preventScroll: true });
+    if (document.activeElement === el) showKeyboard?.();
+  }, [prompt, covered, disabled, showKeyboard]);
 
   useEffect(() => {
     if (!isOtp || !smsAutofill) return;
@@ -194,6 +223,7 @@ export function CodePrompt({ prompt, bankLabel, clock, onSubmit, onSkip, smsAuto
         <Label htmlFor={inputId}>{isOtp ? t('refresh.prompt.otpLabel') : t('refresh.prompt.captchaLabel')}</Label>
         <div className="flex gap-2">
           <Input
+            ref={inputRef}
             id={inputId}
             name={isOtp ? 'one-time-code' : 'captcha'}
             value={value}
@@ -207,7 +237,7 @@ export function CodePrompt({ prompt, bankLabel, clock, onSubmit, onSkip, smsAuto
             enterKeyHint="done"
             maxLength={isOtp ? 8 : 12}
             className="font-mono tracking-widest"
-            disabled={submitting || expired}
+            disabled={disabled}
           />
           <Button type="button" onClick={submit} disabled={!complete || submitting || expired}>
             {isOtp ? t('refresh.prompt.submitOtp') : t('refresh.prompt.submit')}

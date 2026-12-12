@@ -82,5 +82,37 @@ describe('useBankData', () => {
       });
       expect(order).toHaveBeenCalledTimes(2);
     });
+
+    it('a reload asked for while one runs resolves only after the pass that includes it', async () => {
+      const order = supabase.from('daily_records').select().eq('user_id', 'test-user').order as jest.Mock;
+      order.mockResolvedValue({ data: [], error: null });
+      const { result } = renderHook(() => useBankData());
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      order.mockClear();
+
+      let finish!: () => void;
+      order.mockImplementationOnce(() => new Promise((ok) => { finish = () => ok({ data: [], error: null }); }));
+      const fresh = [{ id: 'r', record_date: '2026-12-13T00:00:00.000Z', accounts: [] }];
+      let second!: Promise<void>;
+      let secondDone = false;
+      act(() => {
+        void result.current.reload();
+        second = result.current.reload().then(() => {
+          secondDone = true;
+        });
+      });
+      order.mockResolvedValueOnce({ data: fresh, error: null });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(secondDone).toBe(false);
+      await act(async () => {
+        finish();
+        await second;
+      });
+      // Resolved after the second fetch, so the day it read is shown.
+      expect(order).toHaveBeenCalledTimes(2);
+      expect(result.current.data['2026-12-13']).toBeDefined();
+    });
   });
 });

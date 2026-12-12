@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useTranslation } from 'react-i18next';
 import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu';
 import { EllipsisVertical, Monitor, Moon, Power, RefreshCw, Settings, Sun, SunMoon } from 'lucide-react';
+import type { RunSummary } from '@/lib/refresh';
 import type { RefreshDeps } from '@/lib/refresh-ui/deps';
 import type { RefreshBadge } from '@/hooks/use-refresh-controller';
 import { cn } from '@/lib/utils';
@@ -25,6 +26,8 @@ export interface HeaderMenuProps {
   /** Opens the existing data entry form for today. */
   onAddByHand: () => void;
   onLogout: () => void;
+  /** The person closed the summary of a finished refresh. */
+  onRefreshSummaryClosed?: (summary: RunSummary) => void;
 }
 
 /**
@@ -33,9 +36,9 @@ export interface HeaderMenuProps {
  * dot when it needs the user, a destructive dot when the last one partly
  * failed); the Refresh row names that state.
  */
-export function HeaderMenu({ deps, onAddByHand, onLogout }: HeaderMenuProps) {
+export function HeaderMenu({ deps, onAddByHand, onLogout, onRefreshSummaryClosed }: HeaderMenuProps) {
   return (
-    <RefreshLauncher deps={deps} onAddByHand={onAddByHand}>
+    <RefreshLauncher deps={deps} onAddByHand={onAddByHand} onSummaryClosed={onRefreshSummaryClosed}>
       {({ badge, openRefresh }) => <HeaderMenuButton badge={badge} onRefresh={openRefresh} onLogout={onLogout} />}
     </RefreshLauncher>
   );

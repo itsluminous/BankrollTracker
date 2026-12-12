@@ -238,6 +238,15 @@ export function createAndroidRefreshPlatform(o: { plugin?: BankWebViewPlugin; sc
     smsAutofill: {
       listen: (signal) => current?.smsCode(signal) ?? Promise.resolve(null),
     },
+    showKeyboard() {
+      const p = o.plugin ?? getBankWebViewPlugin();
+      if (typeof p.showAppKeyboard !== 'function') return;
+      try {
+        p.showAppKeyboard().catch(ignore);
+      } catch {
+        // A plugin that throws instead of rejecting: the person taps the field.
+      }
+    },
     async endSession() {
       const h = current;
       current = null;
