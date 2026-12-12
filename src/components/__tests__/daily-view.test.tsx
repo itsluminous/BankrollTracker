@@ -11,6 +11,9 @@ jest.mock('@/hooks/use-toast', () => ({
   }),
 }));
 
+let mockNative = false;
+jest.mock('@/lib/platform', () => ({ isNativeApp: () => mockNative }));
+
 
 describe('DailyView', () => {
   const onEdit = jest.fn();
@@ -72,16 +75,38 @@ describe('DailyView', () => {
     expect(onEdit).toHaveBeenCalledTimes(1);
   });
 
-  it('copies data to clipboard when copy button is clicked', async () => {
-    Object.assign(navigator, {
-      clipboard: {
-        writeText: jest.fn(),
-      },
+  describe('copy', () => {
+    const copied = () => {
+      const writeText = jest.fn();
+      Object.assign(navigator, { clipboard: { writeText } });
+      render(<DailyView record={mockRecord} onEdit={onEdit} />);
+      fireEvent.click(screen.getByText('dailyView.copy'));
+      expect(writeText).toHaveBeenCalledTimes(1);
+      return writeText.mock.calls[0][0] as string;
+    };
+
+    afterEach(() => {
+      mockNative = false;
+      window.history.replaceState(null, '', '/');
     });
 
-    render(<DailyView record={mockRecord} onEdit={onEdit} />);
-    fireEvent.click(screen.getByText('dailyView.copy'));
-    expect(navigator.clipboard.writeText).toHaveBeenCalled();
+    it('starts with the public link to the day inside the Android app, never the WebView origin', () => {
+      mockNative = true;
+      // The app's WebView is served from https://localhost; jsdom's own origin stands in for it.
+      window.history.replaceState(null, '', '/?date=2024-07-28&view=dashboard');
+      expect(copied().split('\n')[0]).toBe('https://my-balance-tracker.vercel.app/?date=2024-07-28');
+    });
+
+    it('starts with this site\'s own link to the day in a browser', () => {
+      window.history.replaceState(null, '', '/?date=2024-07-28&view=dashboard&editing=true');
+      expect(copied().split('\n')[0]).toBe(`${window.location.origin}/?date=2024-07-28`);
+    });
+
+    it('still copies the balances after the link', () => {
+      const text = copied();
+      expect(text).toContain('---- Balance : 28-07-2024 ---');
+      expect(text).toContain('*John Doe - HDFC - 123456789*');
+    });
   });
 
   describe('edit dialog and reloads', () => {

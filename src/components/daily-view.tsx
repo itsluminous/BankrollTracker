@@ -21,6 +21,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { BankLogo } from "@/components/bank-logo"
 import { AccountEditDialog } from "@/components/account-edit-dialog"
 import { useTranslation } from "react-i18next"
+import { shareLinkForDay } from "@/lib/app-links/share-link"
 
 interface DailyViewProps {
   record: DailyRecord;
@@ -63,7 +64,7 @@ export default function DailyView({ record, onEdit, onAccountUpdate, onAccountDe
   const totalCombinedBalance = totalBalance + totalFdBalance;
 
   const handleCopy = () => {
-    let text = `${window.location.href}\n\n`;
+    let text = `${shareLinkForDay(format(parseISO(record.date), 'yyyy-MM-dd'))}\n\n`;
     text += `-----------------------------\n`;
     text += `---- Balance : ${format(parseISO(record.date), 'dd-MM-yyyy')} ---\n`;
     text += `-----------------------------\n`;
