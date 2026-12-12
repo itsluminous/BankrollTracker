@@ -115,6 +115,7 @@ function DashboardPreview() {
   React.useEffect(() => {
     if (!openFds || view !== 'day') return;
     // The accordion is uncontrolled; press each closed FD trigger once, as a user would.
+    // shownRecord.date is a dependency because DailyView remounts (key) when the shown day changes.
     const frame = requestAnimationFrame(() => {
       document.querySelectorAll<HTMLButtonElement>('button[data-state="closed"]').forEach((b) => {
         if (b.textContent?.trim() === t('dailyView.fdMaturityDetails')) b.click();
