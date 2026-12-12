@@ -30,6 +30,24 @@ public class AppLinkTest {
     }
 
     @Test
+    public void junkThatJavaNetUriRejectsStillOpensInTheApp() {
+        assertEquals(Kind.IN_APP, AppLink.classify(SITE + "/?date=<bad"));
+        assertEquals(Kind.IN_APP, AppLink.classify(SITE + "/?date={date}"));
+        assertEquals(Kind.IN_APP, AppLink.classify(SITE + "/?date=28%"));
+        assertEquals(Kind.IN_APP, AppLink.classify(SITE + "/?date=2026-11-28|x"));
+        assertEquals(Kind.IN_APP, AppLink.classify(SITE + "/{page}?date=2026-11-28"));
+        assertEquals(Kind.BROWSER, AppLink.classify(SITE + "/?code={x}"));
+        assertEquals(Kind.BROWSER, AppLink.classify(SITE + "/?date={x}#access_token=abc"));
+        assertEquals(Kind.BROWSER, AppLink.classify(SITE + "/auth/{x}"));
+        assertEquals(Kind.IGNORE, AppLink.classify("https://evil.example/?date={x}"));
+        assertEquals(Kind.IGNORE, AppLink.classify("https://evil.example@my-balance-tracker.vercel.app/?date={x}"));
+        assertEquals(Kind.IGNORE, AppLink.classify("https://evil.example#@my-balance-tracker.vercel.app/{x}"));
+        assertEquals(Kind.IGNORE, AppLink.classify("https://my-balance-tracker.vercel.app\\@evil.example/{x}"));
+        assertEquals(Kind.IGNORE, AppLink.classify(SITE + ":8443/?date={x}"));
+        assertEquals(Kind.IGNORE, AppLink.classify("not a link {x}"));
+    }
+
+    @Test
     public void signInLinksGoToTheBrowser() {
         assertEquals(Kind.BROWSER, AppLink.classify(SITE + "/?code=abc"));
         assertEquals(Kind.BROWSER, AppLink.classify(SITE + "/?date=2026-11-28&code=abc"));
@@ -55,7 +73,6 @@ public class AppLinkTest {
         assertEquals(Kind.IGNORE, AppLink.classify(SITE + ":8443/"));
         assertEquals(Kind.IGNORE, AppLink.classify("javascript:alert(1)"));
         assertEquals(Kind.IGNORE, AppLink.classify("intent://my-balance-tracker.vercel.app/#Intent;scheme=https;end"));
-        assertEquals(Kind.IGNORE, AppLink.classify(SITE + "/?date=<bad"));
         StringBuilder huge = new StringBuilder(SITE + "/?date=");
         while (huge.length() <= AppLink.MAX_LENGTH) huge.append('1');
         assertEquals(Kind.IGNORE, AppLink.classify(huge.toString()));

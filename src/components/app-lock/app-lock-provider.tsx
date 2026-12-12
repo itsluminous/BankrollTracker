@@ -449,9 +449,10 @@ export function AppLockProvider({
       });
   }, [onSignOut]);
 
+  const away = state.status === 'unlocked' && state.hiddenAt !== null;
   const value = React.useMemo<AppLockContextValue>(
-    () => ({ native, settings, active, status: state.status, availability, setLockOn, setTimeoutMs }),
-    [native, settings, active, state.status, availability, setLockOn, setTimeoutMs],
+    () => ({ native, settings, active, status: state.status, away, availability, setLockOn, setTimeoutMs }),
+    [native, settings, active, state.status, away, availability, setLockOn, setTimeoutMs],
   );
 
   const mode = showOffer ? 'offer-off' : passwordMode ? 'password' : 'prompt';

@@ -79,6 +79,24 @@ data) before installing a build signed with a new key. Never commit a keystore; 
 `android/.gitignore` ignores `*.jks`, `*.keystore`, `*.p12` and `*.b64`, so do not
 keep one anywhere else in the repository.
 
+## App Links and the signing key
+
+Links to `https://my-balance-tracker.vercel.app` open the app because
+`public/.well-known/assetlinks.json` (served by the web app on Vercel) names the
+release key's SHA-256 fingerprint. The file and the key must match: a release
+signed with another key installs, but Android stops opening links in it. To read
+the fingerprint of a release APK:
+
+```bash
+apksigner verify --print-certs app-release.apk | grep SHA-256
+```
+
+If the key ever changes, update the fingerprint in `assetlinks.json` (and the
+constant in `src/lib/app-links/__tests__/assetlinks.test.ts`) and deploy the web
+app before shipping the APK. Debug builds use a different key, so on a debug
+build links open the app only after the site is allowed under "Open by default"
+in the app's Android settings.
+
 ## Cutting a release
 
 - Tag: optionally commit `docs/release-notes/1.2.3.md` first, then

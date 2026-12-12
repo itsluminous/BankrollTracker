@@ -8,11 +8,25 @@ import { useToast } from '@/hooks/use-toast';
 import { useAppLock } from '@/components/app-lock/app-lock-context';
 import type { AppLockContextValue } from '@/components/app-lock/app-lock-context';
 import { dayToDate, parseDayParam, resolveLinkDay, type LinkTarget } from '@/lib/app-links/link-date';
-import { subscribeArrival, takeArrival, takeUnknownLink, type Arrival } from '@/lib/app-links/arrival';
+import { AUTH_QUERY_KEYS, subscribeArrival, takeArrival, takeUnknownLink, type Arrival } from '@/lib/app-links/arrival';
 
-/** The app lock is open (or there is none): a link may be applied and its notice shown. */
+/**
+ * The app lock is open (or there is none): a link may be applied and its notice shown. While the
+ * app is away (in the background, the lock not yet decided on its return) it is not open either.
+ */
 export function lockOpen(lock: AppLockContextValue | null): boolean {
-  return lock === null || (lock.status !== 'locked' && lock.status !== 'pending-lock');
+  return lock === null || (lock.status !== 'locked' && lock.status !== 'pending-lock' && lock.away !== true);
+}
+
+/**
+ * The URL the page was loaded with is checked once per page load, not once per mount: coming back
+ * to the dashboard (Back from Settings) must not treat a day picked in the app as a link.
+ */
+let urlChecked = false;
+
+/** Tests only: forget that the page's URL was checked. */
+export function resetLinkLandingForTests(): void {
+  urlChecked = false;
 }
 
 interface Router {
@@ -45,14 +59,16 @@ export function useLinkLanding({ loading, recordDays, pathname, searchParams, ro
   const { toast } = useToast();
   const unlocked = lockOpen(useAppLock());
   const [arrivals, setArrivals] = React.useState(0);
-  const firstDone = React.useRef(false);
 
   React.useEffect(() => subscribeArrival(() => setArrivals((n) => n + 1)), []);
 
   React.useEffect(() => {
     if (loading || !unlocked) return;
-    const first = !firstDone.current;
-    firstDone.current = true;
+    // A sign-in callback (the password reset's ?code=) is ProtectedRoute's to redirect; rewriting
+    // the URL here would drop the code it reads.
+    if (AUTH_QUERY_KEYS.some((k) => searchParams.has(k))) return;
+    const first = !urlChecked;
+    urlChecked = true;
 
     let arrival: Arrival | null = takeArrival();
     // The URL's own view and form state, kept only when the URL itself is the link.

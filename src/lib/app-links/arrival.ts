@@ -7,6 +7,12 @@ import { PUBLIC_APP_HOST } from './share-link';
  */
 export type Arrival = { kind: 'day'; raw: string | null } | { kind: 'unknown' };
 
+/**
+ * Query keys of a Supabase auth redirect (the same list as AppLink.java). A share link carries
+ * only date; a URL with one of these belongs to the sign-in flow, not to the link handling.
+ */
+export const AUTH_QUERY_KEYS = ['code', 'error', 'error_code', 'error_description', 'token_hash', 'access_token', 'refresh_token'] as const;
+
 let pending: Arrival | null = null;
 const listeners = new Set<() => void>();
 
@@ -20,10 +26,6 @@ export function takeArrival(): Arrival | null {
   const a = pending;
   pending = null;
   return a;
-}
-
-export function hasArrival(): boolean {
-  return pending !== null;
 }
 
 export function subscribeArrival(fn: () => void): () => void {

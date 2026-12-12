@@ -1,5 +1,6 @@
 package com.itsluminous.bankroll;
 
+import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
@@ -39,6 +40,11 @@ public class MainActivity extends BridgeActivity {
         SecureWindow.apply(getWindow(), SecureWindow.stored(this));
         // The theme chosen in the app's menu (system, light or dark), before anything is drawn.
         getDelegate().setLocalNightMode(ThemeMode.stored(this));
+        // Capacitor hands getIntent() to the plugins on every onCreate (BridgeActivity.load). When
+        // the activity is re-created (a font-size change, the process restored after it was killed in
+        // the background) that is the old launch intent: a link it carried was already handled, so
+        // it must not be applied, or sent to the browser, again.
+        if (savedInstanceState != null) setIntent(new Intent(Intent.ACTION_MAIN));
         super.onCreate(savedInstanceState);
         nightMode = nightMode(getResources().getConfiguration());
         WebView web = bridge != null ? bridge.getWebView() : null;

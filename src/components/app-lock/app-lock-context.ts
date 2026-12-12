@@ -16,6 +16,8 @@ export interface AppLockContextValue {
   /** The lock applies here: the Android switch in the app, the desktop switch in a browser. */
   active: boolean;
   status: AppLockState['status'];
+  /** The app is in the background, or back but the lock is not yet decided. Absent means false. */
+  away?: boolean;
   /** Whether the platform can prompt; null while it is being checked. */
   availability: Availability | null;
   /** Turns this platform's switch on or off. Both need a successful prompt first. */

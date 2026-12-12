@@ -3,7 +3,7 @@ import { act, render } from '@testing-library/react';
 import '@/lib/i18n';
 import { AppLockContext, type AppLockContextValue } from '@/components/app-lock/app-lock-context';
 import { setArrival, takeArrival, rememberUnknownLink } from '@/lib/app-links/arrival';
-import { useLinkLanding } from '../use-link-landing';
+import { resetLinkLandingForTests, useLinkLanding } from '../use-link-landing';
 
 const mockToast = jest.fn();
 jest.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mockToast }) }));
@@ -11,27 +11,32 @@ jest.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mockToast }) }
 const DAYS = ['2026-11-20', '2026-11-25', '2026-11-28'];
 const TODAY = () => '2026-12-12';
 
-function lockValue(status: AppLockContextValue['status']): AppLockContextValue {
-  return { native: true, settings: {} as AppLockContextValue['settings'], active: status !== 'disabled', status, availability: null, setLockOn: jest.fn(), setTimeoutMs: jest.fn() };
+function lockValue(status: AppLockContextValue['status'], away = false): AppLockContextValue {
+  return { native: true, settings: {} as AppLockContextValue['settings'], active: status !== 'disabled', status, away, availability: null, setLockOn: jest.fn(), setTimeoutMs: jest.fn() };
 }
 
-function setup({ query = '', loading = false, status = 'disabled' as AppLockContextValue['status'], days = DAYS, pathname = '/' } = {}) {
+function setup({ query = '', loading = false, status = 'disabled' as AppLockContextValue['status'], days = DAYS, pathname = '/', away = false } = {}) {
   const router = { push: jest.fn(), replace: jest.fn() };
   function Probe(p: { query: string; loading: boolean }) {
     const searchParams = React.useMemo(() => new URLSearchParams(p.query), [p.query]);
     useLinkLanding({ loading: p.loading, recordDays: days, pathname, searchParams, router, today: TODAY });
     return null;
   }
-  const ui = (q: string, l: boolean, s: AppLockContextValue['status']) => (
-    <AppLockContext.Provider value={lockValue(s)}>
+  const ui = (q: string, l: boolean, s: AppLockContextValue['status'], a: boolean) => (
+    <AppLockContext.Provider value={lockValue(s, a)}>
       <Probe query={q} loading={l} />
     </AppLockContext.Provider>
   );
-  const r = render(ui(query, loading, status));
-  return { router, rerender: (q = query, l = loading, s = status) => r.rerender(ui(q, l, s)) };
+  const r = render(ui(query, loading, status, away));
+  return {
+    router,
+    rerender: (q = query, l = loading, s = status, a = away) => r.rerender(ui(q, l, s, a)),
+    unmount: () => r.unmount(),
+  };
 }
 
 beforeEach(() => {
+  resetLinkLandingForTests();
   mockToast.mockClear();
   takeArrival();
   window.sessionStorage.clear();
@@ -114,7 +119,43 @@ describe('useLinkLanding: the URL the page loaded with', () => {
   });
 });
 
+describe('useLinkLanding: once per page load', () => {
+  it('coming back to the dashboard (a remount) does not treat a day picked in the app as a link', () => {
+    const first = setup({ query: 'date=2026-11-25' });
+    first.unmount();
+    const back = setup({ query: 'date=2026-11-23' });
+    expect(back.router.replace).not.toHaveBeenCalled();
+    expect(mockToast).not.toHaveBeenCalled();
+  });
+
+  it('leaves a sign-in callback (?code=) alone for ProtectedRoute to redirect', () => {
+    const { router, rerender } = setup({ query: 'code=abc' });
+    rerender('code=abc&date=2099-01-01');
+    expect(router.replace).not.toHaveBeenCalled();
+    expect(mockToast).not.toHaveBeenCalled();
+  });
+
+  it('a crafted editing=true link for a future day still falls back with a toast', () => {
+    const { router } = setup({ query: 'date=2099-01-01&editing=true' });
+    expect(router.replace).toHaveBeenCalledWith('/?date=2026-11-28');
+    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'This link is for a future day (01 Jan 2099)' }));
+  });
+});
+
 describe('useLinkLanding: the app lock', () => {
+  it('holds a link that arrives while the app is away until the lock is decided', () => {
+    const { router, rerender } = setup({ query: 'date=2026-11-25', status: 'unlocked' });
+    rerender('date=2026-11-25', false, 'unlocked', true);
+    act(() => setArrival({ kind: 'day', raw: '2099-01-01' }));
+    expect(router.push).not.toHaveBeenCalled();
+    expect(mockToast).not.toHaveBeenCalled();
+    rerender('date=2026-11-25', false, 'locked', false);
+    expect(router.push).not.toHaveBeenCalled();
+    rerender('date=2026-11-25', false, 'unlocked', false);
+    expect(router.push).toHaveBeenCalledWith('/?date=2026-11-28');
+    expect(mockToast).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['locked', 'pending-lock'] as const)('does nothing while %s, then applies the link once unlocked', (status) => {
     const { router, rerender } = setup({ query: 'date=2026-12-25', status });
     expect(router.replace).not.toHaveBeenCalled();

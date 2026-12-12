@@ -77,7 +77,8 @@ describe('resolveLinkDay', () => {
 
   it('while entering a day by hand, keeps a readable day (a reload of the form)', () => {
     expect(resolveLinkDay({ ...base, raw: today, editing: true })).toEqual({ day: today, notice: null, asked: null, dayHasRecord: false });
-    expect(resolveLinkDay({ ...base, raw: '2027-01-01', editing: true }).day).toBe('2027-01-01');
+    // A future day is never opened, not even in the entry form (a crafted editing=true link).
+    expect(resolveLinkDay({ ...base, raw: '2027-01-01', editing: true }).notice).toBe('futureDate');
     expect(resolveLinkDay({ ...base, raw: 'x', editing: true }).notice).toBe('invalidDate');
   });
 
