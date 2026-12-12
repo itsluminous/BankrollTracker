@@ -23,6 +23,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- App Links: links to the public site open here (AppLinksPlugin), checked by Android
+                 against https://my-balance-tracker.vercel.app/.well-known/assetlinks.json. The whole
+                 host, so a link without the trailing slash matches too; the page reads only the
+                 path and the date, and sign-in links go back to the browser (AppLink.java). -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="my-balance-tracker.vercel.app" />
+            </intent-filter>
+
         </activity>
 
         <provider

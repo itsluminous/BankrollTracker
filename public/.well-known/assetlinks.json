@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.itsluminous.bankroll",
+      "sha256_cert_fingerprints": [
+        "6C:35:77:CF:D2:A4:53:89:07:5A:96:36:7F:25:27:66:C1:45:3F:34:2B:62:C1:F4:C0:4C:ED:99:0E:F7:65:57"
+      ]
+    }
+  }
+]

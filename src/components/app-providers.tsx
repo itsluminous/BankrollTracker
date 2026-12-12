@@ -7,6 +7,7 @@ import { useAuth } from '@/hooks/use-auth';
 import { VaultProvider } from '@/components/vault/vault-provider';
 import { AppLockProvider } from '@/components/app-lock/app-lock-provider';
 import { RefreshPolicyProvider } from '@/components/refresh-policy-provider';
+import { AppLinkListener } from '@/components/app-link-listener';
 
 /** Dev-only preview routes (src/app/dev, *.dev.tsx) mount their own fake client. */
 export const DEV_PREVIEW_PREFIX = '/dev/';
@@ -19,7 +20,8 @@ export const DEV_PREVIEW_PREFIX = '/dev/';
  * RefreshPolicyProvider gives Settings the refresh engine's login cap.
  * AppLockProvider covers a signed-in app with the app lock (a signed-out
  * sign-in page is never locked); it sits around the vault and is separate
- * from it.
+ * from it. AppLinkListener, inside the lock, applies a link the Android app was
+ * opened with only once the lock is open.
  */
 function RealProviders({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -38,6 +40,7 @@ function RealProviders({ children }: { children: React.ReactNode }) {
   );
   return (
     <AppLockProvider userId={user?.id ?? null} authLoading={loading} onSignOut={signOut} verifyPassword={verifyPassword}>
+      <AppLinkListener signedIn={!loading && user !== null} />
       <VaultProvider client={supabase} userId={user?.id ?? null}>
         <RefreshPolicyProvider client={supabase}>{children}</RefreshPolicyProvider>
       </VaultProvider>

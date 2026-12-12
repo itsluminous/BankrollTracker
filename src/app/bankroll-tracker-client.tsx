@@ -36,6 +36,8 @@ import { DashboardHeader } from "@/components/dashboard-header";
 import { productionRefreshDeps } from "@/lib/refresh-ui/production-deps";
 import { useDeferredReload } from "@/hooks/use-deferred-reload";
 import { VaultContext } from "@/components/vault/vault-context";
+import { useLinkLanding } from "@/hooks/use-link-landing";
+import { dayToDate, parseDayParam } from "@/lib/app-links/link-date";
 
 const NoDataView = ({ onAdd }: { onAdd: () => void }) => {
   const { t } = useTranslation();
@@ -56,15 +58,17 @@ export default function BankrollTrackerClient() {
   const searchParams = useSearchParams();
   const isMobile = useIsMobile();
 
-  const { data, loading, dbUnavailable, saveData, saveAccount, deleteAccount, getLatestDateWithData, reload } = useBankData();
+  const { data, loading, dbUnavailable, saveData, saveAccount, deleteAccount, reload } = useBankData();
   // If loading hangs (e.g., paused Supabase project), detect it and show a note
   const watchdogUnavailable = useSupabaseWatchdog(loading);
   const { toast } = useToast();
   // A stable list, so the trend graph does not rebuild its periods on every re-render of this screen.
   const trendRecords = React.useMemo(() => Object.values(data), [data]);
 
-  const urlDateStr = searchParams.get("date");
-  const date = urlDateStr && isValid(parseISO(urlDateStr)) ? parseISO(urlDateStr) : undefined;
+  // Only an exact yyyy-MM-dd day: parseISO would also take "2026" as 1 January (use-link-landing
+  // corrects such a URL, with a notice).
+  const urlDay = parseDayParam(searchParams.get("date"));
+  const date = urlDay ? dayToDate(urlDay) : undefined;
   const view = searchParams.get("view") === "trend" ? "trend" : "dashboard";
   const isEditing = searchParams.get("editing") === "true";
 
@@ -93,17 +97,10 @@ export default function BankrollTrackerClient() {
     router.push(`${pathname}?${params.toString()}`);
   };
 
-  React.useEffect(() => {
-    if (loading || date) return;
-
-    const latestDate = getLatestDateWithData();
-    const initialDate = latestDate || new Date();
-    const initialDateStr = format(initialDate, 'yyyy-MM-dd');
-
-    const params = new URLSearchParams(searchParams.toString());
-    params.set('date', initialDateStr);
-    router.replace(`${pathname}?${params.toString()}`);
-  }, [loading, date, getLatestDateWithData, pathname, router, searchParams]);
+  // The URL the page was loaded with, and links the Android app is opened with: a date that is
+  // unreadable, in the future or without balances opens another day, with a toast saying why.
+  const recordDays = React.useMemo(() => Object.keys(data), [data]);
+  useLinkLanding({ loading, recordDays, pathname, searchParams, router });
 
   const setView = (newView: "dashboard" | "trend") => {
     const params = new URLSearchParams(searchParams.toString());

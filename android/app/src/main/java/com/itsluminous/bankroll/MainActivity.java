@@ -17,6 +17,7 @@ import com.getcapacitor.BridgeActivity;
 
 import com.itsluminous.bankroll.applock.AppLockPlugin;
 import com.itsluminous.bankroll.applock.SecureWindow;
+import com.itsluminous.bankroll.applinks.AppLinksPlugin;
 import com.itsluminous.bankroll.apptheme.AppThemePlugin;
 import com.itsluminous.bankroll.apptheme.ThemeMode;
 import com.itsluminous.bankroll.bankwebview.BankWebViewPlugin;
@@ -32,6 +33,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ScreenAwakePlugin.class);
         registerPlugin(AppThemePlugin.class);
         registerPlugin(AppLockPlugin.class);
+        registerPlugin(AppLinksPlugin.class);
         // With the app lock on, the window is secure from the first frame: recent apps show a blank
         // preview and screenshots are blocked, for the app and the bank windows of a refresh alike.
         SecureWindow.apply(getWindow(), SecureWindow.stored(this));

@@ -98,6 +98,15 @@
     "fdMaturityDetails": "FD Maturity Details",
     "fdMatured": "This FD has matured."
   },
+  "appLinks": {
+    "invalidDate": "This link's date can't be read",
+    "futureDate": "This link is for a future day ({{asked}})",
+    "noRecord": "No balances for {{asked}}",
+    "unknownLink": "This link doesn't open a page in Balance Tracker",
+    "showingLatest": "Showing {{day}}, the latest day with balances.",
+    "showingNearest": "Showing {{day}}, the nearest day with balances.",
+    "showingToday": "Showing today. No balances have been recorded yet."
+  },
   "footer": {
     "repository": "Source"
   },
