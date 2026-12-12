@@ -17,6 +17,10 @@
  *   &toast=success|error  - also show a toast as the app shows one
  *   &history=long         - with view=trend: about two years of synthetic days,
  *                           with skipped days and a 26-day gap, for the zoom levels
+ *   &link=<date>          - the page as a link with ?date=<date> opens it: the day and the
+ *                           toast use-link-landing would pick (resolveLinkDay, noticeToast),
+ *                           with the synthetic days and today = 5 Dec 2026
+ *   &clipboard=show       - shows the text the Copy button puts on the clipboard
  */
 import * as React from 'react';
 import { useSearchParams } from 'next/navigation';
@@ -35,6 +39,9 @@ import { useIsMobile } from '@/hooks/use-mobile';
 import { useToast } from '@/hooks/use-toast';
 import type { Account, DailyRecord } from '@/lib/types';
 import { applyPreviewTheme, previewTheme } from '@/lib/dev-preview/preview-theme';
+import { dayToDate, resolveLinkDay } from '@/lib/app-links/link-date';
+import { noticeToast } from '@/hooks/use-link-landing';
+import { useTranslation } from 'react-i18next';
 
 const DAY = new Date(2026, 11, 5);
 
@@ -87,6 +94,32 @@ function DashboardPreview() {
   const isMobile = useIsMobile();
   const { toast } = useToast();
   const [calendarOpen, setCalendarOpen] = React.useState(view === 'calendar');
+  const { t } = useTranslation();
+  const linkRaw = params.get('link');
+  const target = React.useMemo(
+    () => (linkRaw === null ? null : resolveLinkDay({ raw: linkRaw, recordDays: HISTORY.map((r) => r.date), today: format(DAY, 'yyyy-MM-dd') })),
+    [linkRaw],
+  );
+  const shownDay = target ? dayToDate(target.day) : DAY;
+  const shownRecord = target ? (HISTORY.find((r) => r.date === target.day) ?? RECORD) : RECORD;
+  const [clipboard, setClipboard] = React.useState<string | null>(null);
+  const showClipboard = params.get('clipboard') === 'show';
+
+  React.useEffect(() => {
+    if (!showClipboard || !navigator.clipboard) return;
+    const original = navigator.clipboard.writeText.bind(navigator.clipboard);
+    navigator.clipboard.writeText = async (text: string) => {
+      setClipboard(text);
+      return original(text).catch(() => undefined);
+    };
+    return () => {
+      navigator.clipboard.writeText = original;
+    };
+  }, [showClipboard]);
+
+  React.useEffect(() => {
+    if (target?.notice) toast(noticeToast(target, t));
+  }, [target, toast, t]);
 
   React.useEffect(() => {
     applyPreviewTheme(theme);
@@ -102,7 +135,7 @@ function DashboardPreview() {
 
   const dateTitle = (
     <Button variant="ghost" className="text-xl font-semibold text-foreground p-0 h-auto underline text-blue-600 dark:text-primary dark:hover:text-accent-foreground" onClick={() => setCalendarOpen(true)}>
-      {format(DAY, 'dd MMMM yyyy')}
+      {format(shownDay, 'dd MMMM yyyy')}
     </Button>
   );
 
@@ -128,8 +161,20 @@ function DashboardPreview() {
               {view === 'form' ? (
                 <DataEntryForm initialData={RECORD} selectedDate={DAY} onSave={async () => ({ ok: true })} onCancel={() => undefined} />
               ) : (
-                <DailyView record={RECORD} onEdit={() => undefined} onAccountUpdate={() => ({ ok: true })} />
+                <DailyView key={shownRecord.date} record={shownRecord} onEdit={() => undefined} onAccountUpdate={() => ({ ok: true })} />
               )}
+            </CardContent>
+          </Card>
+        )}
+        {showClipboard && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Clipboard (dev preview only)</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <pre data-testid="preview-clipboard" className="whitespace-pre-wrap break-all text-sm font-mono text-foreground">
+                {clipboard ?? 'Press Copy.'}
+              </pre>
             </CardContent>
           </Card>
         )}
