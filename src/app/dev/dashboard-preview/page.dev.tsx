@@ -21,6 +21,8 @@
  *                           toast use-link-landing would pick (resolveLinkDay, noticeToast),
  *                           with the synthetic days and today = 5 Dec 2026
  *   &clipboard=show       - shows the text the Copy button puts on the clipboard
+ *   &badge=idle|running|needs_you|partial - the 3-dot menu's refresh badge (default partial)
+ *   &fds=open             - with view=day: opens every account's FD Maturity Details
  */
 import * as React from 'react';
 import { useSearchParams } from 'next/navigation';
@@ -38,12 +40,14 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useToast } from '@/hooks/use-toast';
 import type { Account, DailyRecord } from '@/lib/types';
+import type { RefreshBadge } from '@/hooks/use-refresh-controller';
 import { applyPreviewTheme, previewTheme } from '@/lib/dev-preview/preview-theme';
 import { dayToDate, resolveLinkDay } from '@/lib/app-links/link-date';
 import { noticeToast } from '@/hooks/use-link-landing';
 import { useTranslation } from 'react-i18next';
 
 const DAY = new Date(2026, 11, 5);
+const BADGES: readonly RefreshBadge[] = ['idle', 'running', 'needs_you', 'partial'];
 
 const account = (n: number, bankName: string, balance: number, fds: Account['fds'] = []): Account => ({
   id: `00000000-0000-4000-8000-0000000001${String(n).padStart(2, '0')}`,
@@ -104,6 +108,20 @@ function DashboardPreview() {
   const shownRecord = target ? (HISTORY.find((r) => r.date === target.day) ?? RECORD) : RECORD;
   const [clipboard, setClipboard] = React.useState<string | null>(null);
   const showClipboard = params.get('clipboard') === 'show';
+  const badgeParam = params.get('badge');
+  const badge: RefreshBadge = badgeParam !== null && (BADGES as readonly string[]).includes(badgeParam) ? (badgeParam as RefreshBadge) : 'partial';
+  const openFds = params.get('fds') === 'open';
+
+  React.useEffect(() => {
+    if (!openFds || view !== 'day') return;
+    // The accordion is uncontrolled; press each closed FD trigger once, as a user would.
+    const frame = requestAnimationFrame(() => {
+      document.querySelectorAll<HTMLButtonElement>('button[data-state="closed"]').forEach((b) => {
+        if (b.textContent?.trim() === t('dailyView.fdMaturityDetails')) b.click();
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [openFds, view, t, shownRecord.date]);
 
   React.useEffect(() => {
     if (!showClipboard || !navigator.clipboard) return;
@@ -145,7 +163,7 @@ function DashboardPreview() {
         view={view === 'trend' ? 'trend' : 'dashboard'}
         onViewChange={() => undefined}
         isMobile={isMobile}
-        menu={<HeaderMenuButton badge="partial" onRefresh={() => undefined} onLogout={() => undefined} />}
+        menu={<HeaderMenuButton badge={badge} onRefresh={() => undefined} onLogout={() => undefined} />}
       />
       <main className="flex flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
         {view === 'trend' ? (

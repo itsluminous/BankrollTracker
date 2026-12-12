@@ -17,7 +17,7 @@ The screenshots use made-up accounts and amounts.
 
 <table>
   <tr>
-    <td align="center" width="25%"><img src="docs/screenshots/phone-dashboard-light.png" alt="Daily view with three accounts and their deposits" width="200"/><br/>Daily view: accounts and FDs</td>
+    <td align="center" width="25%"><img src="docs/screenshots/phone-dashboard-light.png" alt="Daily view with an account's FD maturity list open" width="200"/><br/>Daily view: accounts and FDs</td>
     <td align="center" width="25%"><img src="docs/screenshots/phone-dashboard-dark.png" alt="Daily view in dark mode" width="200"/><br/>Dark mode</td>
     <td align="center" width="25%"><img src="docs/screenshots/phone-calendar-light.png" alt="Date picker with the days that have records marked" width="200"/><br/>Pick a date; recorded days are marked</td>
     <td align="center" width="25%"><img src="docs/screenshots/phone-trend-month-light.png" alt="Balance trend at the Month zoom level" width="200"/><br/>Balance trend, zoomed out to months</td>
@@ -98,8 +98,8 @@ npm run typecheck
 -   **Trend Graph**: Visualize your total balance over time. Pinch with two fingers, ctrl+scroll or pinch the trackpad, or use the zoom buttons on desktop, to zoom between day, week, month and year. A week, month or year shows its closing balance, the last record in that period; a badge in the card header names the level and the dates on screen.
 -   **Daily View Layout**: A detailed daily view that displays account and Fixed Deposit (FD) details in collapsible, easy-to-read sections.
 -   **Data Entry Form**: An intuitive form for entering your financial data. It comes pre-filled with the previous day's data to speed up entry and includes validation for matured FDs.
--   **Bank Refresh (Android app)**: The Android app can log in to HDFC and PNB with your saved bank logins and read today's balances and FDs. A summary lists what was updated and what failed and why, and Settings > Refresh logs keeps runs from the last 10 days that did not finish. The web app shows the balances the phone refreshed.
--   **Settings**: Bank logins (kept encrypted in a vault you unlock with a passphrase), an app lock, and the refresh logs.
+-   **Bank Refresh (Android app)**: The Android app opens HDFC and PNB internet banking and reads today's balances and FDs. You type the login on the bank page, or let the app fill it from your saved bank logins. The signed APK is on the [Releases](https://github.com/itsluminous/BankrollTracker/releases) page. A summary lists what was updated and what failed and why, and Settings > Refresh logs keeps runs from the last 10 days that did not finish. The web app shows the balances the phone refreshed.
+-   **Settings**: Bank logins (usernames and passwords are encrypted in a vault you unlock with a passphrase, or a fingerprint on the phone), an app lock, and the refresh logs.
 -   **Responsive Design**: A clean and modern UI that works seamlessly on both desktop and mobile devices.
 
 ## Tech Stack
