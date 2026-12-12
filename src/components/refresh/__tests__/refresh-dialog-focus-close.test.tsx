@@ -139,6 +139,35 @@ describe('RefreshDialog: closing the summary', () => {
     expect(savedThisVisit).toBe(true);
   }, 30_000);
 
+  it('says a save happened when the visit ends without a summary after one that saved (the retry stopped at a locked vault)', async () => {
+    const logins = [exampleLogin('login-1'), exampleLogin('login-2', { label: 'Example - Second' })];
+    const deps = testDeps({ logins, scenario: { captcha: false } });
+    const onSummaryClosed = jest.fn();
+    await openAndStart(deps, onSummaryClosed);
+    await pump(deps.clock, () => !!screen.queryByLabelText('Or type the OTP'));
+    answer(SENTINEL.otp, 'Or type the OTP', 'Submit OTP');
+    await pump(deps.clock, () => !!screen.queryByTestId('summary'));
+    // The vault locked meanwhile: the retry stops before it runs, back at the start choice.
+    deps.getUnlockedVault = async () => null;
+    await press(screen.getByRole('button', { name: 'Retry failed only' }));
+    await settleUi();
+    expect(screen.getByTestId('vault-locked')).toBeInTheDocument();
+    await press(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onSummaryClosed).toHaveBeenCalledTimes(1);
+    const [s, savedThisVisit] = onSummaryClosed.mock.calls[0] as [RunSummary, boolean];
+    expect(s.accounts.some((a) => a.saved)).toBe(true);
+    expect(savedThisVisit).toBe(true);
+  }, 30_000);
+
+  it('does not call it for a visit that never finished a run', async () => {
+    const deps = testDeps({ locked: true });
+    const onSummaryClosed = jest.fn();
+    await openAndStart(deps, onSummaryClosed);
+    await settleUi();
+    await press(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onSummaryClosed).not.toHaveBeenCalled();
+  });
+
   it('does not call it when a running refresh is hidden', async () => {
     const deps = testDeps({ scenario: { captcha: false } });
     const onSummaryClosed = jest.fn();

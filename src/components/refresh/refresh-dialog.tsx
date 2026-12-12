@@ -97,25 +97,27 @@ export function RefreshDialog({ open, onOpenChange, controller, platform, clock,
   const offerRunId = s.phase === 'ready' ? (s.offer?.runId ?? null) : null;
   useEffect(() => setChoice(offerRunId ? 'retry' : 'full'), [offerRunId]);
 
-  // A retry run's summary lists only its own saves, so a save by the run it retried is remembered
-  // until the dialog starts fresh.
+  // A retry run's summary lists only its own saves, so a save by the run it retried is remembered,
+  // with the summary that holds it, until the dialog starts fresh. A visit can also end without a
+  // summary on screen (a retry that stopped at the vault unlock, or could not start).
   const finishedSummary = s.phase === 'finished' ? s.view.summary : null;
-  const savedEarlier = useRef(false);
+  const savedEarlier = useRef<RunSummary | null>(null);
   useEffect(() => {
-    if (finishedSummary?.accounts.some((a) => a.saved)) savedEarlier.current = true;
+    if (finishedSummary?.accounts.some((a) => a.saved)) savedEarlier.current = finishedSummary;
   }, [finishedSummary]);
 
   const close = () => onOpenChange(false);
   const handleOpenChange = (next: boolean) => {
     // A finished or unstarted dialog starts fresh next time; a running refresh keeps going.
     const closing = !next && s.phase !== 'running';
-    const saved = savedEarlier.current || !!finishedSummary?.accounts.some((a) => a.saved);
+    const closed = finishedSummary ?? savedEarlier.current;
+    const saved = !!savedEarlier.current || !!finishedSummary?.accounts.some((a) => a.saved);
     if (closing) {
-      savedEarlier.current = false;
+      savedEarlier.current = null;
       controller.reset();
     }
     onOpenChange(next);
-    if (!next && finishedSummary) onSummaryClosed?.(finishedSummary, saved);
+    if (closing && closed) onSummaryClosed?.(closed, saved);
   };
 
   const view = s.phase === 'running' || s.phase === 'finished' ? s.view : null;

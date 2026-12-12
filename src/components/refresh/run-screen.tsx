@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ChevronDown, ChevronUp, Eye, Hand, Loader2, Lock, Minus, ShieldAlert, Square, X } from 'lucide-react';
 import type { Clock } from '@/lib/refresh';
@@ -12,7 +12,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { BankLogo } from '@/components/bank-logo';
-import { CodePrompt, Countdown } from './code-prompt';
+import { CodePrompt, Countdown, newFocusMemory, type FocusMemory } from './code-prompt';
 import { LoginRowCard, RunSummaryView } from './run-panel';
 import { stepText } from './step-text';
 
@@ -84,6 +84,8 @@ export function RunScreen(props: RunScreenProps) {
   const { view, clock, BankPage, smsAutofill, showKeyboard, onAnswer, onSkip, bankOf, vaultLocked } = props;
   const finished = !!view.summary;
   const [stepsOpen, setStepsOpen] = useState(false);
+  // Outlives each CodePrompt, which unmounts between asks (see CodePromptProps.focusMemory).
+  const focusMemory = useRef<FocusMemory>(newFocusMemory());
   // Finished: the summary replaces the page. After a security stop the page comes first, so the
   // person can finish there by hand.
   const [showPage, setShowPage] = useState(!!view.securityStop);
@@ -282,7 +284,7 @@ export function RunScreen(props: RunScreenProps) {
         </div>
         {hint}
         {prompt && prompt.inApp && (prompt.kind === 'otp' || prompt.kind === 'captcha') && (
-          <CodePrompt prompt={prompt} bankLabel={promptRow?.label ?? ''} clock={clock} onSubmit={onAnswer} onSkip={onSkip} smsAutofill={smsAutofill} showKeyboard={showKeyboard} compact />
+          <CodePrompt prompt={prompt} bankLabel={promptRow?.label ?? ''} clock={clock} onSubmit={onAnswer} onSkip={onSkip} smsAutofill={smsAutofill} showKeyboard={showKeyboard} focusMemory={focusMemory} compact />
         )}
       </header>
       {vaultLine}

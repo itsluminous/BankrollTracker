@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef } from 'react';
  * which would drop what is being typed. Reloads asked for meanwhile run once
  * when the form closes. The returned function keeps its identity.
  */
-export function useDeferredReload(reload: () => Promise<void>, paused: boolean): () => void {
+export function useDeferredReload(reload: () => Promise<unknown>, paused: boolean): () => void {
     const reloadRef = useRef(reload);
     reloadRef.current = reload;
     const pausedRef = useRef(paused);

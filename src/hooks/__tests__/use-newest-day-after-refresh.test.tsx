@@ -197,9 +197,12 @@ describe('useNewestDayAfterRefresh', () => {
     expect(t.router.replace).not.toHaveBeenCalled();
   });
 
-  it('after a failed reload never moves to an older day than the one shown', async () => {
+  it.each([
+    ['resolves false (a quiet fetch failure, as useBankData reports it)', () => Promise.resolve(false)],
+    ['rejects', () => Promise.reject(new Error('offline'))],
+  ])('after a reload that %s, never moves to an older day than the one shown', async (_what, failing) => {
     const router = { push: jest.fn(), replace: jest.fn() };
-    const reload = jest.fn(() => Promise.reject(new Error('offline')));
+    const reload = jest.fn(failing as () => Promise<boolean>);
     let closed!: (s: RunSummary) => void;
     function Probe() {
       // Today's day, not yet loaded: the saves went through, the reload did not.

@@ -95,6 +95,23 @@ export interface CodePromptProps {
   showKeyboard?: () => void;
   /** In the Refresh screen's top bar, above the keyboard: the same prompt, packed tighter. */
   compact?: boolean;
+  /**
+   * Which ask the field was last focused for, kept by the screen that shows the prompt: the
+   * prompt unmounts when the bank page moves on (the person asked it for a new code there), and
+   * the ask that follows must not take the focus again. Kept locally when absent.
+   */
+  focusMemory?: { current: FocusMemory };
+}
+
+/** The ask (step, kind, attempt) the field was last focused for, and whether it was answered here since. */
+export interface FocusMemory {
+  key: string | null;
+  answeredInApp: boolean;
+}
+
+/** A fresh FocusMemory for a screen that shows CodePrompts one after another. */
+export function newFocusMemory(): FocusMemory {
+  return { key: null, answeredInApp: false };
 }
 
 /**
@@ -105,19 +122,19 @@ export interface CodePromptProps {
  * prompt, and only for a complete code. The field takes the focus, and on the
  * phone the keyboard, as each prompt opens.
  */
-export function CodePrompt({ prompt, bankLabel, clock, onSubmit, onSkip, smsAutofill, showKeyboard, compact = false }: CodePromptProps) {
+export function CodePrompt({ prompt, bankLabel, clock, onSubmit, onSkip, smsAutofill, showKeyboard, compact = false, focusMemory }: CodePromptProps) {
   const { t } = useTranslation();
   const [value, setValue] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [sms, setSms] = useState<'waiting' | 'filled' | 'none'>(smsAutofill ? 'waiting' : 'none');
   const sentRef = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
-  // The ask (step, kind, attempt) the field was last focused for. Each ask takes the focus once,
-  // never again after the person moved it elsewhere. A new prompt for the same ask comes from the
-  // bank page (the person asked it for a new code there) or from a repeated in-app answer; only the
-  // latter takes the focus, so typing on the bank page is never split across two fields.
-  const focusedKey = useRef<string | null>(null);
-  const answeredInApp = useRef(false);
+  // Each ask (step, kind, attempt) takes the focus once, never again after the person moved it
+  // elsewhere. A new prompt for the same ask comes from the bank page (the person asked it for a
+  // new code there) or from a repeated in-app answer; only the latter takes the focus, so typing
+  // on the bank page is never split across two fields.
+  const ownMemory = useRef<FocusMemory>(newFocusMemory());
+  const memory = (focusMemory ?? ownMemory).current;
   const covered = useSyncExternalStore(subscribeAppCovered, isAppCovered, () => false);
   const visible = useSyncExternalStore(subscribeVisibility, isVisible, () => true);
   const isOtp = prompt.kind === 'otp';
@@ -136,15 +153,21 @@ export function CodePrompt({ prompt, bankLabel, clock, onSubmit, onSkip, smsAuto
     setSms((cur) => (cur === 'filled' ? 'waiting' : cur));
   }, [prompt]);
 
-  // A cover (the app lock) that comes up while the field holds the focus takes it away without the
-  // person moving it: the field takes it again once the cover lifts.
-  useEffect(
-    () =>
-      subscribeAppCovered(() => {
-        if (isAppCovered() && inputRef.current && document.activeElement === inputRef.current) focusedKey.current = null;
-      }),
-    [],
-  );
+  // A cover (the app lock) that comes up, or the app going to the background, while the field
+  // holds the focus takes it (and the keyboard) away without the person moving it: the field takes
+  // it again, and asks for the keyboard again, once the app is in view.
+  const mem = focusMemory ?? ownMemory;
+  useEffect(() => {
+    const lost = () => {
+      if ((isAppCovered() || !isVisible()) && inputRef.current && document.activeElement === inputRef.current) mem.current.key = null;
+    };
+    const offCover = subscribeAppCovered(lost);
+    const offVisibility = subscribeVisibility(lost);
+    return () => {
+      offCover();
+      offVisibility();
+    };
+  }, [mem]);
 
   // The field takes the focus as each ask opens (a new step, a wrong OTP, a new CAPTCHA), so the
   // person types at once instead of tapping it first. Not while the app lock covers the app or the
@@ -157,15 +180,15 @@ export function CodePrompt({ prompt, bankLabel, clock, onSubmit, onSkip, smsAuto
   useEffect(() => {
     if (covered || !visible || disabled || isAppCovered() || !isVisible()) return;
     const key = `${prompt.stepId}:${prompt.kind}:${prompt.attempt}`;
-    if (focusedKey.current === key && !answeredInApp.current) return;
+    if (memory.key === key && !memory.answeredInApp) return;
     const el = inputRef.current;
     if (!el) return;
     el.focus({ preventScroll: true });
     if (document.activeElement !== el) return;
-    focusedKey.current = key;
-    answeredInApp.current = false;
+    memory.key = key;
+    memory.answeredInApp = false;
     showKeyboard?.();
-  }, [prompt, covered, visible, disabled, showKeyboard]);
+  }, [prompt, covered, visible, disabled, showKeyboard, memory]);
 
   useEffect(() => {
     if (!isOtp || !smsAutofill) return;
@@ -191,7 +214,7 @@ export function CodePrompt({ prompt, bankLabel, clock, onSubmit, onSkip, smsAuto
     setSubmitting(true);
     const v = value.trim();
     if (onSubmit(prompt.stepId, v)) {
-      answeredInApp.current = true;
+      memory.answeredInApp = true;
       setValue('');
     } else {
       // Not accepted (the prompt is no longer open): keep what was typed.

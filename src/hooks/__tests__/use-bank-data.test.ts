@@ -69,7 +69,7 @@ describe('useBankData', () => {
       let finish!: () => void;
       order.mockImplementationOnce(() => new Promise((ok) => { finish = () => ok({ data: [], error: null }); }));
       order.mockResolvedValue({ data: [], error: null });
-      let first!: Promise<void>;
+      let first!: Promise<boolean>;
       act(() => {
         first = result.current.reload();
         void result.current.reload();
@@ -92,8 +92,8 @@ describe('useBankData', () => {
 
       let finish!: () => void;
       order.mockImplementationOnce(() => new Promise((ok) => { finish = () => ok({ data: [], error: null }); }));
-      // Midday UTC: the same calendar day in every time zone the tests run in.
-      const fresh = [{ id: 'r', record_date: '2026-12-13T12:00:00.000Z', accounts: [] }];
+      // A plain date: parseISO reads it as local midnight, the same day in every time zone.
+      const fresh = [{ id: 'r', record_date: '2026-12-13', accounts: [] }];
       let second!: Promise<void>;
       let secondDone = false;
       act(() => {
@@ -114,6 +114,24 @@ describe('useBankData', () => {
       // Resolved after the second fetch, so the day it read is shown.
       expect(order).toHaveBeenCalledTimes(2);
       expect(result.current.data['2026-12-13']).toBeDefined();
+    });
+
+    it('resolves to whether its last pass read the records', async () => {
+      const order = supabase.from('daily_records').select().eq('user_id', 'test-user').order as jest.Mock;
+      order.mockResolvedValue({ data: [], error: null });
+      const { result } = renderHook(() => useBankData());
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      order.mockRejectedValueOnce(new Error('offline'));
+      let ok: boolean | undefined;
+      await act(async () => {
+        ok = await result.current.reload();
+      });
+      expect(ok).toBe(false);
+      await act(async () => {
+        ok = await result.current.reload();
+      });
+      expect(ok).toBe(true);
     });
   });
 });

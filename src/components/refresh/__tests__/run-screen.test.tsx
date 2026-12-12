@@ -163,6 +163,46 @@ describe('RunScreen: the bar on top, the shared bank page under it', () => {
     expect(screen.queryByLabelText('CAPTCHA')).toBeNull();
   });
 
+  describe('the code box focus across asks (the prompt unmounts between them)', () => {
+    const clock = new FakeClock();
+    const s = step({ status: 'needs_user' });
+    const ask = (attempt: number): RefreshEvent => ({ type: 'needs_user', at: attempt, runId: RUN, stepId: s.id, bankLoginId: LOGIN, kind: 'captcha', inApp: true, attempt, maxAttempts: 3, deadline: clock.now() + 300_000 });
+    const cleared = (outcome: 'answered' | 'page_moved_on'): RefreshEvent => ({ type: 'needs_user_cleared', at: 5, runId: RUN, stepId: s.id, outcome });
+
+    function screenFor(showKeyboard: jest.Mock) {
+      const events: RefreshEvent[] = [...started([s]), ask(1)];
+      const r = show(viewOf(events), { showKeyboard }, clock);
+      const next = (...more: RefreshEvent[]) => {
+        events.push(...more);
+        r.rerender(<RunScreen {...r.props} view={viewOf(events)} />);
+      };
+      return next;
+    }
+
+    it('does not take the focus back when the bank page asks again for the same try (a new code asked for there)', () => {
+      const showKeyboard = jest.fn();
+      const next = screenFor(showKeyboard);
+      expect(screen.getByLabelText('CAPTCHA')).toHaveFocus();
+      // The person goes to the bank page and asks it for a new CAPTCHA.
+      screen.getByLabelText('CAPTCHA').blur();
+      next(cleared('page_moved_on'));
+      expect(screen.queryByLabelText('CAPTCHA')).toBeNull();
+      next(ask(1));
+      expect(screen.getByLabelText('CAPTCHA')).not.toHaveFocus();
+      expect(showKeyboard).toHaveBeenCalledTimes(1);
+    });
+
+    it('takes the focus for the next try after a wrong in-app answer', () => {
+      const showKeyboard = jest.fn();
+      const next = screenFor(showKeyboard);
+      fireEvent.change(screen.getByLabelText('CAPTCHA'), { target: { value: 'ABCDE' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+      next(cleared('answered'), ask(2));
+      expect(screen.getByLabelText('CAPTCHA')).toHaveFocus();
+      expect(showKeyboard).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it.each(['otp', 'captcha'] as const)('a %s on the bank page: no app field takes the focus and the keyboard is not opened', (kind) => {
     const clock = new FakeClock();
     const s = step({ status: 'needs_user' });

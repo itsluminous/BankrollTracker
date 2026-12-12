@@ -241,20 +241,23 @@ export function useBankData() {
     // A refresh saves its accounts one by one: reload quietly after each, one
     // reload at a time, and once more if a save landed while one was running.
     // Every call resolves once a pass that started after it has finished, so
-    // a caller that awaits it sees what is stored now.
-    const reloadState = useRef<{ running: Promise<void> | null; again: boolean }>({ running: null, again: false });
-    const reload = useCallback((): Promise<void> => {
+    // a caller that awaits it sees what is stored now; it resolves to whether
+    // that last pass read the records (a quiet failure keeps the shown data).
+    const reloadState = useRef<{ running: Promise<boolean> | null; again: boolean }>({ running: null, again: false });
+    const reload = useCallback((): Promise<boolean> => {
         const r = reloadState.current;
         if (r.running) {
             r.again = true;
             return r.running;
         }
         const run = (async () => {
+            let ok = false;
             try {
                 do {
                     r.again = false;
-                    await fetchDailyRecords({ quiet: true });
+                    ok = await fetchDailyRecords({ quiet: true });
                 } while (r.again);
+                return ok;
             } finally {
                 r.running = null;
             }

@@ -167,6 +167,8 @@ public final class BankWebViewController {
      */
     private int[] page;
     private boolean closed;
+    /** Waiting to ask for the keyboard once the window has its focus back (showAppKeyboard). */
+    private ViewTreeObserver.OnWindowFocusChangeListener keyboardOnWindowFocus;
     /** Bumped by cancelWaits(); a wait loop stops when its generation is old. */
     private int waitGen;
     /** The page alerts the app accepts by itself; tests replace it (no bank site is loaded in a test). */
@@ -765,26 +767,36 @@ public final class BankWebViewController {
      * the window has it again.
      */
     public void showAppKeyboard() {
+        if (closed) return;
         if (!appWebView.hasFocus()) appWebView.requestFocus();
         if (appWebView.hasWindowFocus()) {
-            appWebView.post(this::showSoftInputOnApp);
+            main.post(this::showSoftInputOnApp);
             return;
         }
-        ViewTreeObserver vto = appWebView.getViewTreeObserver();
-        vto.addOnWindowFocusChangeListener(new ViewTreeObserver.OnWindowFocusChangeListener() {
-            @Override
-            public void onWindowFocusChanged(boolean hasFocus) {
-                if (!hasFocus) return;
-                ViewTreeObserver live = appWebView.getViewTreeObserver();
-                if (live.isAlive()) live.removeOnWindowFocusChangeListener(this);
-                appWebView.post(BankWebViewController.this::showSoftInputOnApp);
-            }
+        // One listener however many asks come before the window has its focus back.
+        if (keyboardOnWindowFocus != null) return;
+        keyboardOnWindowFocus = hasFocus -> {
+            if (!hasFocus) return;
+            removeKeyboardOnWindowFocus();
+            main.post(this::showSoftInputOnApp);
+        };
+        appWebView.getViewTreeObserver().addOnWindowFocusChangeListener(keyboardOnWindowFocus);
+    }
+
+    private void removeKeyboardOnWindowFocus() {
+        ViewTreeObserver.OnWindowFocusChangeListener l = keyboardOnWindowFocus;
+        if (l == null) return;
+        keyboardOnWindowFocus = null;
+        // Posted: the tree may be dispatching this very listener.
+        main.post(() -> {
+            ViewTreeObserver vto = appWebView.getViewTreeObserver();
+            if (vto.isAlive()) vto.removeOnWindowFocusChangeListener(l);
         });
     }
 
     private void showSoftInputOnApp() {
         // The person may have tapped the bank page in the meantime: its field keeps the keyboard.
-        if (!appWebView.hasFocus()) return;
+        if (closed || !appWebView.hasFocus()) return;
         InputMethodManager imm = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
         if (imm != null) imm.showSoftInput(appWebView, 0);
     }
@@ -878,6 +890,12 @@ public final class BankWebViewController {
         close();
         closed = true;
         back.remove();
+        ViewTreeObserver.OnWindowFocusChangeListener l = keyboardOnWindowFocus;
+        keyboardOnWindowFocus = null;
+        if (l != null) {
+            ViewTreeObserver vto = appWebView.getViewTreeObserver();
+            if (vto.isAlive()) vto.removeOnWindowFocusChangeListener(l);
+        }
         main.removeCallbacksAndMessages(null);
     }
 

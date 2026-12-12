@@ -26,8 +26,8 @@ interface Router {
 export interface NewestDayAfterRefreshOptions {
   /** The days that have balances, yyyy-MM-dd. */
   recordDays: readonly string[];
-  /** Reloads the days; resolves once what is stored now is shown. */
-  reload: () => Promise<void>;
+  /** Reloads the days; resolves once what is stored now is shown, to false when it could not read them. */
+  reload: () => Promise<boolean | void>;
   /** The entry form is open: a reload or a day change would drop what is being typed. */
   editing: boolean;
   pathname: string;
@@ -45,7 +45,7 @@ interface Pending {
 }
 
 /**
- * The dashboard's answer to a closed refresh summary (DECISIONS.md D1-D6): when the visit to the
+ * The dashboard's answer to a closed refresh summary: when the visit to the
  * Refresh dialog stored an account, the days are reloaded and the newest day with balances is
  * shown, whichever day was open before. A visit that stored nothing leaves the day as it is, and
  * so does an open entry form. The day changes only while the app lock is open, and replaces the
@@ -80,7 +80,10 @@ export function useNewestDayAfterRefresh({
       const id = ++seq.current;
       setPending({ id, ready: false, reloaded: false, shown: shownRef.current });
       const settle = (reloaded: boolean) => () => setPending((p) => (p && p.id === id ? { ...p, ready: true, reloaded } : p));
-      reload().then(settle(true), settle(false));
+      reload().then(
+        (ok) => settle(ok !== false)(),
+        settle(false),
+      );
     },
     [reload],
   );
