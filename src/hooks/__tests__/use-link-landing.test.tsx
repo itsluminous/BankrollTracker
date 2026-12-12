@@ -128,17 +128,26 @@ describe('useLinkLanding: once per page load', () => {
     expect(mockToast).not.toHaveBeenCalled();
   });
 
-  it('leaves a sign-in callback (?code=) alone for ProtectedRoute to redirect', () => {
+  it('leaves the password reset callback (?code=) alone for ProtectedRoute to redirect', () => {
     const { router, rerender } = setup({ query: 'code=abc' });
     rerender('code=abc&date=2099-01-01');
     expect(router.replace).not.toHaveBeenCalled();
     expect(mockToast).not.toHaveBeenCalled();
   });
 
-  it('a crafted editing=true link for a future day still falls back with a toast', () => {
-    const { router } = setup({ query: 'date=2099-01-01&editing=true' });
+  it.each([
+    ['date=2099-01-01&error=1', 'This link is for a future day (01 Jan 2099)'],
+    ['date=2099-01-01&code=', 'This link is for a future day (01 Jan 2099)'],
+    ['date=junk&error=access_denied&error_code=otp_expired', "This link's date can't be read"],
+  ])('corrects other auth-looking junk as usual: %s', (query, title) => {
+    const { router } = setup({ query });
     expect(router.replace).toHaveBeenCalledWith('/?date=2026-11-28');
-    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'This link is for a future day (01 Jan 2099)' }));
+    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title }));
+  });
+
+  it('a Supabase error redirect without a date opens the latest day', () => {
+    const { router } = setup({ query: 'error=access_denied&error_code=otp_expired' });
+    expect(router.replace).toHaveBeenCalledWith('/?date=2026-11-28');
   });
 });
 

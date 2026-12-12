@@ -15,6 +15,7 @@ import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewFeature;
 
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.PluginHandle;
 
 import com.itsluminous.bankroll.applock.AppLockPlugin;
 import com.itsluminous.bankroll.applock.SecureWindow;
@@ -25,6 +26,9 @@ import com.itsluminous.bankroll.bankwebview.BankWebViewPlugin;
 import com.itsluminous.bankroll.screenawake.ScreenAwakePlugin;
 
 public class MainActivity extends BridgeActivity {
+    /** Saved-state key of an in-app link the page has not taken yet (AppLinksPlugin). */
+    private static final String PENDING_LINK = "appLinks.pending";
+
     private int nightMode;
 
     @Override
@@ -42,14 +46,34 @@ public class MainActivity extends BridgeActivity {
         getDelegate().setLocalNightMode(ThemeMode.stored(this));
         // Capacitor hands getIntent() to the plugins on every onCreate (BridgeActivity.load). When
         // the activity is re-created (a font-size change, the process restored after it was killed in
-        // the background) that is the old launch intent: a link it carried was already handled, so
-        // it must not be applied, or sent to the browser, again.
+        // the background) that is the old launch intent: its link was already handled, so it must not
+        // be applied, or sent to the browser, again. A link still waiting (behind the lock or the
+        // sign-in) is carried in the saved state instead and put back below.
         if (savedInstanceState != null) setIntent(new Intent(Intent.ACTION_MAIN));
         super.onCreate(savedInstanceState);
+        if (savedInstanceState != null) {
+            AppLinksPlugin links = appLinks();
+            String waiting = savedInstanceState.getString(PENDING_LINK);
+            if (links != null && waiting != null) links.restorePending(waiting);
+        }
         nightMode = nightMode(getResources().getConfiguration());
         WebView web = bridge != null ? bridge.getWebView() : null;
         if (web != null) neverDarkenAlgorithmically(web);
         applyThemeColours();
+    }
+
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        AppLinksPlugin links = appLinks();
+        String waiting = links != null ? links.peekPending() : null;
+        if (waiting != null) outState.putString(PENDING_LINK, waiting);
+    }
+
+    private AppLinksPlugin appLinks() {
+        if (bridge == null) return null;
+        PluginHandle handle = bridge.getPlugin("AppLinks");
+        return handle != null && handle.getInstance() instanceof AppLinksPlugin ? (AppLinksPlugin) handle.getInstance() : null;
     }
 
     /**

@@ -46,6 +46,25 @@ public class AppLinksPlugin extends Plugin {
         }
     }
 
+    /** The in-app link not yet taken by the page, for MainActivity to keep across a re-creation. */
+    public String peekPending() {
+        synchronized (lock) {
+            return pending;
+        }
+    }
+
+    /**
+     * Puts back a link that was waiting when the activity was re-created (MainActivity restores it
+     * from the saved state, since the re-created activity no longer gets the launch intent). It is
+     * checked again; a newer link that already arrived wins.
+     */
+    public void restorePending(String link) {
+        if (AppLink.classify(link) != AppLink.Kind.IN_APP) return;
+        synchronized (lock) {
+            if (pending == null) pending = link;
+        }
+    }
+
     @PluginMethod
     public void takePending(PluginCall call) {
         String link;

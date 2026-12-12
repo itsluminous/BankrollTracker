@@ -8,7 +8,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useAppLock } from '@/components/app-lock/app-lock-context';
 import type { AppLockContextValue } from '@/components/app-lock/app-lock-context';
 import { dayToDate, parseDayParam, resolveLinkDay, type LinkTarget } from '@/lib/app-links/link-date';
-import { AUTH_QUERY_KEYS, subscribeArrival, takeArrival, takeUnknownLink, type Arrival } from '@/lib/app-links/arrival';
+import { subscribeArrival, takeArrival, takeUnknownLink, type Arrival } from '@/lib/app-links/arrival';
 
 /**
  * The app lock is open (or there is none): a link may be applied and its notice shown. While the
@@ -64,9 +64,9 @@ export function useLinkLanding({ loading, recordDays, pathname, searchParams, ro
 
   React.useEffect(() => {
     if (loading || !unlocked) return;
-    // A sign-in callback (the password reset's ?code=) is ProtectedRoute's to redirect; rewriting
-    // the URL here would drop the code it reads.
-    if (AUTH_QUERY_KEYS.some((k) => searchParams.has(k))) return;
+    // The password reset's callback (/?code=...) is ProtectedRoute's to redirect; rewriting the URL
+    // here would drop the code it reads. Any other auth-looking value is junk, corrected as usual.
+    if ((pathname.replace(/\/+$/, '') || '/') === '/' && searchParams.get('code')) return;
     const first = !urlChecked;
     urlChecked = true;
 

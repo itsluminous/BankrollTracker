@@ -75,8 +75,8 @@ export function resolveLinkDay({ raw, recordDays, today, editing = false, unknow
   const day = parseDayParam(raw);
   if (day === null) return fallback('invalidDate', null);
   if (has.has(day)) return { day, notice: null, asked: null, dayHasRecord: true };
-  if (day > today) return fallback('futureDate', day);
   if (editing) return { day, notice: null, asked: null, dayHasRecord: false };
+  if (day > today) return fallback('futureDate', day);
   if (latest === null) return { day, notice: null, asked: null, dayHasRecord: false };
   return { day: nearestDay(days, day), notice: 'noRecord', asked: day, dayHasRecord: true };
 }
