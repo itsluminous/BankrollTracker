@@ -13,11 +13,12 @@
 #   RELEASE_VERSION      versionName from the build job; must equal the tag minus "v"
 #   RELEASE_DIR          directory holding bankrolltracker-<version>.apk and SHA256SUMS
 #   EXPECTED_SUMS_SHA256 SHA-256 of SHA256SUMS as the build job computed it
-#   NOTES_DIR            release notes directory (default docs/release-notes)
 #   GH_TOKEN             token for gh (contents: write)
 #
-# Notes: a new release gets NOTES_DIR/<version>.md when that file exists in the
-# checked-out (tagged) commit, otherwise GitHub's generated notes. An existing
+# Run it in a checkout that holds the tag with its annotation (fetch-depth: 0).
+# Notes: a new release gets the message of the annotated tag (read by
+# release-notes-from-tag.sh from the very tag object GitHub has), or GitHub's
+# generated notes for a lightweight tag or an empty message. An existing
 # release keeps its notes; they are filled in only when they are empty.
 # A new release is created as a draft, gets its assets, then is published.
 # Assets with the same names are replaced (--clobber), so a re-run is safe.
@@ -38,7 +39,7 @@ sha=${GITHUB_SHA-}
 version=${RELEASE_VERSION-}
 dir=${RELEASE_DIR-}
 expected_sums=${EXPECTED_SUMS_SHA256-}
-notes_dir=${NOTES_DIR:-docs/release-notes}
+here=$(cd "$(dirname "$0")" && pwd)
 
 [ "$event" = "push" ] && [ "$ref_type" = "tag" ] \
   || fail "releases are published only for a tag push (event '$event', ref type '$ref_type')"
@@ -71,6 +72,9 @@ ref_line=$(gh api "repos/$repo/git/ref/tags/$tag" --jq '.object.type + " " + .ob
   || fail "could not read tag $tag"
 obj_type=${ref_line%% *}
 obj_sha=${ref_line#* }
+# The object the tag ref names: an annotated tag object, or the commit itself.
+tag_obj_type=$obj_type
+tag_obj_sha=$obj_sha
 depth=0
 while [ "$obj_type" = "tag" ]; do
   depth=$((depth + 1))
@@ -86,20 +90,26 @@ done
 # A version with a pre-release part (1.2.3-rc.1) is a prerelease.
 if [[ "$version" == *-* ]]; then prerelease=true; else prerelease=false; fi
 
-notes_file="$notes_dir/$version.md"
+view_err=$(mktemp)
+generated=$(mktemp)
+notes_file=$(mktemp)
+trap 'rm -f "$view_err" "$generated" "$notes_file"' EXIT
+
+# The notes are the message of the annotated tag. The checked-out tag must be
+# the same tag object GitHub has, which points at the built commit (checked
+# above), so the message cannot come from a tag that moved.
 have_notes=0
-if [ -e "$notes_file" ] || [ -L "$notes_file" ]; then
-  [ -f "$notes_file" ] && [ ! -L "$notes_file" ] || fail "$notes_file must be a regular file"
+if [ "$tag_obj_type" = "tag" ]; then
+  "$here/release-notes-from-tag.sh" "$tag" "$notes_file" "$tag_obj_sha" \
+    || fail "could not read the message of tag $tag from the checkout"
   if grep -q '[^[:space:]]' "$notes_file"; then
     have_notes=1
   else
-    echo "::notice::$notes_file is blank; using GitHub's generated notes instead"
+    echo "::notice::the message of tag $tag is blank; using GitHub's generated notes instead"
   fi
+else
+  echo "::notice::tag $tag is a lightweight tag with no message; using GitHub's generated notes instead"
 fi
-
-view_err=$(mktemp)
-generated=$(mktemp)
-trap 'rm -f "$view_err" "$generated"' EXIT
 
 # Releases made with a workflow's GITHUB_TOKEN are authored by the Actions bot;
 # in this repository only this workflow makes them. Such a draft (left by a run
@@ -121,7 +131,7 @@ if state=$(gh release view "$tag" --repo "$repo" --json isDraft,body,author,asse
   [ "$prerelease" = false ] || edit_args+=(--prerelease=true)
   if [ "$body_len" = "0" ]; then
     if [ "$have_notes" -eq 1 ]; then
-      echo "Its notes are empty; using $notes_file."
+      echo "Its notes are empty; using the message of tag $tag."
       edit_args+=(--notes-file "$notes_file")
     else
       echo "Its notes are empty; using GitHub's generated notes."
@@ -131,7 +141,7 @@ if state=$(gh release view "$tag" --repo "$repo" --json isDraft,body,author,asse
   else
     echo "Keeping its existing notes."
     if [ "$have_notes" -eq 1 ]; then
-      echo "::notice::$notes_file was not applied because release $tag already has notes"
+      echo "::notice::the message of tag $tag was not applied because release $tag already has notes"
     fi
   fi
   if [ "${#edit_args[@]}" -gt 0 ]; then
@@ -148,7 +158,7 @@ elif grep -qi 'release not found' "$view_err"; then
   echo "Creating draft release $tag (prerelease: $prerelease)."
   create_args=(--repo "$repo" --draft --verify-tag --title "$tag" --prerelease="$prerelease")
   if [ "$have_notes" -eq 1 ]; then
-    echo "Notes: $notes_file."
+    echo "Notes: the message of tag $tag."
     create_args+=(--notes-file "$notes_file")
   else
     echo "Notes: GitHub's generated notes."
