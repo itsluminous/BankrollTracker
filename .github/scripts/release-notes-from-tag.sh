@@ -17,8 +17,9 @@
 #
 # Git treats the last line that starts with a signature marker such as
 # -----BEGIN PGP SIGNATURE----- as the start of a signature, so the notes stop
-# there even on an unsigned tag. Lines a message starts with that are blank
-# are dropped. Both match what git shows for the tag.
+# there even on an unsigned tag. Empty lines at the start of a message are
+# dropped. Both match `git tag -n` and `git for-each-ref`. `git show` prints
+# the whole message.
 #
 # To preview the notes of a local tag before pushing it:
 #   bash .github/scripts/release-notes-from-tag.sh v1.2.3 /tmp/notes.md

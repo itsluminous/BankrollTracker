@@ -180,14 +180,23 @@ ANNOTATE=$'Notes before\n-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIG
 check "a signature marker line ends the notes" eval 'ok && has "NOTES:Notes before" && lacks "BEGIN PGP SIGNATURE" && lacks "AAAA"'
 
 # A really signed tag (SSH signature): the notes are the message without the signature.
-if command -v ssh-keygen > /dev/null; then
-  ssh-keygen -q -t ed25519 -N '' -C test -f "$work/signing-key"
+# The test key lives in $work, and the signing never asks the user's ssh-agent.
+sign_tag() { env -u SSH_AUTH_SOCK git -c user.name=test -c user.email=test@example.invalid -c gpg.format=ssh -c user.signingkey="$work/signing-key" "$@"; }
+can_sign=0
+if command -v ssh-keygen > /dev/null && ssh-keygen -q -t ed25519 -N '' -C test -f "$work/signing-key" < /dev/null > /dev/null 2>&1; then
+  probe_dir=$(mktemp -d "$work/probe.XXXXXX")
+  if tgit -C "$probe_dir" init -q && tgit -C "$probe_dir" commit -q --allow-empty -m probe \
+      && sign_tag -C "$probe_dir" tag -s v0.0.1 -m probe > /dev/null 2>&1; then
+    can_sign=1
+  fi
+fi
+if [ "$can_sign" -eq 1 ]; then
   printf '## Signed release\n\n- one\n' > "$work/signed-message"
-  SETUP='git tag -d v0.1.1 > /dev/null && git -c user.name=test -c user.email=test@example.invalid -c gpg.format=ssh -c user.signingkey="$work/signing-key" tag -s v0.1.1 --cleanup=verbatim -F "$work/signed-message"' \
+  SETUP='git tag -d v0.1.1 > /dev/null && sign_tag tag -s v0.1.1 --cleanup=verbatim -F "$work/signed-message"' \
     run_case 0.1.1
   check "a signed tag publishes only its message" eval 'ok && [ "$(sed -n "/^NOTES:/,\$p" "$case_dir/gh.log" | head -3 | tr "\n" "|")" = "NOTES:## Signed release||- one|" ] && lacks "SSH SIGNATURE" && said "signature left out"'
 else
-  echo "skip - a signed tag publishes only its message (no ssh-keygen)"
+  echo "skip - a signed tag publishes only its message (this host cannot make an SSH-signed tag)"
 fi
 
 # Shell text in the message is data: it reaches the notes file as written and never runs.

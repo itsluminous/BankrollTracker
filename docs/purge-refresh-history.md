@@ -69,10 +69,10 @@ That check is the live version of the Jest test `purge-static.test.ts`.
   - It seeds parent and retry chains for two users.
   - It checks which runs survive, and that balance and config rows are untouched.
   - It has not been run yet.
-- `purge-static.test.ts` (`src/lib/db/__tests__`) checks the migration's text in Jest:
-  - its guard, its one DELETE, the 10-day floor, the grants and the nightly schedule
-  - that it keeps the parent of a younger run
-  - that `DB_Setup.sql` matches it.
+- `purge-static.test.ts` (`src/lib/db/__tests__`) checks the migration's text in Jest.
+  - It checks the guard, the one DELETE, the 10-day floor, the nightly schedule, and that the API roles cannot run the function.
+  - It checks that the purge keeps the parent of a younger run.
+  - It checks that `DB_Setup.sql` matches the migration.
   - It also follows every foreign key in the schema, to prove that a delete on `refresh_runs` reaches no other table.
 
 ## Stop or undo

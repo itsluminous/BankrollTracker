@@ -105,7 +105,7 @@ From a tag:
    ```
 
    - Use `--cleanup=verbatim`. Git's default cleanup deletes every line that starts with `#`, so Markdown headings would be lost.
-   - Do not put a line that starts with `-----BEGIN PGP SIGNATURE-----` or `-----BEGIN SSH SIGNATURE-----` in the notes. Git treats it as the start of a signature, and the notes stop there.
+   - Do not put a line that starts with `-----BEGIN` in the notes. Git reads `-----BEGIN PGP SIGNATURE-----`, `-----BEGIN SSH SIGNATURE-----`, `-----BEGIN PGP MESSAGE-----` and `-----BEGIN SIGNED MESSAGE-----` as the start of a signature, and the notes stop there.
    - A one-line message, such as "Balance Tracker 1.2.3", becomes the whole release text.
 3. Check the notes the release will get:
 

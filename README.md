@@ -210,7 +210,7 @@ The release notes go in the message of an annotated tag. They are not kept in th
    git tag -a v1.2.3 --cleanup=verbatim -F notes.md
    ```
    - `--cleanup=verbatim` keeps Markdown headings. Git's default cleanup deletes every line that starts with `#`.
-   - Do not put a line that starts with `-----BEGIN PGP SIGNATURE-----` or `-----BEGIN SSH SIGNATURE-----` in the notes. Git treats it as the start of a signature, and the notes stop there.
+   - Do not put a line that starts with `-----BEGIN` in the notes. Git reads `-----BEGIN PGP SIGNATURE-----`, `-----BEGIN SSH SIGNATURE-----`, `-----BEGIN PGP MESSAGE-----` and `-----BEGIN SIGNED MESSAGE-----` as the start of a signature, and the notes stop there.
 3. Check the notes the release will get:
    ```bash
    bash .github/scripts/release-notes-from-tag.sh v1.2.3 /tmp/notes-preview.md
@@ -219,7 +219,7 @@ The release notes go in the message of an annotated tag. They are not kept in th
 
 The release workflow then runs:
 
-1. It waits for approval, when the `android-release` environment has a required reviewer.
+1. If the `android-release` environment has a required reviewer, it waits for approval.
 2. It builds and signs the APK.
 3. It publishes the GitHub Release with the APK and `SHA256SUMS`.
 
