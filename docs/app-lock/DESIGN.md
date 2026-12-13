@@ -1,8 +1,7 @@
 # App lock: design
 
 Status: implemented.
-The app lock shipped as designed here, with the changes listed under each section.
-This file is the record of how it works and why.
+The sections below describe the app lock as it shipped, and section 7 gives the reasons for it.
 
 ## 1. Goal and non-goals
 
@@ -66,7 +65,8 @@ Timeout choices: Immediately, 1 minute, 5 minutes (the default) and 15 minutes.
 - Available when the page is a secure context and the browser has a user-verifying platform authenticator.
 - Each unlock creates a throwaway, non-discoverable WebAuthn credential with user verification required. Nothing is stored or sent.
 - Only a resolved credential whose data says the user was verified unlocks. Every error keeps the lock, a cancel included.
-- It is a privacy screen, not security. Anyone with the browser's devtools can remove it. The setting's help text says so.
+- It is a privacy screen, not security. Anyone with the browser's devtools can remove it.
+- The setting's help text says only that it hides balances on this browser until you confirm it is you.
 
 ### 3.4 AppLockProvider (React)
 

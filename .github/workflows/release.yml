@@ -169,8 +169,10 @@ jobs:
       contents: write
     steps:
       # The tagged commit, for the publish script. The release notes are the
-      # message of the annotated tag, so the tags are fetched whole: a shallow
-      # checkout of a tag keeps it only as a lightweight tag, without its message.
+      # message of the annotated tag, which release-notes-from-tag.sh reads
+      # from this checkout. A full fetch keeps the tag object whatever the
+      # checkout version does with a shallow tag fetch; the script also
+      # refuses a checked-out tag that is not GitHub's tag object.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

@@ -15,7 +15,7 @@
 #   EXPECTED_SUMS_SHA256 SHA-256 of SHA256SUMS as the build job computed it
 #   GH_TOKEN             token for gh (contents: write)
 #
-# Run it in a checkout that holds the tag with its annotation (fetch-depth: 0).
+# Run it in a checkout that holds the tag with its annotation (the tag object).
 # Notes: a new release gets the message of the annotated tag (read by
 # release-notes-from-tag.sh from the very tag object GitHub has), or GitHub's
 # generated notes for a lightweight tag or an empty message. An existing

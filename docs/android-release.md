@@ -104,7 +104,9 @@ From a tag:
    git tag -a v1.2.3 --cleanup=verbatim -F notes.md
    ```
 
-   Use `--cleanup=verbatim`. Git's default cleanup deletes every line that starts with `#`, so Markdown headings would be lost.
+   - Use `--cleanup=verbatim`. Git's default cleanup deletes every line that starts with `#`, so Markdown headings would be lost.
+   - Do not put a line that starts with `-----BEGIN PGP SIGNATURE-----` or `-----BEGIN SSH SIGNATURE-----` in the notes. Git treats it as the start of a signature, and the notes stop there.
+   - A one-line message, such as "Balance Tracker 1.2.3", becomes the whole release text.
 3. Check the notes the release will get:
 
    ```bash
@@ -135,7 +137,7 @@ After the build job signs and checks the files, a tag run starts a second job, `
 
 - It holds no signing secrets.
 - It is the only job whose `GITHUB_TOKEN` can write to the repository (`contents: write`).
-- It checks out the tagged commit with all tags, so the tag keeps its message.
+- It checks out the tagged commit with the tag's annotation, so the script can read the tag message.
 - It runs `.github/scripts/publish-release.sh`.
 
 The script does this:

@@ -87,9 +87,9 @@ sha=0123456789abcdef0123456789abcdef01234567
 # (version), and runs the script there with the remaining VAR=value pairs.
 # Leaves the exit code in rc.
 # The checkout gets the tag v<version>: annotated, with the message in ANNOTATE,
-# when ANNOTATE is set (even to ""), else lightweight. For an annotated tag the
-# fake GitHub API answers with that tag object (FAKE_TAG_TYPE=tag,
-# FAKE_TAG_OBJ=<its SHA>) unless the case passes its own values.
+# when ANNOTATE is set (even to ""), else lightweight. SETUP may replace it.
+# For an annotated tag the fake GitHub API answers with that tag object
+# (FAKE_TAG_TYPE=tag, FAKE_TAG_OBJ=<its SHA>) unless the case passes its own values.
 run_case() {
   local version=$1; shift
   local tag_env=()
@@ -100,13 +100,16 @@ run_case() {
   if [ -n "${ANNOTATE+set}" ]; then
     printf '%s' "$ANNOTATE" > "$work/tag-message"
     tgit -C "$case_dir" tag -a "v$version" --cleanup=verbatim -F "$work/tag-message"
-    tag_env=(FAKE_TAG_TYPE=tag "FAKE_TAG_OBJ=$(git -C "$case_dir" rev-parse "refs/tags/v$version")")
   else
     tgit -C "$case_dir" tag "v$version"
   fi
   printf 'apk %s\n' "$version" > "$case_dir/out/bankrolltracker-$version.apk"
   (cd "$case_dir/out" && sha256sum ./* > SHA256SUMS)
   [ -z "${SETUP-}" ] || (cd "$case_dir" && eval "$SETUP")
+  # GitHub has the tag the checkout has, unless the case passes its own FAKE_TAG_*.
+  if [ "$(git -C "$case_dir" cat-file -t "refs/tags/v$version" 2>/dev/null)" = tag ]; then
+    tag_env=(FAKE_TAG_TYPE=tag "FAKE_TAG_OBJ=$(git -C "$case_dir" rev-parse "refs/tags/v$version")")
+  fi
   # The hash the build job would pass on, taken after SETUP may have rewritten SHA256SUMS.
   sums=$(sha256sum "$case_dir/out/SHA256SUMS" | awk '{print $1}')
   : > "$case_dir/gh.log"
@@ -172,9 +175,20 @@ check "an empty tag message falls back to generated notes" eval 'ok && has "--ge
 ANNOTATE=$'  \n\n\t\n' run_case 0.1.1
 check "a blank tag message falls back to generated notes" eval 'ok && has "--generate-notes" && lacks "NOTES:" && said "is blank"'
 
-# A signed tag: the signature is not part of the notes.
-ANNOTATE=$'Signed notes\n-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n' run_case 0.1.1
-check "a tag signature is left out of the notes" eval 'ok && has "NOTES:Signed notes" && lacks "BEGIN PGP SIGNATURE" && lacks "AAAA"'
+# Git reads a signature marker line as the start of a signature, so the notes stop there.
+ANNOTATE=$'Notes before\n-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n' run_case 0.1.1
+check "a signature marker line ends the notes" eval 'ok && has "NOTES:Notes before" && lacks "BEGIN PGP SIGNATURE" && lacks "AAAA"'
+
+# A really signed tag (SSH signature): the notes are the message without the signature.
+if command -v ssh-keygen > /dev/null; then
+  ssh-keygen -q -t ed25519 -N '' -C test -f "$work/signing-key"
+  printf '## Signed release\n\n- one\n' > "$work/signed-message"
+  SETUP='git tag -d v0.1.1 > /dev/null && git -c user.name=test -c user.email=test@example.invalid -c gpg.format=ssh -c user.signingkey="$work/signing-key" tag -s v0.1.1 --cleanup=verbatim -F "$work/signed-message"' \
+    run_case 0.1.1
+  check "a signed tag publishes only its message" eval 'ok && [ "$(sed -n "/^NOTES:/,\$p" "$case_dir/gh.log" | head -3 | tr "\n" "|")" = "NOTES:## Signed release||- one|" ] && lacks "SSH SIGNATURE" && said "signature left out"'
+else
+  echo "skip - a signed tag publishes only its message (no ssh-keygen)"
+fi
 
 # Shell text in the message is data: it reaches the notes file as written and never runs.
 ANNOTATE=$'Notes $(touch pwned-subst) `touch pwned-tick` ${HOME} \'"; touch pwned-quote; "\n' run_case 0.1.1

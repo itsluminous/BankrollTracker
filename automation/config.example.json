@@ -11,8 +11,8 @@
       "username": "<customer_id>",
       "password": "<password>",
       "accounts": [
-        {"type": "Savings", "account_number": "50100053503968"},
-        {"type": "Current", "account_number": "99997759903721"}
+        {"type": "Savings", "account_number": "XXXXXXXXXX1111"},
+        {"type": "Current", "account_number": "XXXXXXXXXX2222"}
       ]
     },
     {
@@ -22,7 +22,7 @@
       "username": "<customer_id>",
       "password": "<password>",
       "accounts": [
-        {"type": "Savings", "account_number": "50100046477419"}
+        {"type": "Savings", "account_number": "XXXXXXXXXX3333"}
       ]
     },
     {
@@ -32,7 +32,7 @@
       "username": "<username>",
       "password": "<password>",
       "accounts": [
-        {"type": "Savings", "account_number": "3877000100116598"}
+        {"type": "Savings", "account_number": "XXXXXXXXXXXX4444"}
       ]
     }
   ]

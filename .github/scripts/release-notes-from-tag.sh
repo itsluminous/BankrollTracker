@@ -10,10 +10,15 @@
 #                          GitHub has. The local tag must be that object, or
 #                          the run fails.
 #
-# Run it in a git checkout that holds the tag with its annotation
-# (actions/checkout with fetch-depth: 0 and fetch-tags: true). Git writes the
+# Run it in a git checkout that holds the tag with its annotation, the tag
+# object itself (release.yml checks out with fetch-depth: 0). Git writes the
 # message to the file itself, so the text never passes through a shell
 # command line. Only its size is printed, never its text.
+#
+# Git treats the last line that starts with a signature marker such as
+# -----BEGIN PGP SIGNATURE----- as the start of a signature, so the notes stop
+# there even on an unsigned tag. Lines a message starts with that are blank
+# are dropped. Both match what git shows for the tag.
 #
 # To preview the notes of a local tag before pushing it:
 #   bash .github/scripts/release-notes-from-tag.sh v1.2.3 /tmp/notes.md
@@ -36,7 +41,7 @@ fi
 
 ref="refs/tags/$tag"
 obj=$(git rev-parse --verify --quiet "$ref") \
-  || fail "tag $tag is not in this checkout; fetch it with its annotation (fetch-depth: 0)"
+  || fail "tag $tag is not in this checkout; fetch it with its annotation"
 if [ -n "$expected" ] && [ "$obj" != "$expected" ]; then
   fail "tag $tag in this checkout is $obj, not the tag object $expected that GitHub has (was it fetched as a lightweight tag?)"
 fi

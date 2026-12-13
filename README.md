@@ -120,7 +120,7 @@ Open Settings from the menu. It has four pages.
 ### App lock
 
 - On the phone, the app locks with the phone's screen lock: fingerprint, face or PIN.
-- It locks after the app is away for Immediately, 1, 5 or 15 minutes. The default is 5 minutes.
+- You choose how long the app can be away before it locks: Immediately, 1, 5 or 15 minutes. The default is 5 minutes.
 - While the lock is on, the recent-apps preview is blank and screenshots are blocked.
 - A refresh in progress is never interrupted. A lock that falls due waits until the refresh ends.
 - In a desktop browser, "Also lock in desktop browsers" uses Touch ID or Windows Hello. It is off by default.
@@ -129,7 +129,7 @@ Open Settings from the menu. It has four pages.
 
 - The vault passphrase unlocks your saved bank logins. It is not your Balance Tracker password.
 - It needs at least 14 characters and must differ from your login password.
-- The vault stays unlocked for 15 minutes. With "Keep unlocked for 15 minutes" off, it locks after 2 idle minutes, or when you leave the page.
+- The vault locks after 15 minutes without use. With "Keep unlocked for 15 minutes" off, it locks after 2 minutes without use, or when you leave the page.
 - Nobody can recover a forgotten passphrase. A reset deletes the saved logins and keeps all balances.
 - The passphrase is the only way to unlock the vault. A fingerprint unlock for the vault is not built yet.
 
@@ -164,7 +164,7 @@ The app keeps its data in [Supabase](https://supabase.com/) and uses its email s
 3. Create the database.
    - For a new project, open the **SQL Editor** and run all of `DB_Setup.sql`.
    - It creates the tables and their row-level security, the bank refresh tables, and the nightly purge job.
-   - For an existing project, run the files in `supabase/migrations` in date order instead. Each one has a rollback note in `supabase/`.
+   - For an existing project, run the files in `supabase/migrations` that it does not have yet, in date order. Each one has a rollback note in `supabase/`.
 4. Open **Authentication > Providers** and turn on **Email**.
 
 The purge job uses Supabase Cron (`pg_cron`), which the Free plan includes.
@@ -175,7 +175,7 @@ Set these for the web app (in Vercel) and in `.env.local` for local work:
 
 - `NEXT_PUBLIC_SUPABASE_URL`: the Supabase Project URL.
 - `NEXT_PUBLIC_SUPABASE_ANON_KEY`: the Supabase anon public key. Never use the service_role key.
-- `NEXT_PUBLIC_APP_URL`: the public URL of the web app, for password reset emails. Use `http://localhost:3000` for local work.
+- `NEXT_PUBLIC_APP_URL`: the public URL of the web app, for password reset emails. For local work, use the address that `npm run dev` prints.
 
 The Android release build gets the two Supabase values from GitHub Actions secrets. See [android-release](docs/android-release.md).
 
@@ -209,15 +209,20 @@ The release notes go in the message of an annotated tag. They are not kept in th
    ```bash
    git tag -a v1.2.3 --cleanup=verbatim -F notes.md
    ```
-   `--cleanup=verbatim` keeps Markdown headings. Git's default cleanup deletes every line that starts with `#`.
+   - `--cleanup=verbatim` keeps Markdown headings. Git's default cleanup deletes every line that starts with `#`.
+   - Do not put a line that starts with `-----BEGIN PGP SIGNATURE-----` or `-----BEGIN SSH SIGNATURE-----` in the notes. Git treats it as the start of a signature, and the notes stop there.
 3. Check the notes the release will get:
    ```bash
    bash .github/scripts/release-notes-from-tag.sh v1.2.3 /tmp/notes-preview.md
    ```
 4. Push the tag: `git push origin v1.2.3`.
 
-The release workflow then builds and signs the APK and waits for approval.
-After that, it publishes the GitHub Release with the APK and `SHA256SUMS`.
+The release workflow then runs:
+
+1. It waits for approval, when the `android-release` environment has a required reviewer.
+2. It builds and signs the APK.
+3. It publishes the GitHub Release with the APK and `SHA256SUMS`.
+
 The tag message becomes the release text.
 A lightweight tag, or an empty message, gets GitHub's generated notes.
 A version such as `v1.2.3-rc.1` is marked as a prerelease.
@@ -229,7 +234,7 @@ Setup, secrets and the full rules are in [android-release](docs/android-release.
 - Framework: [Next.js](https://nextjs.org/) with the App Router, as a static export
 - UI: [React](https://react.dev/), [ShadCN UI](https://ui.shadcn.com/), [Tailwind CSS](https://tailwindcss.com/)
 - Charts: [Recharts](https://recharts.org/)
-- Android: [Capacitor](https://capacitorjs.com/), with native plugins for the bank pages, the app lock, the theme and App Links
+- Android: [Capacitor](https://capacitorjs.com/), with native plugins for the bank pages, the app lock, the theme, App Links, keeping the screen on, and sharing refresh logs
 - Data and sign-in: [Supabase](https://supabase.com/) (PostgreSQL)
 - Tests: [Jest](https://jestjs.io/), [React Testing Library](https://testing-library.com/)
 
