@@ -238,11 +238,11 @@ export function createAndroidRefreshPlatform(o: { plugin?: BankWebViewPlugin; sc
     smsAutofill: {
       listen: (signal) => current?.smsCode(signal) ?? Promise.resolve(null),
     },
-    showKeyboard() {
+    showKeyboard(opts) {
       const p = o.plugin ?? getBankWebViewPlugin();
       if (typeof p.showAppKeyboard !== 'function') return;
       try {
-        p.showAppKeyboard().catch(ignore);
+        p.showAppKeyboard({ takeFocus: opts?.takeFocus !== false }).catch(ignore);
       } catch {
         // A plugin that throws instead of rejecting: the person taps the field.
       }

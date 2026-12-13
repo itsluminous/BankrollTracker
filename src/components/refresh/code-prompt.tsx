@@ -92,7 +92,7 @@ export interface CodePromptProps {
    * Opens the soft keyboard on the field this prompt has just focused (the Android app: a WebView
    * shows no keyboard for a focus that no tap made). Absent in a browser, which needs none.
    */
-  showKeyboard?: () => void;
+  showKeyboard?: (opts?: { takeFocus?: boolean }) => void;
   /** In the Refresh screen's top bar, above the keyboard: the same prompt, packed tighter. */
   compact?: boolean;
   /**
@@ -103,15 +103,19 @@ export interface CodePromptProps {
   focusMemory?: { current: FocusMemory };
 }
 
-/** The ask (step, kind, attempt) the field was last focused for, and whether it was answered here since. */
+/**
+ * The ask (step, kind, attempt) the field was last focused for; whether it was answered here
+ * since; and whether the focus was lost to a cover or the background (not moved by the person).
+ */
 export interface FocusMemory {
   key: string | null;
   answeredInApp: boolean;
+  returning: boolean;
 }
 
 /** A fresh FocusMemory for a screen that shows CodePrompts one after another. */
 export function newFocusMemory(): FocusMemory {
-  return { key: null, answeredInApp: false };
+  return { key: null, answeredInApp: false, returning: false };
 }
 
 /**
@@ -134,7 +138,7 @@ export function CodePrompt({ prompt, bankLabel, clock, onSubmit, onSkip, smsAuto
   // new code there) or from a repeated in-app answer; only the latter takes the focus, so typing
   // on the bank page is never split across two fields.
   const ownMemory = useRef<FocusMemory>(newFocusMemory());
-  const memory = (focusMemory ?? ownMemory).current;
+  const mem = focusMemory ?? ownMemory;
   const covered = useSyncExternalStore(subscribeAppCovered, isAppCovered, () => false);
   const visible = useSyncExternalStore(subscribeVisibility, isVisible, () => true);
   const isOtp = prompt.kind === 'otp';
@@ -155,11 +159,15 @@ export function CodePrompt({ prompt, bankLabel, clock, onSubmit, onSkip, smsAuto
 
   // A cover (the app lock) that comes up, or the app going to the background, while the field
   // holds the focus takes it (and the keyboard) away without the person moving it: the field takes
-  // it again, and asks for the keyboard again, once the app is in view.
-  const mem = focusMemory ?? ownMemory;
+  // it again, and asks for the keyboard again, once the app is in view. That ask does not take the
+  // input focus from the bank page: the field may still be the page's focused element after the
+  // person tapped a bank field, and only the native side knows which one has the focus.
   useEffect(() => {
     const lost = () => {
-      if ((isAppCovered() || !isVisible()) && inputRef.current && document.activeElement === inputRef.current) mem.current.key = null;
+      if ((isAppCovered() || !isVisible()) && inputRef.current && document.activeElement === inputRef.current) {
+        mem.current.key = null;
+        mem.current.returning = true;
+      }
     };
     const offCover = subscribeAppCovered(lost);
     const offVisibility = subscribeVisibility(lost);
@@ -180,15 +188,18 @@ export function CodePrompt({ prompt, bankLabel, clock, onSubmit, onSkip, smsAuto
   useEffect(() => {
     if (covered || !visible || disabled || isAppCovered() || !isVisible()) return;
     const key = `${prompt.stepId}:${prompt.kind}:${prompt.attempt}`;
-    if (memory.key === key && !memory.answeredInApp) return;
+    const m = mem.current;
+    if (m.key === key && !m.answeredInApp) return;
     const el = inputRef.current;
     if (!el) return;
     el.focus({ preventScroll: true });
     if (document.activeElement !== el) return;
-    memory.key = key;
-    memory.answeredInApp = false;
-    showKeyboard?.();
-  }, [prompt, covered, visible, disabled, showKeyboard, memory]);
+    const takeFocus = !m.returning;
+    m.key = key;
+    m.answeredInApp = false;
+    m.returning = false;
+    showKeyboard?.({ takeFocus });
+  }, [prompt, covered, visible, disabled, showKeyboard, mem]);
 
   useEffect(() => {
     if (!isOtp || !smsAutofill) return;
@@ -214,7 +225,7 @@ export function CodePrompt({ prompt, bankLabel, clock, onSubmit, onSkip, smsAuto
     setSubmitting(true);
     const v = value.trim();
     if (onSubmit(prompt.stepId, v)) {
-      memory.answeredInApp = true;
+      mem.current.answeredInApp = true;
       setValue('');
     } else {
       // Not accepted (the prompt is no longer open): keep what was typed.

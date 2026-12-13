@@ -26,7 +26,7 @@ export interface HeaderMenuProps {
   /** Opens the existing data entry form for today. */
   onAddByHand: () => void;
   onLogout: () => void;
-  /** The person closed the summary of a finished refresh. */
+  /** The person closed the Refresh dialog after a run finished (see RefreshDialogProps.onSummaryClosed). */
   onRefreshSummaryClosed?: (summary: RunSummary, savedThisVisit: boolean) => void;
 }
 

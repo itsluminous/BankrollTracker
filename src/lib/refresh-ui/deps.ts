@@ -43,9 +43,11 @@ export interface RefreshPlatform {
    * Opens the soft keyboard on the app's own focused field: the in-app OTP or CAPTCHA box, right
    * after it took the focus. A WebView opens no keyboard for a focus no tap made, and the bank
    * page, drawn over the app, may hold the input focus. Never called for a prompt the bank page
-   * shows itself. Never throws.
+   * shows itself. Never throws. takeFocus false (the app is back in view, or the lock lifted, with
+   * the box still focused): the keyboard opens only if the app page still has the input focus, so
+   * a bank field the person had moved to keeps it.
    */
-  showKeyboard?(): void;
+  showKeyboard?(opts?: { takeFocus?: boolean }): void;
   /**
    * Ends the last run's bank login session (closes its windows, clears its
    * cookies and web storage). Called once the dialog of a finished run is

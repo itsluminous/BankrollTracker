@@ -44,7 +44,7 @@ export interface RefreshLauncherProps {
   deps: RefreshDeps;
   /** Opens the existing data entry form for today. */
   onAddByHand: () => void;
-  /** The person closed the summary of a finished run (see RefreshDialogProps). */
+  /** The person closed the dialog after a run finished (see RefreshDialogProps.onSummaryClosed). */
   onSummaryClosed?: (summary: RunSummary, savedThisVisit: boolean) => void;
   /** Draws whatever opens the refresh: given the badge state and the function that opens the dialog. */
   children: (refresh: { badge: RefreshBadge; openRefresh: () => void }) => ReactNode;

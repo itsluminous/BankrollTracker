@@ -150,9 +150,10 @@ export interface BankWebViewPlugin {
   /**
    * The app's own page took the focus for an in-app OTP or CAPTCHA box: the app WebView takes the
    * input focus (a bank field that had it loses it) and the soft keyboard opens on the app's field.
-   * Carries no value. Optional: the fakes in tests leave it out.
+   * Carries no value. takeFocus false: only when the app WebView still has the input focus.
+   * Optional: the fakes in tests leave it out.
    */
-  showAppKeyboard?(): Promise<void>;
+  showAppKeyboard?(opts: { takeFocus: boolean }): Promise<void>;
   /** Resolves with the code after the person taps Allow on the SMS consent sheet. */
   startSmsConsent(): Promise<{ code: string }>;
   cancelSmsConsent(): Promise<void>;

@@ -247,11 +247,15 @@ public class BankWebViewPlugin extends Plugin {
         });
     }
 
-    /** Opens the keyboard on the app's own focused field (its in-app OTP or CAPTCHA box). Carries no value. */
+    /**
+     * Opens the keyboard on the app's own focused field (its in-app OTP or CAPTCHA box). Carries no
+     * value. takeFocus (default true) false: only if the app WebView still has the input focus.
+     */
     @PluginMethod
     public void showAppKeyboard(PluginCall call) {
+        final boolean takeFocus = call.getBoolean("takeFocus", true);
         onMain(call, () -> {
-            controller.showAppKeyboard();
+            controller.showAppKeyboard(takeFocus);
             call.resolve();
         });
     }

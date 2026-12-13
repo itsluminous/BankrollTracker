@@ -28,8 +28,9 @@ export interface RefreshDialogProps {
   /** Opens the existing data entry form for today. */
   onAddByHand: () => void;
   /**
-   * The person closed the summary of a finished run. savedThisVisit: this run, or an earlier run
-   * since the dialog last started fresh ("Retry failed only" keeps it open), stored an account.
+   * The person closed the dialog after a run finished in this visit: on its summary, or on a screen
+   * a later "Retry failed only" left (a locked vault). Gets the summary on screen, else the last one
+   * that stored an account. savedThisVisit: a run since the dialog last started fresh stored one.
    */
   onSummaryClosed?: (summary: RunSummary, savedThisVisit: boolean) => void;
 }

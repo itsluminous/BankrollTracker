@@ -103,13 +103,17 @@ describe('Android refresh platform', () => {
 
   it('opens the keyboard on the app field through the plugin, and never throws', async () => {
     const plugin = recordingPlugin();
-    (plugin as unknown as { showAppKeyboard: () => Promise<void> }).showAppKeyboard = async () => {
-      plugin.calls.push({ method: 'showAppKeyboard', args: undefined });
+    (plugin as unknown as { showAppKeyboard: (o: unknown) => Promise<void> }).showAppKeyboard = async (o) => {
+      plugin.calls.push({ method: 'showAppKeyboard', args: o as never });
     };
     const p = createAndroidRefreshPlatform({ plugin });
     p.showKeyboard?.();
+    p.showKeyboard?.({ takeFocus: false });
     await act(async () => undefined);
-    expect(plugin.calls).toEqual([{ method: 'showAppKeyboard', args: undefined }]);
+    expect(plugin.calls).toEqual([
+      { method: 'showAppKeyboard', args: { takeFocus: true } },
+      { method: 'showAppKeyboard', args: { takeFocus: false } },
+    ]);
     // A plugin that refuses, or one without the method (an older native side), is ignored.
     (plugin as unknown as { showAppKeyboard: () => Promise<void> }).showAppKeyboard = () => Promise.reject(new Error('CLOSED'));
     expect(() => p.showKeyboard?.()).not.toThrow();

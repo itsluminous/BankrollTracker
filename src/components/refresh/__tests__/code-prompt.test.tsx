@@ -121,6 +121,40 @@ describe('CodePrompt', () => {
       expect(input()).toHaveFocus();
       expect(showKeyboard).toHaveBeenCalledTimes(1);
     });
+
+    it('asks for the keyboard again when the app comes back with the field still focused', () => {
+      const clock = new FakeClock();
+      const showKeyboard = jest.fn();
+      render(<CodePrompt prompt={otp(clock)} bankLabel="Bank A" clock={clock} onSubmit={() => true} onSkip={() => undefined} showKeyboard={showKeyboard} />);
+      expect(showKeyboard).toHaveBeenCalledTimes(1);
+      const flip = (to: DocumentVisibilityState) =>
+        act(() => {
+          state = to;
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+      flip('hidden');
+      flip('visible');
+      expect(input()).toHaveFocus();
+      expect(showKeyboard).toHaveBeenCalledTimes(2);
+      // The first ask takes the input focus; the ask on return leaves it where the native side has it.
+      expect(showKeyboard.mock.calls).toEqual([[{ takeFocus: true }], [{ takeFocus: false }]]);
+    });
+
+    it('does not take the focus back on return when the person had moved it away before leaving', () => {
+      const clock = new FakeClock();
+      const showKeyboard = jest.fn();
+      render(<CodePrompt prompt={otp(clock)} bankLabel="Bank A" clock={clock} onSubmit={() => true} onSkip={() => undefined} showKeyboard={showKeyboard} />);
+      input().blur();
+      const flip = (to: DocumentVisibilityState) =>
+        act(() => {
+          state = to;
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+      flip('hidden');
+      flip('visible');
+      expect(input()).not.toHaveFocus();
+      expect(showKeyboard).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('with the app lock', () => {

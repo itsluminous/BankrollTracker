@@ -764,34 +764,34 @@ public final class BankWebViewController {
      * field. Touches nothing on the bank page itself and carries no value. The input method learns
      * of the new focus on a later frame, so the keyboard is asked for after it (posted), and, when
      * the window has no focus yet (back from the fingerprint prompt or the SMS consent sheet), once
-     * the window has it again.
+     * the window has it again. takeFocus false (the app is back in view with its box still
+     * focused): the app WebView does not take the focus, and the keyboard opens only if it still
+     * has it, so a bank field the person had moved to keeps it.
      */
-    public void showAppKeyboard() {
+    public void showAppKeyboard(boolean takeFocus) {
         if (closed) return;
-        if (!appWebView.hasFocus()) appWebView.requestFocus();
+        if (!appWebView.hasFocus()) {
+            if (!takeFocus) return;
+            appWebView.requestFocus();
+        }
         if (appWebView.hasWindowFocus()) {
             main.post(this::showSoftInputOnApp);
             return;
         }
         // One listener however many asks come before the window has its focus back.
         if (keyboardOnWindowFocus != null) return;
-        keyboardOnWindowFocus = hasFocus -> {
-            if (!hasFocus) return;
-            removeKeyboardOnWindowFocus();
-            main.post(this::showSoftInputOnApp);
+        keyboardOnWindowFocus = new ViewTreeObserver.OnWindowFocusChangeListener() {
+            @Override
+            public void onWindowFocusChanged(boolean hasFocus) {
+                if (!hasFocus) return;
+                // Removed inline: the tree keeps these listeners in a copy-on-write list.
+                ViewTreeObserver vto = appWebView.getViewTreeObserver();
+                if (vto.isAlive()) vto.removeOnWindowFocusChangeListener(this);
+                if (keyboardOnWindowFocus == this) keyboardOnWindowFocus = null;
+                main.post(BankWebViewController.this::showSoftInputOnApp);
+            }
         };
         appWebView.getViewTreeObserver().addOnWindowFocusChangeListener(keyboardOnWindowFocus);
-    }
-
-    private void removeKeyboardOnWindowFocus() {
-        ViewTreeObserver.OnWindowFocusChangeListener l = keyboardOnWindowFocus;
-        if (l == null) return;
-        keyboardOnWindowFocus = null;
-        // Posted: the tree may be dispatching this very listener.
-        main.post(() -> {
-            ViewTreeObserver vto = appWebView.getViewTreeObserver();
-            if (vto.isAlive()) vto.removeOnWindowFocusChangeListener(l);
-        });
     }
 
     private void showSoftInputOnApp() {

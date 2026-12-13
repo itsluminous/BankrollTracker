@@ -22,7 +22,7 @@ export interface RunScreenProps {
   BankPage: ComponentType<BankPageProps>;
   smsAutofill?: SmsAutofill;
   /** Opens the keyboard on the in-app code box once it has the focus (RefreshPlatform.showKeyboard). */
-  showKeyboard?: () => void;
+  showKeyboard?: (opts?: { takeFocus?: boolean }) => void;
   onAnswer: (stepId: string, value: string) => boolean;
   onSkip: (stepId: string) => void;
   /** The bank of a login (its Settings bank id, for example "PNB"), for the logo. */
