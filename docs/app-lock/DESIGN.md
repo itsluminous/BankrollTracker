@@ -65,7 +65,7 @@ Timeout choices: Immediately, 1 minute, 5 minutes (the default) and 15 minutes.
 - Each unlock creates a throwaway, non-discoverable WebAuthn credential with user verification required. Nothing is stored or sent.
 - Only a resolved credential whose data says the user was verified unlocks. Every error keeps the lock, a cancel included.
 - It is a privacy screen, not security. Anyone with the browser's devtools can remove it.
-- The setting's help text does not say that it is a privacy screen.
+- The setting's help text says that it hides balances on this browser until you confirm it is you. It does not say that devtools can remove the lock.
 
 ### 3.4 AppLockProvider (React)
 
@@ -117,7 +117,7 @@ Rules:
 |---|---|---|
 | Lock with the phone's screen lock (Android app) | Switch | Fingerprint, face or PIN, as when you unlock the phone. Balances are also hidden in recent apps, and screenshots are blocked. |
 | Lock after the app is away for | Select: Immediately, 1, 5 or 15 minutes | A refresh in progress is never interrupted. |
-| Also lock in desktop browsers (web, off by default) | Switch | Uses Touch ID or Windows Hello where the computer has it. |
+| Also lock in desktop browsers (web, off by default) | Switch | Uses Touch ID or Windows Hello where the computer has it. Hides balances on this browser until you confirm it is you. |
 
 - Turning either switch on or off needs a successful prompt first. Nothing changes without it.
 - Storage: `bankroll-app-lock` in `localStorage`, as `{ enabled, timeoutMs, desktop }`. It is a preference, not a secret.

@@ -183,10 +183,12 @@ check "a signature marker line ends the notes" eval 'ok && has "NOTES:Notes befo
 # The test key lives in $work, and the signing never asks the user's ssh-agent.
 sign_tag() { env -u SSH_AUTH_SOCK git -c user.name=test -c user.email=test@example.invalid -c gpg.format=ssh -c user.signingkey="$work/signing-key" "$@"; }
 can_sign=0
-if command -v ssh-keygen > /dev/null && ssh-keygen -q -t ed25519 -N '' -C test -f "$work/signing-key" < /dev/null > /dev/null 2>&1; then
+probe_err="$work/sign-probe.err"
+: > "$probe_err"
+if command -v ssh-keygen > /dev/null && ssh-keygen -q -t ed25519 -N '' -C test -f "$work/signing-key" < /dev/null > /dev/null 2>> "$probe_err"; then
   probe_dir=$(mktemp -d "$work/probe.XXXXXX")
   if tgit -C "$probe_dir" init -q && tgit -C "$probe_dir" commit -q --allow-empty -m probe \
-      && sign_tag -C "$probe_dir" tag -s v0.0.1 -m probe > /dev/null 2>&1; then
+      && sign_tag -C "$probe_dir" tag -s v0.0.1 -m probe > /dev/null 2>> "$probe_err"; then
     can_sign=1
   fi
 fi
@@ -195,8 +197,13 @@ if [ "$can_sign" -eq 1 ]; then
   SETUP='git tag -d v0.1.1 > /dev/null && sign_tag tag -s v0.1.1 --cleanup=verbatim -F "$work/signed-message"' \
     run_case 0.1.1
   check "a signed tag publishes only its message" eval 'ok && [ "$(sed -n "/^NOTES:/,\$p" "$case_dir/gh.log" | head -3 | tr "\n" "|")" = "NOTES:## Signed release||- one|" ] && lacks "SSH SIGNATURE" && said "signature left out"'
+elif [ -n "${CI-}" ]; then
+  # CI runners can sign, so a skip there means the test itself broke.
+  failures=$((failures + 1)); echo "FAIL - a signed tag publishes only its message: could not make an SSH-signed tag"
+  sed 's/^/       err: /' "$probe_err"
 else
   echo "skip - a signed tag publishes only its message (this host cannot make an SSH-signed tag)"
+  sed 's/^/       err: /' "$probe_err"
 fi
 
 # Shell text in the message is data: it reaches the notes file as written and never runs.
