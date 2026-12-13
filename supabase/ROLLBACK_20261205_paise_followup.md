@@ -1,27 +1,38 @@
 # Rollback: 20261205120000_paise_followup
 
 Migration: `supabase/migrations/20261205120000_paise_followup.sql`.
-This note is kept outside `supabase/migrations/` on purpose, so no tool ever runs it as a migration. Everything here is for the owner to run by hand, in the Supabase SQL editor or with `psql -v ON_ERROR_STOP=1`, and only after deciding to.
+
+- This note lives outside `supabase/migrations/` on purpose, so no tool ever runs it as a migration.
+- The owner runs everything here by hand, in the Supabase SQL editor or with `psql -v ON_ERROR_STOP=1`, and only after deciding to.
 
 ## What the migration leaves behind to roll back with
 
-Three backup tables, taken inside the migration's transaction after the pre-flight checks and before any change:
+Three backup tables. The migration takes them inside its transaction, after the pre-flight checks and before any change.
 
 | Backup | Copy of |
 |---|---|
 | `public.backup_paise_20261205_accounts` | `public.accounts` (all columns as they were, without `balance_paise`) |
 | `public.backup_paise_20261205_fixed_deposits` | `public.fixed_deposits` (without `principal_paise`) |
-| `public.backup_paise_20261205_refresh_steps` | `public.refresh_steps` (without `step_order`, `retry_of`). Dropped by migration 20261209000000_purge_refresh_history (refresh history only). |
+| `public.backup_paise_20261205_refresh_steps` | `public.refresh_steps` (without `step_order`, `retry_of`). Migration 20261209000000_purge_refresh_history drops it (refresh history only). |
 
-They have RLS on, no policy, and no grants to `anon`, `authenticated` or `service_role`. `bank_logins` is not backed up: the migration only adds empty columns to it and rewrites no row.
-
-The migration never changes an existing value: it adds columns and fills the new ones. Its last step checks every old row is still present with its old columns unchanged, and that each new paise value is exactly 100 times the rupee value; otherwise the whole transaction aborts. A rollback is therefore only needed to remove the new schema.
+- They have RLS on, no policy, and no grants to `anon`, `authenticated` or `service_role`.
+- `bank_logins` has no backup. The migration only adds empty columns to it and rewrites no row.
+- The migration never changes an existing value. It adds columns and fills the new ones.
+- Its last step checks two things, and aborts the whole transaction otherwise:
+  - every old row is still there, with its old columns unchanged
+  - each new paise value is exactly 100 times the rupee value.
+- So a rollback is needed only to remove the new schema.
 
 ## (a) Remove the new schema, keep all data
 
-Drops only objects this migration created. Every row stays, with its rupee columns, which the sync triggers kept correct (to the nearest rupee) up to this point.
+This drops only objects this migration created.
+Every row stays, with its rupee columns. The sync triggers kept those correct, to the nearest rupee, up to this point.
 
-What it loses: the paise part of amounts written after the migration (the rupee columns hold them rounded), step order and retry links, and every login cap. After (a), the engine's caps live only in the device cache until this migration is applied again.
+It loses:
+
+- the paise part of amounts written after the migration (the rupee columns hold them rounded)
+- step order and retry links
+- every login cap. After (a), the engine's caps live only in the device cache until this migration is applied again.
 
 ```sql
 begin;
@@ -67,11 +78,16 @@ alter table public.accounts
 commit;
 ```
 
-Code at or after this migration's commit reads and writes the new columns, so (a) needs that code reverted first. `DB_Setup.sql` would also need its "Paise amounts, step order and retry link, login caps" section removed to match. To apply the migration again after (a), rename or drop the `backup_paise_20261205_*` tables first; the migration stops if they exist.
+Before and after (a):
+
+- Code at or after this migration's commit reads and writes the new columns. So (a) needs that code reverted first.
+- `DB_Setup.sql` would also need its "Paise amounts, step order and retry link, login caps" section removed to match.
+- To apply the migration again after (a), rename or drop the `backup_paise_20261205_*` tables first. The migration stops if they exist.
 
 ## (b) Restore amounts from the backups
 
-Not expected to be needed: no old value is changed. If it ever is, the rupee columns can be compared with the backups:
+This is not expected to be needed, because no old value is changed.
+If it ever is, compare the rupee columns with the backups:
 
 ```sql
 select a.id, a.balance, b.balance
@@ -93,8 +109,8 @@ drop table public.backup_paise_20261205_accounts;
 
 ## Later: retire the rupee columns
 
-A separate migration, once every client (the deployed web app included) reads and writes `balance_paise` and `principal_paise`:
+A separate migration can do this, once every client reads and writes `balance_paise` and `principal_paise`. That includes the deployed web app.
 
 1. Drop `accounts_balance_paise_sync`, `fixed_deposits_principal_paise_sync` and their functions, and the two `*_matches_paise` check constraints.
 2. Remove the `balance` and `principal` keys from `upsert_daily_snapshot`.
-3. Drop `accounts.balance` and `fixed_deposits.principal`, or replace each with a generated column (`generated always as (round(balance_paise::numeric / 100)) stored`) if a reader still needs it.
+3. Drop `accounts.balance` and `fixed_deposits.principal`. If a reader still needs one, replace it with a generated column instead (`generated always as (round(balance_paise::numeric / 100)) stored`).

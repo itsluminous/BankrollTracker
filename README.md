@@ -5,7 +5,9 @@
 [![Next.js](https://img.shields.io/badge/Next.js-15.5.9-black?logo=next.js)](https://nextjs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-blue?logo=typescript)](https://www.typescriptlang.org/)
 
-Balance Tracker is a modern, responsive web application designed to help you effortlessly manage and visualize your financial data. Track your bank account balances and fixed deposits with an intuitive interface and get insights from a trend graph.
+Balance Tracker records your bank balances and fixed deposits (FDs), one day at a time.
+It shows each day's accounts and a trend of your total balance.
+The Android app can also read today's balances from your bank's internet banking.
 
 Live app: [Balance Tracker](https://my-balance-tracker.vercel.app/)
 
@@ -19,7 +21,7 @@ The screenshots use made-up accounts and amounts.
   <tr>
     <td align="center" width="25%"><img src="docs/screenshots/phone-dashboard-light.png" alt="Daily view with an account's FD maturity list open" width="200"/><br/>Daily view: accounts and FDs</td>
     <td align="center" width="25%"><img src="docs/screenshots/phone-dashboard-dark.png" alt="Daily view in dark mode" width="200"/><br/>Dark mode</td>
-    <td align="center" width="25%"><img src="docs/screenshots/phone-calendar-light.png" alt="Date picker with the days that have records marked" width="200"/><br/>Pick a date; recorded days are marked</td>
+    <td align="center" width="25%"><img src="docs/screenshots/phone-calendar-light.png" alt="Date picker with the days that have records marked" width="200"/><br/>Pick a date. Recorded days are marked</td>
     <td align="center" width="25%"><img src="docs/screenshots/phone-trend-month-light.png" alt="Balance trend at the Month zoom level" width="200"/><br/>Balance trend, zoomed out to months</td>
   </tr>
   <tr>
@@ -37,76 +39,206 @@ The screenshots use made-up accounts and amounts.
   </tr>
 </table>
 
-## Supabase Setup
+## What it does
 
-This project uses Supabase for data storage and authentication. To set up your Supabase project:
+- Records each day's accounts: holder, bank, account number, balance and FDs.
+- Shows one day at a time, with each account's FD maturity list.
+- Marks the days that have records in the date picker.
+- Draws a trend graph of the total balance.
+- Reads today's balances and FDs from HDFC and PNB internet banking (Android app only).
+- Keeps saved bank logins encrypted in a vault that only your passphrase opens.
 
-1.  **Create a New Project**: Go to [Supabase](https://supabase.com/) and create a new project.
-2.  **Get Project URL and Anon Key**: After creating your project, navigate to `Settings > API` to find your `Project URL` and `Anon Public` key.
-3.  **Set up Database Schema**:
-    *   Go to `SQL Editor` in your Supabase project.
-    *   Create the `daily_records`, `accounts`, and `fixed_deposits` tables, and set up Row Level Security (RLS) policies by executing the SQL commands from the `DB_Setup.sql` file in this repository.
-    *   Its last section schedules a nightly job (Supabase Cron, `pg_cron`, available on the Free plan) that deletes refresh history older than 10 days. Balances, deposits and settings are never purged. An existing project runs `supabase/migrations/20261209000000_purge_refresh_history.sql` instead; see [docs/purge-refresh-history.md](docs/purge-refresh-history.md).
-4.  **Enable Email Authentication**:
-    *   Go to `Authentication > Providers`.
-    *   Enable `Email` as an authentication provider.
+## Web app and Android app
 
-## Environment Variables
+Both use the same account and the same data.
 
-You need to set the following environment variables for the application to connect to Supabase and for proper password reset redirects:
+- Web app: open the live link above in any browser.
+  - You add each day by hand.
+  - It shows the balances the phone refreshed, and the status of the last refresh.
+- Android app: install the signed APK from the [Releases](https://github.com/itsluminous/BankrollTracker/releases) page.
+  - It does everything the web app does.
+  - It also runs the bank refresh.
+  - Android may ask you to allow installs from your browser or file manager.
 
-*   `NEXT_PUBLIC_SUPABASE_URL`: Your Supabase Project URL.
-*   `NEXT_PUBLIC_SUPABASE_ANON_KEY`: Your Supabase Anon Public Key.
-*   `NEXT_PUBLIC_APP_URL`: The public URL of your deployed application (e.g., `https://my-balance-tracker.vercel.app`). This is used for password reset email redirects.
+## Daily view, entry and trend
 
-For local development, create a `.env.local` file in the root of your project and add these variables:
+- The daily view shows the total balance and each account.
+  - Each account opens to show its FDs and their maturity dates.
+  - A matured FD is marked.
+- **Add Record** opens a form for a new day.
+  - It starts with the previous day's accounts and FDs, so you change only what moved.
+  - It warns about FDs that have matured.
+- The trend graph shows the total balance over time.
+  - Zoom between Day, Week, Month and Year.
+  - On a phone, pinch with two fingers.
+  - On a computer, use Ctrl + scroll, a trackpad pinch, the zoom buttons, or the + and - keys.
+  - A week, month or year shows its closing balance, which is the last record in that period.
+  - A badge in the card header names the zoom level and the dates on screen.
 
-```
-NEXT_PUBLIC_SUPABASE_URL="YOUR_SUPABASE_PROJECT_URL"
-NEXT_PUBLIC_SUPABASE_ANON_KEY="YOUR_SUPABASE_ANON_PUBLIC_KEY"
-NEXT_PUBLIC_APP_URL="http://localhost:3000" # Or your local development URL
-```
+## Bank refresh (Android app)
 
-## Getting Started
+The refresh opens each bank's internet banking page inside the app.
+The page stays on screen, so you can watch what the app does.
 
-To run the development server locally, use the following command in your terminal:
+- Banks: HDFC and PNB.
+- Each saved login has one of three login modes:
+  - "I type the login": you type the username and password on the bank page. New logins start here.
+  - "Fill my login, I tap Login": the app fills both fields, and you tap the bank's Login button.
+  - "Fully automatic": the app fills in and logs in. It asks you only when the bank needs you.
+- OTP:
+  - When the bank's SMS arrives, Android shows it and asks you to tap Allow. The app then fills the code for you to check.
+  - The app has no SMS permission. It sees only the one message you allow.
+  - You can also type the code, for example when it went to another phone.
+  - You have 5 minutes to enter it.
+- CAPTCHA:
+  - The app shows the bank's CAPTCHA picture, and you type the characters.
+  - Some pages ask you to type it on the bank page itself.
+- Security prompts:
+  - Some banks show a prompt when they suspect automation.
+  - The app then clicks nothing and stops the refresh.
+  - That login goes back to "I type the login" for 7 days.
+- Lockout guard: after a rejected password, a wrong CAPTCHA or a locked account, the app does not enter that password again until you check it.
+- The screen stays on while a refresh runs. The power button still turns it off.
+- At the end, a summary shows what was updated, what failed and why.
+  - "Retry failed only" runs only the steps that did not finish.
+  - "Full refresh" runs every login again.
+- What gets saved:
+  - A refresh updates an account only if it is already on a recent day, with the same bank, holder and last 4 digits.
+  - Add a new account once by hand. Later refreshes keep it up to date.
+  - An account that was not updated keeps its earlier value for today.
+
+## Settings
+
+Open Settings from the menu. It has four pages.
+
+### Bank logins
+
+- Add a login per bank and holder: username, password and the accounts in it (last 4 digits, Savings or Current, and FDs).
+- The username and password are encrypted on your device before they are saved.
+- Pick the login mode here.
+
+### App lock
+
+- On the phone, the app locks with the phone's screen lock: fingerprint, face or PIN.
+- It locks after the app is away for Immediately, 1, 5 or 15 minutes. The default is 5 minutes.
+- While the lock is on, the recent-apps preview is blank and screenshots are blocked.
+- A refresh in progress is never interrupted. A lock that falls due waits until the refresh ends.
+- In a desktop browser, "Also lock in desktop browsers" uses Touch ID or Windows Hello. It is off by default.
+
+### Vault
+
+- The vault passphrase unlocks your saved bank logins. It is not your Balance Tracker password.
+- It needs at least 14 characters and must differ from your login password.
+- The vault stays unlocked for 15 minutes. With "Keep unlocked for 15 minutes" off, it locks after 2 idle minutes, or when you leave the page.
+- Nobody can recover a forgotten passphrase. A reset deletes the saved logins and keeps all balances.
+- The passphrase is the only way to unlock the vault. A fingerprint unlock for the vault is not built yet.
+
+### Refresh logs
+
+- The page lists the refreshes of the last 10 days that did not finish.
+- A log holds no name, account number, balance, password or code.
+- You see the exact text before you share, copy or download it.
+- The phone keeps a detailed log. A browser can share the step list only.
+
+## More features
+
+- Dark mode: the menu has a Theme choice of System, Light or Dark.
+- Share a day: the Copy button on a day copies a link to that day and its balance details, ready to paste into WhatsApp.
+  - The link looks like `https://my-balance-tracker.vercel.app/?date=2026-11-28`.
+- App Links: on Android, a link to `my-balance-tracker.vercel.app` opens the app on that day.
+  - If that day has no balances, the app shows the nearest or latest day that has them, and says so.
+  - Sign-in links, such as a password reset, still open in the browser.
+- Languages: English and Hindi. Switch in the footer.
+- Nightly purge: a database job deletes refresh history older than 10 days, every night at 03:00 IST.
+  - It never deletes balances, deposits or settings.
+  - See [purge-refresh-history](docs/purge-refresh-history.md).
+
+## Set up your own copy
+
+### Supabase
+
+The app keeps its data in [Supabase](https://supabase.com/) and uses its email sign-in.
+
+1. Create a Supabase project. It needs Postgres 15 or later.
+2. Open **Settings > API**. Copy the **Project URL** and the **anon public** key.
+3. Create the database.
+   - For a new project, open the **SQL Editor** and run all of `DB_Setup.sql`.
+   - It creates the tables and their row-level security, the bank refresh tables, and the nightly purge job.
+   - For an existing project, run the files in `supabase/migrations` in date order instead. Each one has a rollback note in `supabase/`.
+4. Open **Authentication > Providers** and turn on **Email**.
+
+The purge job uses Supabase Cron (`pg_cron`), which the Free plan includes.
+
+### Environment variables
+
+Set these for the web app (in Vercel) and in `.env.local` for local work:
+
+- `NEXT_PUBLIC_SUPABASE_URL`: the Supabase Project URL.
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY`: the Supabase anon public key. Never use the service_role key.
+- `NEXT_PUBLIC_APP_URL`: the public URL of the web app, for password reset emails. Use `http://localhost:3000` for local work.
+
+The Android release build gets the two Supabase values from GitHub Actions secrets. See [android-release](docs/android-release.md).
+
+## Development
+
 ```bash
-npm run dev
-```
-Open the local URL provided in the output (e.g., `http://localhost:3000`) in your browser to see the application.
-
-## Testing
-
-This project uses [Jest](https://jestjs.io/) and [React Testing Library](https://testing-library.com/docs/react-testing-library/intro/) for component testing. To run the tests, use the following command:
-
-```bash
-npm run test -- --coverage
-```
-
-## Linting and Type Checking
-
-This project uses [ESLint](https://eslint.org/) for linting and [TypeScript](https://www.typescriptlang.org/) for type checking. To run the linter and type checker, use the following commands:
-
-```bash
+npm ci
+npm run dev          # http://localhost:3000
 npm run lint
 npm run typecheck
+npm test             # add -- --coverage for a coverage report
+bash .github/scripts/test-publish-release.sh   # tests the release publish script
 ```
 
-## Core Features
+- `npm run build` makes the static export in `out/`.
+- `npm run build:android` builds that export and copies it into the Android project.
+- For a debug APK to test on a phone, see [android-debug](docs/android-debug.md).
+- `npm run dev` also serves preview pages under `/dev` with made-up data. See [docs/screenshots](docs/screenshots/README.md).
+- Tests use [Jest](https://jestjs.io/) and [React Testing Library](https://testing-library.com/).
+- CI runs on every push and pull request to `master`.
+  - The web job runs lint, typecheck, the tests, the publish script test and the static build.
+  - The Android job builds the app and runs its unit tests and lint.
+  - It also checks that the release APK has no debug-only code.
 
--   **Calendar View**: A clean calendar interface to select dates and see which days have recorded data at a glance.
--   **Trend Graph**: Visualize your total balance over time. Pinch with two fingers, ctrl+scroll or pinch the trackpad, or use the zoom buttons on desktop, to zoom between day, week, month and year. A week, month or year shows its closing balance, the last record in that period; a badge in the card header names the level and the dates on screen.
--   **Daily View Layout**: A detailed daily view that displays account and Fixed Deposit (FD) details in collapsible, easy-to-read sections.
--   **Data Entry Form**: An intuitive form for entering your financial data. It comes pre-filled with the previous day's data to speed up entry and includes validation for matured FDs.
--   **Bank Refresh (Android app)**: The Android app opens HDFC and PNB internet banking and reads today's balances and FDs. You type the login on the bank page, or let the app fill it from your saved bank logins. The signed APK is on the [Releases](https://github.com/itsluminous/BankrollTracker/releases) page. A summary lists what was updated and what failed and why, and Settings > Refresh logs keeps runs from the last 10 days that did not finish. The web app shows the balances the phone refreshed.
--   **Settings**: Bank logins (usernames and passwords are encrypted in a vault you unlock with a passphrase, or a fingerprint on the phone), an app lock, and the refresh logs.
--   **Responsive Design**: A clean and modern UI that works seamlessly on both desktop and mobile devices.
+## How to release
 
-## Tech Stack
+The release notes go in the message of an annotated tag. They are not kept in the repository.
 
--   **Framework**: [Next.js](https://nextjs.org/) (with App Router)
--   **UI**: [React](https://react.dev/), [ShadCN UI](https://ui.shadcn.com/), [Tailwind CSS](https://tailwindcss.com/)
--   **Charts**: [Recharts](https://recharts.org/)
--   **State Management**: React Hooks
--   **Data Storage**: [Supabase](https://supabase.com/) (PostgreSQL database with authentication and real-time capabilities).
--   **Testing**: [Jest](https://jestjs.io/), [React Testing Library](https://testing-library.com/)
+1. Write the notes in a Markdown file, for example `notes.md`.
+2. Create the tag:
+   ```bash
+   git tag -a v1.2.3 --cleanup=verbatim -F notes.md
+   ```
+   `--cleanup=verbatim` keeps Markdown headings. Git's default cleanup deletes every line that starts with `#`.
+3. Check the notes the release will get:
+   ```bash
+   bash .github/scripts/release-notes-from-tag.sh v1.2.3 /tmp/notes-preview.md
+   ```
+4. Push the tag: `git push origin v1.2.3`.
+
+The release workflow then builds and signs the APK and waits for approval.
+After that, it publishes the GitHub Release with the APK and `SHA256SUMS`.
+The tag message becomes the release text.
+A lightweight tag, or an empty message, gets GitHub's generated notes.
+A version such as `v1.2.3-rc.1` is marked as a prerelease.
+
+Setup, secrets and the full rules are in [android-release](docs/android-release.md).
+
+## Tech stack
+
+- Framework: [Next.js](https://nextjs.org/) with the App Router, as a static export
+- UI: [React](https://react.dev/), [ShadCN UI](https://ui.shadcn.com/), [Tailwind CSS](https://tailwindcss.com/)
+- Charts: [Recharts](https://recharts.org/)
+- Android: [Capacitor](https://capacitorjs.com/), with native plugins for the bank pages, the app lock, the theme and App Links
+- Data and sign-in: [Supabase](https://supabase.com/) (PostgreSQL)
+- Tests: [Jest](https://jestjs.io/), [React Testing Library](https://testing-library.com/)
+
+## More docs
+
+- [android-release](docs/android-release.md): signing, secrets, App Links and the release page.
+- [android-debug](docs/android-debug.md): build and install a debug APK.
+- [purge-refresh-history](docs/purge-refresh-history.md): the nightly purge job.
+- [app-lock design](docs/app-lock/DESIGN.md): how the app lock works.
+- [screenshots](docs/screenshots/README.md): how to take the README screenshots again.
+- [automation](automation/README.md): the older desktop script that reads bank balances.
+- Rollback notes for each database migration are in `supabase/`.

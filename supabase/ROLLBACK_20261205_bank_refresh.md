@@ -1,11 +1,13 @@
 # Rollback: 20261205000000_bank_refresh
 
 Migration: `supabase/migrations/20261205000000_bank_refresh.sql`.
-This note is kept outside `supabase/migrations/` on purpose, so no tool ever runs it as a migration. Everything here is for the owner to run by hand, in the Supabase SQL editor or with `psql -v ON_ERROR_STOP=1`, and only after deciding to.
+
+- This note lives outside `supabase/migrations/` on purpose, so no tool ever runs it as a migration.
+- The owner runs everything here by hand, in the Supabase SQL editor or with `psql -v ON_ERROR_STOP=1`, and only after deciding to.
 
 ## What the migration leaves behind to roll back with
 
-Three backup tables, taken inside the migration's transaction after the pre-flight guard and before any change:
+Three backup tables. The migration takes them inside its transaction, after the pre-flight guard and before any change.
 
 | Backup | Copy of | Columns |
 |---|---|---|
@@ -13,17 +15,26 @@ Three backup tables, taken inside the migration's transaction after the pre-flig
 | `public.backup_20261205_accounts` | `public.accounts` | id, daily_record_id, user_id, holder_name, bank_name, account_number, balance, created_at |
 | `public.backup_20261205_fixed_deposits` | `public.fixed_deposits` | id, account_id, user_id, principal, maturity_date, created_at |
 
-They have RLS on, no policy, and no grants to `anon`, `authenticated` or `service_role`, so the app, the REST API and server code holding the service key cannot read them. The SQL editor (as `postgres`) can.
-
-They are not tied to `auth.users`, so deleting a user later does not remove that user's rows from the backups; drop the backups (c) before deleting a user if that matters.
-
-The migration itself never deletes or rewrites an existing row; its last step checks every old row is still present and unchanged and aborts the whole transaction otherwise. So a rollback is usually only needed to remove the new schema, not to recover data.
+- They have RLS on, no policy, and no grants to `anon`, `authenticated` or `service_role`.
+  - So the app, the REST API and server code with the service key cannot read them.
+  - The SQL editor (as `postgres`) can.
+- They are not tied to `auth.users`.
+  - Deleting a user later does not remove that user's rows from the backups.
+  - If that matters, drop the backups (c) before you delete a user.
+- The migration never deletes or rewrites an existing row.
+  - Its last step checks that every old row is still there and unchanged. Otherwise it aborts the whole transaction.
+  - So a rollback is usually needed only to remove the new schema, not to recover data.
 
 ## (a) Remove the new schema, keep all data in the original tables
 
-This drops only objects the migration created. It keeps the three original tables, every row in them (including rows the app or the upsert function wrote after the migration), and the backups.
+This drops only objects the migration created.
+It keeps the three original tables and every row in them, including rows the app or the upsert function wrote after the migration.
+It also keeps the backups.
 
-What it loses: anything stored in the five new tables (encrypted bank logins, the vault key, refresh history) and the `source`, `refreshed_at` and `bank_account_id` values on `accounts`.
+It loses:
+
+- everything in the five new tables: the encrypted bank logins, the vault key and the refresh history
+- the `source`, `refreshed_at` and `bank_account_id` values on `accounts`.
 
 ```sql
 begin;
@@ -61,17 +72,27 @@ drop table if exists public.vault_keys;
 commit;
 ```
 
-(a) leaves in place the migration's revoke of TRUNCATE, REFERENCES and TRIGGER on the three original tables from `anon` and `authenticated`. The app never uses them, and TRUNCATE would bypass RLS, so giving them back is not recommended.
+After (a):
 
-After (a), the app's existing screens work as before the migration (they never used the new objects). `DB_Setup.sql` would also need its "Bank refresh schema (fresh install)" section removed to match.
+- The migration's revoke of TRUNCATE, REFERENCES and TRIGGER on the three original tables, from `anon` and `authenticated`, stays.
+  - The app never uses them, and TRUNCATE would bypass RLS. So giving them back is not recommended.
+- The app's older screens work as before the migration. They never used the new objects.
+- `DB_Setup.sql` would also need its "Bank refresh schema (fresh install)" section removed to match.
 
-To apply the migration again after (a), first move the old backups out of the way (rename them, or drop them as in (c) once they are no longer needed): the migration creates `backup_20261205_*` and stops if they already exist. If the migration was ever recorded by the Supabase CLI, also delete its row from `supabase_migrations.schema_migrations`; when it was applied with the SQL editor or psql, there is no such row.
+To apply the migration again after (a):
+
+1. Move the old backups out of the way. Rename them, or drop them as in (c) once you no longer need them. The migration creates `backup_20261205_*` and stops if they exist.
+2. If the Supabase CLI ever recorded the migration, delete its row from `supabase_migrations.schema_migrations`. A migration applied with the SQL editor or psql has no such row.
 
 ## (b) Restore the original tables' contents from the backups
 
-Only if the data in `daily_records`, `accounts` or `fixed_deposits` is wrong and must go back to the moment the migration ran. This replaces their contents: every day saved or refreshed after the migration is lost. Take a Supabase dashboard backup first.
+Use this only if the data in `daily_records`, `accounts` or `fixed_deposits` is wrong and must go back to the moment the migration ran.
 
-It works whether or not (a) has run, because it lists the original columns explicitly. Rows of users deleted since the migration are skipped (their auth.users row is gone), so the counts are checked against the backups' rows for users that still exist. If (a) has not run, restored `accounts` rows get `source = 'manual'` and no link, exactly as the migration left them.
+- It replaces their contents. Every day saved or refreshed after the migration is lost.
+- Take a Supabase dashboard backup first.
+- It works whether or not (a) has run, because it lists the original columns.
+- Rows of users deleted since the migration are skipped, because their `auth.users` row is gone. So the counts are checked against the backups' rows for users that still exist.
+- If (a) has not run, restored `accounts` rows get `source = 'manual'` and no link, exactly as the migration left them.
 
 ```sql
 begin;
@@ -117,7 +138,8 @@ commit;
 
 ## (c) The backups stay
 
-Neither (a) nor (b) removes the backups. They stay until the owner decides they are no longer needed (for example after two weeks of normal use), and then:
+Neither (a) nor (b) removes the backups.
+They stay until the owner decides they are no longer needed, for example after two weeks of normal use. Then:
 
 ```sql
 drop table public.backup_20261205_fixed_deposits;
